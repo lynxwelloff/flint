@@ -1,0 +1,898 @@
+/* Browser chrome.
+ *
+ * The neutral surface values below mirror the tables in src/main/theme.js, which
+ * is what the internal pages and the window background paint from — keep the two
+ * in step when changing a colour. They are duplicated here on purpose so the
+ * first paint is already correct for the current mode: dark by default, light via
+ * `prefers-color-scheme`, which the main process drives through nativeTheme, so a
+ * theme change restyles an open window without a reload. The accent variables are
+ * written by chrome.js because they depend on the accent the user picked. */
+
+:root {
+  color-scheme: dark;
+
+  --bg: #0b0d11;
+  --panel: #0d1118;
+  --raised: #12161e;
+  --field: #12161e;
+  --tab: #10141b;
+  --tab-active: #171c25;
+  --line: #1a1f29;
+  --line-strong: #242c39;
+  --text: #e2e8f2;
+  --muted: #8b96a8;
+  --faint: #6b7788;
+  --ok: #6fcf97;
+  --warn: #e0b050;
+  --danger: #ec6a6a;
+  --shadow: rgb(0 0 0 / 45%);
+
+  --accent: #4da3ff;
+  --accent-hover: #4189d6;
+  --accent-soft: #1b2a3b;
+  --accent-border: #31567d;
+  --accent-text: #86c1ff;
+
+  --violet: #c9adff;
+  --violet-soft: rgb(169 139 255 / 14%);
+  --violet-border: rgb(169 139 255 / 35%);
+
+  --radius: 10px;
+  --ease: 130ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@media (prefers-color-scheme: light) {
+  :root {
+    color-scheme: light;
+
+    --bg: #f4f6f9;
+    --panel: #ffffff;
+    --raised: #ffffff;
+    --field: #ffffff;
+    --tab: #e9edf3;
+    --tab-active: #ffffff;
+    --line: #dfe4ec;
+    --line-strong: #cbd3df;
+    --text: #1a202b;
+    --muted: #5b6675;
+    --faint: #717c8c;
+    --ok: #1f8f52;
+    --warn: #9a6a13;
+    --danger: #c23b3b;
+    --shadow: rgb(15 23 42 / 14%);
+
+    --violet: #6c46c8;
+    --violet-soft: rgb(108 70 200 / 10%);
+    --violet-border: rgb(108 70 200 / 28%);
+  }
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  height: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font:
+    13px/1.45 -apple-system,
+    "Segoe UI",
+    Inter,
+    system-ui,
+    sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+::selection {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+button {
+  font: inherit;
+  cursor: default;
+}
+
+button:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+
+#chrome {
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+
+/* ---------- tab strip ---------- */
+
+#tabstrip {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 44px;
+  padding: 8px 8px 0;
+  background: var(--panel);
+}
+
+#tabs {
+  display: flex;
+  flex: 1;
+  gap: 4px;
+  min-width: 0;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+#tabs::-webkit-scrollbar {
+  display: none;
+}
+
+/* The active tab shares the toolbar's surface and drops its bottom edge, so tab
+   and toolbar read as one sheet with a cut-out — the shape says "current"
+   without an underline competing with the accent. */
+.tab {
+  position: relative;
+  display: flex;
+  flex: 1 1 168px;
+  align-items: center;
+  gap: 8px;
+  min-width: 46px;
+  max-width: 250px;
+  height: 36px;
+  padding: 0 6px 0 12px;
+  border: 1px solid transparent;
+  border-bottom: 0;
+  border-radius: 9px 9px 0 0;
+  background: transparent;
+  color: var(--muted);
+  transition:
+    background var(--ease),
+    border-color var(--ease),
+    color var(--ease);
+}
+
+.tab:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.tab.active {
+  border-color: var(--line);
+  background: var(--bg);
+  color: var(--text);
+}
+
+.tab.loading::before {
+  content: "";
+  flex: none;
+  width: 9px;
+  height: 9px;
+  /* 9px + 3px margins = the 15px icon it replaces, so the title never moves. */
+  margin: 0 3px;
+  border: 1.5px solid var(--accent);
+  border-top-color: transparent;
+  border-radius: 50%;
+  animation: spin 700ms linear infinite;
+}
+
+/* While a tab loads the spinner takes the icon's place, so the two never sit
+   side by side and the title never moves. */
+.tab.loading .tab-icon {
+  display: none;
+}
+
+.tab-icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+  object-fit: contain;
+}
+
+/* No icon yet: a neutral chip holds the space instead of a blank gap. */
+.tab-icon.placeholder {
+  background: var(--line-strong);
+  opacity: 0.4;
+}
+
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.tab-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tab-close {
+  flex: none;
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  font-size: 14px;
+  line-height: 1;
+  opacity: 0;
+  transition:
+    opacity var(--ease),
+    background var(--ease);
+}
+
+/* The close button is always visible on the active tab, and on any tab that has
+   hover or keyboard focus in it — otherwise tabbing to it means aiming at
+   something you cannot see. */
+.tab:hover .tab-close,
+.tab:focus-within .tab-close,
+.tab.active .tab-close {
+  opacity: 0.5;
+}
+
+.tab-close:hover {
+  background: var(--line-strong);
+  color: var(--text);
+  opacity: 1;
+}
+
+#new-tab {
+  display: grid;
+  flex: none;
+  width: 28px;
+  height: 28px;
+  margin-bottom: 4px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  place-items: center;
+  transition:
+    background var(--ease),
+    color var(--ease);
+}
+
+#new-tab svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2;
+}
+
+#new-tab:hover {
+  background: var(--tab-active);
+  color: var(--text);
+}
+
+/* ---------- toolbar ---------- */
+
+#toolbar {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  height: 52px;
+  padding: 0 10px;
+}
+
+#toolbar .nav {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 30px;
+  height: 30px;
+  padding: 0;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--muted);
+  transition:
+    background var(--ease),
+    color var(--ease);
+}
+
+#toolbar .nav:hover:not(:disabled) {
+  background: var(--tab-active);
+  color: var(--text);
+}
+
+#toolbar .nav:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+#toolbar .nav:disabled {
+  opacity: 0.28;
+}
+
+#settings svg,
+#addons svg,
+#downloads svg {
+  width: 17px;
+  height: 17px;
+  stroke-width: 1.7;
+}
+
+#downloads {
+  position: relative;
+}
+
+#downloads.busy {
+  color: var(--accent-text);
+}
+
+/* A dot rather than a count: the number matters in the panel, the activity
+   matters in the toolbar. */
+.downloads-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent);
+  box-shadow: 0 0 0 2px var(--bg);
+}
+
+.downloads-dot[hidden] {
+  display: none;
+}
+
+.zoom {
+  flex: none;
+  height: 22px;
+  margin-right: 2px;
+  padding: 0 8px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background var(--ease),
+    color var(--ease);
+}
+
+.zoom:hover {
+  background: var(--accent-border);
+  color: var(--text);
+}
+
+.zoom[hidden] {
+  display: none;
+}
+
+#omnibox {
+  display: flex;
+  flex: 1;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  height: 34px;
+  margin: 0 8px;
+  padding: 0 6px 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: var(--field);
+  transition:
+    border-color var(--ease),
+    box-shadow var(--ease),
+    background var(--ease);
+}
+
+#omnibox:hover {
+  border-color: var(--accent-border);
+}
+
+#omnibox:focus-within {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.security {
+  display: none;
+  flex: none;
+}
+
+.security svg {
+  width: 14px;
+  height: 14px;
+}
+
+#omnibox[data-security="secure"] .security,
+#omnibox[data-security="insecure"] .security {
+  display: block;
+}
+
+#omnibox[data-security="secure"] .icon-lock {
+  color: var(--ok);
+}
+
+#omnibox[data-security="insecure"] .icon-open {
+  color: var(--warn);
+}
+
+#omnibox[data-security="secure"] .icon-open,
+#omnibox[data-security="insecure"] .icon-lock {
+  display: none;
+}
+
+.risk {
+  display: none;
+  flex: none;
+  color: var(--warn);
+}
+
+.risk.on {
+  display: block;
+}
+
+.risk svg {
+  width: 14px;
+  height: 14px;
+}
+
+#address {
+  flex: 1;
+  min-width: 0;
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  outline: none;
+  user-select: text;
+}
+
+#address::placeholder {
+  color: var(--faint);
+}
+
+.bookmark {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--faint);
+  transition:
+    background var(--ease),
+    color var(--ease);
+}
+
+.bookmark svg {
+  width: 15px;
+  height: 15px;
+  stroke-width: 1.6;
+}
+
+.bookmark:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.bookmark.on {
+  color: var(--accent);
+}
+
+.bookmark.on svg {
+  fill: currentColor;
+  fill-opacity: 0.28;
+}
+
+.bookmark[hidden] {
+  display: none;
+}
+
+.shield {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: 4px;
+  height: 22px;
+  padding: 0 8px;
+  border: 1px solid var(--accent-border);
+  border-radius: 11px;
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+  transition:
+    background var(--ease),
+    color var(--ease);
+}
+
+.shield:hover {
+  background: var(--accent-border);
+  color: var(--text);
+}
+
+.shield[aria-expanded="true"] {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #08111d;
+}
+
+.shield svg {
+  width: 11px;
+  height: 11px;
+  stroke-width: 2;
+}
+
+.shield[hidden] {
+  display: none;
+}
+
+/* Reduced motion: the loading spinner becomes a still ring (it still marks the
+ * tab as loading), and every transition and keyframe collapses. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+
+  .tab.loading::before {
+    animation: none !important;
+    border-top-color: var(--accent);
+    opacity: 0.55;
+  }
+}
+
+/* ---------- status bar ---------- */
+
+.statusbar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  height: 30px;
+  padding: 0 13px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--text);
+  font-size: 11.5px;
+  animation: status-in 140ms ease-out;
+}
+
+.statusbar::before {
+  content: "";
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--muted);
+}
+
+.statusbar.ok::before {
+  background: var(--ok);
+}
+
+.statusbar.warn {
+  color: var(--warn);
+}
+
+.statusbar.warn::before {
+  background: var(--warn);
+}
+
+.statusbar.danger {
+  color: var(--danger);
+}
+
+.statusbar.danger::before {
+  background: var(--danger);
+}
+
+.statusbar[hidden] {
+  display: none;
+}
+
+#toast {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@keyframes status-in {
+  from {
+    opacity: 0;
+  }
+}
+
+/* ---------- private window ---------- */
+
+.private-badge {
+  flex: none;
+  align-self: center;
+  margin: 0 4px 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--violet-border);
+  border-radius: 999px;
+  background: var(--violet-soft);
+  color: var(--violet);
+  font-size: 11px;
+  letter-spacing: 0.01em;
+}
+
+.private-badge[hidden] {
+  display: none;
+}
+
+/* ---------- find bar ---------- */
+
+.findbar {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 45px;
+  padding: 0 11px 11px;
+}
+
+.findbar[hidden] {
+  display: none;
+}
+
+.find-icon {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  color: var(--faint);
+}
+
+#find-input {
+  flex: 1;
+  min-width: 0;
+  height: 31px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+  outline: none;
+  user-select: text;
+  transition:
+    border-color var(--ease),
+    box-shadow var(--ease);
+}
+
+#find-input:focus {
+  border-color: var(--accent-border);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.find-count {
+  min-width: 5.5em;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.mini {
+  display: grid;
+  flex: none;
+  width: 27px;
+  height: 27px;
+  padding: 0;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1;
+  place-items: center;
+  transition:
+    background var(--ease),
+    color var(--ease);
+}
+
+.mini svg {
+  width: 14px;
+  height: 14px;
+  stroke-width: 2;
+}
+
+.mini:hover {
+  background: var(--tab-active);
+  color: var(--text);
+}
+
+/* ---------- blocked requests panel ---------- */
+
+.panel {
+  padding: 11px 14px 12px;
+  border-top: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.panel[hidden] {
+  display: none;
+}
+
+.panel-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.panel-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--accent);
+}
+
+.panel-head strong {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--text);
+}
+
+.panel-total {
+  flex: 1;
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
+  gap: 0 18px;
+  max-height: 132px;
+  margin: 9px 0 0;
+  padding: 0;
+  overflow-y: auto;
+  list-style: none;
+}
+
+.panel-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.panel-host {
+  overflow: hidden;
+  color: var(--muted);
+  font: 11.5px/1.7 ui-monospace, "SF Mono", Menlo, monospace;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.panel-count {
+  color: var(--faint);
+  font-size: 11px;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel-empty {
+  padding: 4px 0;
+  color: var(--faint);
+  font-size: 11.5px;
+}
+
+.panel-note {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 9px 0 0;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.link {
+  padding: 3px 9px;
+  border: 1px solid var(--accent-border);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--accent-text);
+  font: inherit;
+  font-size: 11px;
+  transition:
+    background var(--ease),
+    color var(--ease);
+}
+
+.link:hover {
+  background: var(--accent-soft);
+  color: var(--text);
+}
+
+/* ---------- downloads panel ---------- */
+
+.downloads-list {
+  grid-template-columns: 1fr;
+  gap: 0;
+  max-height: 190px;
+}
+
+.dl-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.dl-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.dl-name {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dl-meta {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dl-row[data-state="blocked"] .dl-name {
+  color: var(--danger);
+}
+
+.dl-row[data-state="failed"] .dl-name,
+.dl-row[data-state="cancelled"] .dl-name {
+  color: var(--muted);
+}
+
+.dl-bar {
+  grid-column: 1 / -1;
+  display: block;
+  height: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: var(--line-strong);
+}
+
+.dl-fill {
+  display: block;
+  height: 100%;
+  border-radius: 2px;
+  background: var(--accent);
+  transition: width 160ms linear;
+}
+
+.dl-show {
+  justify-self: end;
+}

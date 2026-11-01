@@ -1,0 +1,1190 @@
+'use strict';
+
+/**
+ * Internal pages: flint://newtab, flint://bookmarks, flint://history,
+ * flint://site, flint://sites, flint://addons and flint://settings.
+ *
+ * These are rendered by the main process over a privileged scheme. They get no
+ * preload and no IPC bridge — actions are ordinary links the handler interprets
+ * — so an internal page has no more power than the HTML written for it. The only
+ * script allowed is a per-response nonce'd filter over already-rendered rows,
+ * and the CSP allows no network at all.
+ *
+ * Themes: surfaces are chosen by `prefers-color-scheme`, which Electron's
+ * nativeTheme drives, so switching the theme updates an open page immediately.
+ * Accent values are generated from theme.js because they depend on the accent
+ * the user picked.
+ */
+
+const crypto = require('node:crypto');
+const { dialog, protocol } = require('electron');
+
+const brand = require('./brand');
+const { DNS_MODES, HTTPS_MODES } = require('./settings');
+const { ACCENTS, accentHue, accentTokens, SURFACES } = require('./theme');
+const { SEARCH_ENGINES, formatZoom, hostFromUrl, internalUrl, isWebUrl, searchUrl } = require('./policy');
+
+/** Must be called before `app.whenReady()`. */
+function registerInternalScheme() {
+  protocol.registerSchemesAsPrivileged([
+    {
+      scheme: brand.scheme,
+      privileges: {
+        standard: true,
+        secure: true,
+        supportFetchAPI: false,
+        corsEnabled: false,
+        allowServiceWorkers: false,
+      },
+    },
+  ]);
+}
+
+// ---------- helpers ----------
+
+function escapeHtml(value) {
+  return String(value ?? '').replace(
+    /[&<>"']/g,
+    (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char],
+  );
+}
+
+function formatTime(timestamp) {
+  const date = new Date(timestamp);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/**
+ * The product mark — a knapped flint point throwing a spark — as inline SVG so
+ * it inherits no network fetch and paints with the page. `id` keeps the gradient
+ * names unique, because one page draws the mark twice (header and new tab) and
+ * duplicate ids would make both use the first gradient found. The stops are a
+ * little deeper than in assets/flint.svg: that one sits on a dark plate, this one
+ * is drawn straight onto the page and has to hold up against a white background.
+ */
+function markMarkup(id) {
+  return `<svg viewBox="0 0 1024 1024" aria-hidden="true">
+  <defs>
+    <linearGradient id="flint-near-${id}" gradientUnits="userSpaceOnUse" x1="560" y1="170" x2="740" y2="860">
+      <stop offset="0" stop-color="#bcdcff"/><stop offset="0.42" stop-color="#51a4f2"/><stop offset="1" stop-color="#255c99"/>
+    </linearGradient>
+    <linearGradient id="flint-far-${id}" gradientUnits="userSpaceOnUse" x1="286" y1="230" x2="512" y2="860">
+      <stop offset="0" stop-color="#4689cf"/><stop offset="1" stop-color="#153a63"/>
+    </linearGradient>
+    <linearGradient id="flint-spark-${id}" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffdca6"/><stop offset="0.5" stop-color="#f7b558"/><stop offset="1" stop-color="#ec8f28"/>
+    </linearGradient>
+  </defs>
+  <path d="M512 158 L646 528 L736 846 L512 726 Z" fill="url(#flint-near-${id})"/>
+  <path d="M512 158 Q444 330 378 528 L288 846 L512 726 Z" fill="url(#flint-far-${id})"/>
+  <path d="M512 182 V700" fill="none" stroke="#eaf6ff" stroke-opacity="0.22" stroke-width="7" stroke-linecap="round"/>
+  <path d="M742 226 L764 286 L824 308 L764 330 L742 390 L720 330 L660 308 L720 286 Z" fill="url(#flint-spark-${id})"/>
+  <circle cx="742" cy="308" r="15" fill="#fff6e3"/>
+  <path d="M862 388 L872 420 L904 430 L872 440 L862 472 L852 440 L820 430 L852 420 Z" fill="url(#flint-spark-${id})" fill-opacity="0.9"/>
+</svg>`;
+}
+
+const STYLE = `
+  :root {
+    ${Object.entries(SURFACES.dark)
+      .map(([name, value]) => `${name}:${value};`)
+      .join('')}
+    color-scheme: dark;
+  }
+  @media (prefers-color-scheme: light) {
+    :root {
+      ${Object.entries(SURFACES.light)
+        .map(([name, value]) => `${name}:${value};`)
+        .join('')}
+      color-scheme: light;
+    }
+  }
+
+  * { box-sizing: border-box; }
+  ::selection { background: var(--accent-soft); color: var(--text); }
+
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font: 14px/1.55 -apple-system, "Segoe UI", Inter, system-ui, sans-serif;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::-webkit-scrollbar { width: 12px; height: 12px; }
+  ::-webkit-scrollbar-thumb {
+    border: 3px solid var(--bg); border-radius: 8px; background: var(--line-strong);
+  }
+  ::-webkit-scrollbar-thumb:hover { background: var(--faint); }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  a:focus-visible, button:focus-visible, input:focus-visible {
+    outline: 2px solid var(--accent); outline-offset: 2px;
+  }
+
+  header {
+    position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 16px;
+    padding: 12px 24px; border-bottom: 1px solid var(--line);
+    background: color-mix(in srgb, var(--bg) 88%, transparent);
+    backdrop-filter: blur(10px);
+  }
+  .brand {
+    display: flex; align-items: center; gap: 9px; color: var(--text);
+    font-weight: 600; font-size: 14.5px; letter-spacing: -0.01em; text-decoration: none;
+  }
+  .brand svg { width: 21px; height: 21px; }
+  nav { display: flex; gap: 2px; margin-left: auto; }
+  nav a, nav span {
+    padding: 5px 11px; border-radius: 999px; color: var(--muted);
+    font-size: 12.5px; text-decoration: none;
+  }
+  nav a:hover { background: var(--raised); color: var(--text); }
+  nav span { color: var(--accent-text); background: var(--accent-soft); }
+
+  main { max-width: 780px; margin: 0 auto; padding: 30px 24px 72px; }
+  h1 { margin: 0 0 6px; font-size: 20px; font-weight: 600; color: var(--text); letter-spacing: -0.01em; }
+  h2 {
+    margin: 0 0 10px; font-size: 11.5px; font-weight: 600; color: var(--faint);
+    text-transform: uppercase; letter-spacing: 0.08em;
+  }
+  .sub { margin: 0 0 20px; color: var(--muted); font-size: 13px; }
+  /* The address that failed, wrapped rather than clipped: a long URL is the one
+     thing on the page the reader may need to copy by eye. */
+  .failed-url { margin: 0 0 6px; }
+  .failed-url code { display: block; overflow-wrap: anywhere; padding: 9px 11px; }
+
+  .search { display: flex; gap: 8px; margin: 0 0 16px; }
+  .search input {
+    flex: 1; height: 38px; padding: 0 13px; border: 1px solid var(--line);
+    border-radius: 10px; background: var(--field); color: var(--text); font: inherit; outline: none;
+  }
+  .search input::placeholder { color: var(--faint); }
+  .search input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .search button, .search .action {
+    flex: none; height: 38px; padding: 0 16px; border-radius: 10px; font-size: 12.5px;
+    cursor: pointer;
+  }
+
+  .notice {
+    padding: 10px 13px; margin-bottom: 14px; border: 1px solid var(--line-strong);
+    border-radius: 10px; background: var(--raised); color: var(--muted); font-size: 12.5px;
+  }
+  .notice.ok { border-color: color-mix(in srgb, var(--ok) 45%, transparent); color: var(--ok); }
+  .notice.error { border-color: color-mix(in srgb, var(--danger) 45%, transparent); color: var(--danger); }
+
+  ul { margin: 0; padding: 0; list-style: none; }
+  .row {
+    display: flex; align-items: center; gap: 12px; padding: 9px 11px; border-radius: 9px;
+  }
+  .row + .row { border-top: 1px solid var(--line); border-radius: 0; }
+  .row:hover { background: var(--raised); }
+  .row .title {
+    min-width: 0; overflow: hidden; color: var(--text); text-decoration: none;
+    text-overflow: ellipsis; white-space: nowrap;
+  }
+  .row .title:hover { color: var(--accent-text); }
+  .row .row-icon {
+    width: 16px; height: 16px; flex: none; border-radius: 4px; object-fit: contain;
+  }
+  .row .row-icon.placeholder { background: var(--line-strong); opacity: 0.5; }
+  .row .host { margin-left: auto; color: var(--faint); font-size: 11.5px; white-space: nowrap; }
+  .row .when { color: var(--faint); font-size: 11.5px; white-space: nowrap; }
+  .row .remove {
+    padding: 1px 7px; border-radius: 6px; color: var(--faint); font-size: 15px; text-decoration: none;
+  }
+  .row .remove:hover { background: var(--accent-soft); color: var(--danger); }
+  .empty { padding: 20px 11px; color: var(--faint); }
+
+  .card {
+    border: 1px solid var(--line); border-radius: 14px; padding: 18px;
+    background: var(--panel); margin-bottom: 16px;
+    box-shadow: 0 1px 2px var(--shadow);
+  }
+  .kv { display: flex; align-items: center; gap: 12px; padding: 9px 0; border-top: 1px solid var(--line); }
+  .kv:first-of-type { border-top: 0; }
+  .kv .name { flex: 1; color: var(--text); }
+  .kv .note { color: var(--faint); font-size: 11.5px; }
+  .action {
+    padding: 4px 11px; border: 1px solid var(--accent-border); border-radius: 999px;
+    color: var(--accent-text); background: transparent; font-size: 11.5px; text-decoration: none;
+    white-space: nowrap;
+  }
+  .action:hover { background: var(--accent-soft); }
+  .action.deny { border-color: var(--line-strong); color: var(--muted); }
+  .action.deny:hover { background: var(--raised); color: var(--danger); }
+  .pill {
+    display: inline-block; padding: 2px 9px; border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent-text); font-size: 11px;
+  }
+
+  /* choices (settings) */
+  .choices { display: grid; gap: 8px; }
+  .choice {
+    display: flex; align-items: center; gap: 12px; padding: 11px 13px;
+    border: 1px solid var(--line); border-radius: 11px; background: var(--raised);
+    color: var(--text); text-decoration: none;
+  }
+  .choice:hover { border-color: var(--line-strong); }
+  .choice[aria-current="true"] {
+    border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text);
+  }
+  .choice .label { font-weight: 500; }
+  .choice .hint { margin-left: auto; color: var(--faint); font-size: 11.5px; }
+  .choice[aria-current="true"] .hint { color: var(--accent-text); }
+  .choice .dot {
+    width: 16px; height: 16px; flex: none; border-radius: 999px;
+    border: 1px solid var(--line-strong);
+  }
+  .choice[aria-current="true"] .dot {
+    border-color: var(--accent); background: var(--accent);
+    box-shadow: inset 0 0 0 3px var(--panel);
+  }
+
+  .accent-row {
+    display: flex; align-items: center; gap: 14px; margin-top: 16px;
+    padding-top: 14px; border-top: 1px solid var(--line);
+  }
+  .accent-row .caption { color: var(--muted); font-size: 12.5px; }
+  .swatches { display: flex; gap: 11px; }
+  .swatch {
+    width: 30px; height: 30px; border-radius: 999px; border: 1px solid var(--line-strong);
+    text-decoration: none; display: grid; place-items: center;
+  }
+  .swatch[aria-current="true"] {
+    border-color: transparent;
+    box-shadow: 0 0 0 2px var(--panel), 0 0 0 3.5px var(--accent);
+  }
+  .swatch span { width: 20px; height: 20px; border-radius: 999px; display: block; }
+  .swatch.custom { position: relative; overflow: hidden; }
+  .swatch.custom span {
+    background: conic-gradient(#ff5c5c, #f2b25c, #6fcf97, #45d0be, #4da3ff, #a98bff, #ff5c5c);
+  }
+  .swatch.custom input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
+  .swatch.custom input:focus-visible { opacity: 0; }
+  .accent-hex { color: var(--faint); font: 11.5px/1 ui-monospace, "SF Mono", Menlo, monospace; }
+
+  .addon-head { display: flex; align-items: baseline; gap: 8px; }
+  .addon-name { font-size: 14px; font-weight: 600; color: var(--text); }
+  .addon-version { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+  .addon-source { margin-left: auto; color: var(--faint); font-size: 11px; }
+  .addon-desc { margin: 5px 0 0; color: var(--muted); font-size: 12.5px; }
+  .addon-actions { display: flex; gap: 8px; margin-top: 13px; }
+  .addon-actions .action { padding: 5px 13px; font-size: 12px; cursor: pointer; }
+  .pick { display: flex; align-items: center; gap: 10px; margin: -6px 0 18px; }
+  .pick .action { padding: 6px 13px; font-size: 12px; }
+  .pick-hint { color: var(--faint); font-size: 11.5px; }
+  .card.off .addon-name { color: var(--muted); }
+  .card.off .addon-desc { opacity: 0.7; }
+  .perms { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 11px; }
+  .perm {
+    padding: 2px 8px; border: 1px solid var(--line); border-radius: 6px;
+    background: var(--raised); color: var(--muted);
+    font: 11px/1.6 ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .warnings { margin: 10px 0 0; padding-left: 17px; color: var(--faint); font-size: 11.5px; }
+  .warnings li { margin: 2px 0; }
+
+  .site-head { display: flex; align-items: center; gap: 10px; }
+  .site-host {
+    flex: 1; min-width: 0; overflow: hidden; color: var(--text); text-overflow: ellipsis;
+    white-space: nowrap; font: 12.5px ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .chips { display: flex; flex-wrap: wrap; gap: 7px; margin-top: 12px; }
+  .chip {
+    display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px;
+    border: 1px solid var(--accent-border); border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent-text);
+    font-size: 11.5px; text-decoration: none;
+  }
+  .chip:hover { border-color: var(--line-strong); background: var(--raised); color: var(--danger); }
+  .chip .x { opacity: 0.55; font-size: 13px; line-height: 1; }
+  .chip.static { border-color: var(--line-strong); background: var(--raised); color: var(--muted); }
+  .chip.static:hover { color: var(--muted); }
+
+  .hero { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 64px 0 30px; text-align: center; }
+  .hero svg { width: 68px; height: 68px; }
+  .hero h1 { margin: 0; font-size: 33px; letter-spacing: -0.025em; }
+  .hero p { margin: 0; max-width: 36em; color: var(--muted); }
+  /* Four cards, two rows: a 3+1 wrap left the last card orphaned at every width
+     this column can take. */
+  .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 20px; }
+  @media (max-width: 560px) { .cards { grid-template-columns: 1fr; } }
+  .cards > a { min-width: 0; }
+  .cards a {
+    display: block; padding: 16px; border: 1px solid var(--line); border-radius: 13px;
+    background: var(--panel); color: var(--text); text-decoration: none;
+    transition: border-color 120ms ease, transform 120ms ease;
+  }
+  .cards a:hover { border-color: var(--accent-border); transform: translateY(-1px); }
+  .cards strong { display: block; font-size: 13.5px; margin-bottom: 3px; }
+  .cards span { color: var(--muted); font-size: 12px; }
+
+  kbd, code {
+    padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px;
+    background: var(--raised); color: var(--muted); font: inherit; font-size: 11px;
+  }
+  code { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: 11px; }
+  .footnote { margin-top: 26px; color: var(--faint); font-size: 11.5px; line-height: 1.8; }
+  .footnote .action { margin-left: 6px; }
+  .about { color: var(--muted); font-size: 12.5px; }
+  .about strong { color: var(--text); font-weight: 500; }
+
+  /* Hover lifts and page changes here are decoration; for anyone who has asked
+     the system for less motion, none of it animates. */
+  @media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after {
+      animation-duration: 0.001ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.001ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+`;
+
+/** Accent variables for the current accent, per mode, so light/dark both work. */
+function accentCss(accent) {
+  const block = (mode) =>
+    Object.entries(accentTokens(mode, accent))
+      .map(([name, value]) => `${name}:${value};`)
+      .join('');
+  return `:root{${block('dark')}}@media (prefers-color-scheme: light){:root{${block('light')}}}`;
+}
+
+function layout({ title, body, nonce, script, section, accent }) {
+  const navLink = (page, label) =>
+    page === section
+      ? `<span>${label}</span>`
+      : `<a href="${escapeHtml(internalUrl(page))}">${label}</a>`;
+
+  return `<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>${escapeHtml(title)}</title>
+<style>${STYLE}${accentCss(accent)}</style>
+</head>
+<body>
+<header>
+  <a class="brand" href="${escapeHtml(internalUrl('newtab'))}">${markMarkup('nav')}${escapeHtml(brand.name)}</a>
+  <nav>
+    ${navLink('bookmarks', 'Bookmarks')}
+    ${navLink('history', 'History')}
+    ${navLink('sites', 'Sites')}
+    ${navLink('addons', 'Add-ons')}
+    ${navLink('settings', 'Settings')}
+  </nav>
+</header>
+<main>${body}</main>
+${nonce && script ? `<script nonce="${nonce}">${script}</script>` : ''}
+</body>
+</html>`;
+}
+
+const FILTER_SCRIPT = `
+(function () {
+  var input = document.getElementById('q');
+  if (!input) return;
+  var rows = Array.prototype.slice.call(document.querySelectorAll('[data-search]'));
+  var shown = document.getElementById('shown');
+  var empty = document.getElementById('empty');
+  function apply() {
+    var needle = input.value.trim().toLowerCase();
+    var visible = 0;
+    rows.forEach(function (row) {
+      var hit = needle === '' || row.getAttribute('data-search').indexOf(needle) !== -1;
+      row.hidden = !hit;
+      if (hit) visible += 1;
+    });
+    if (shown) shown.textContent = String(visible);
+    if (empty) empty.hidden = visible !== 0;
+  }
+  input.addEventListener('input', apply);
+  apply();
+  input.focus();
+  input.select();
+})();
+`;
+
+const COLOUR_SCRIPT = `
+(function () {
+  var input = document.getElementById('accent-custom');
+  if (!input) return;
+  input.addEventListener('change', function () {
+    if (!input.value) return;
+    location.href = input.getAttribute('data-action') + '&hex=' + encodeURIComponent(input.value);
+  });
+})();
+`;
+
+function newTabPage({ accent }) {
+  const body = `
+    <div class="hero">
+      ${markMarkup('hero')}
+      <h1>${escapeHtml(brand.name)}</h1>
+      <p>${escapeHtml(brand.tagline)}</p>
+    </div>
+    <div class="cards">
+      <a href="${escapeHtml(internalUrl('bookmarks'))}"><strong>Bookmarks</strong><span>Pages you kept, saved on this machine</span></a>
+      <a href="${escapeHtml(internalUrl('history'))}"><strong>History</strong><span>Search everything you visited</span></a>
+      <a href="${escapeHtml(internalUrl('sites'))}"><strong>Site exceptions</strong><span>Every permission and allow-rule you granted</span></a>
+      <a href="${escapeHtml(internalUrl('settings'))}"><strong>Settings</strong><span>Theme, accent, search engine and DNS</span></a>
+    </div>
+    <p class="footnote">
+      Type a URL or a search above, or press <kbd>Ctrl</kbd>+<kbd>L</kbd> to jump to the address bar.
+      <kbd>Ctrl</kbd>+<kbd>F</kbd> finds text, <kbd>Ctrl</kbd>+<kbd>,</kbd> opens settings,
+      <kbd>Ctrl</kbd>+<kbd>+</kbd> zooms the page (remembered per site).
+      Trackers, ads and known malicious hosts are blocked before they load.
+    </p>`;
+  return layout({ title: brand.name, body, section: 'newtab', accent });
+}
+
+function bookmarksPage({ store, params, nonce, accent, favicons }) {
+  const remove = params.get('remove');
+  if (remove) store.removeBookmark(remove);
+
+  const query = params.get('q') ?? '';
+  const bookmarks = store.listBookmarks(query);
+  const total = store.listBookmarks('').length;
+
+  const rows = bookmarks
+    .map((bookmark) => {
+      const host = hostFromUrl(bookmark.url);
+      const searchable = `${bookmark.title ?? ''} ${host} ${bookmark.url}`.toLowerCase();
+      const icon = favicons ? favicons.getForUrl(bookmark.url) : '';
+      return `<li class="row" data-search="${escapeHtml(searchable)}">
+        ${
+          icon
+            ? `<img class="row-icon" src="${escapeHtml(icon)}" alt="">`
+            : '<span class="row-icon placeholder" aria-hidden="true"></span>'
+        }
+        <a class="title" href="${escapeHtml(bookmark.url)}">${escapeHtml(bookmark.title || host)}</a>
+        <span class="host">${escapeHtml(host)}</span>
+        <a class="remove" title="Remove bookmark" aria-label="Remove bookmark" href="${escapeHtml(
+          internalUrl('bookmarks', { remove: bookmark.id, q: query }),
+        )}">&times;</a>
+      </li>`;
+    })
+    .join('');
+
+  const body = `
+    <h1>Bookmarks</h1>
+    <p class="sub">${total} saved on this machine. Nothing is synced anywhere.</p>
+    <form class="search" method="get" action="${escapeHtml(internalUrl('bookmarks'))}">
+      <input id="q" name="q" type="search" placeholder="Filter bookmarks" value="${escapeHtml(query)}" aria-label="Filter bookmarks">
+    </form>
+    ${
+      rows
+        ? `<ul>${rows}</ul>`
+        : `<p class="empty" id="empty">No bookmarks yet. Press <kbd>Ctrl</kbd>+<kbd>D</kbd> on a page to save it.</p>`
+    }
+    <p class="footnote"><span id="shown">${bookmarks.length}</span> shown. Press <kbd>Ctrl</kbd>+<kbd>D</kbd> to bookmark the current page.</p>`;
+
+  return layout({
+    title: `${brand.name} — Bookmarks`,
+    body,
+    section: 'bookmarks',
+    nonce,
+    script: FILTER_SCRIPT,
+    accent,
+  });
+}
+
+function historyPage({ store, params, nonce, accent }) {
+  if (params.get('clear')) store.clearHistory();
+  const remove = params.get('remove');
+  if (remove) store.removeHistory(remove);
+
+  const query = params.get('q') ?? '';
+  const entries = store.searchHistory(query, 500);
+  const total = store.searchHistory('', 100000).length;
+
+  const rows = entries
+    .map((entry) => {
+      const host = hostFromUrl(entry.url);
+      const searchable = `${entry.title ?? ''} ${host} ${entry.url}`.toLowerCase();
+      return `<li class="row" data-search="${escapeHtml(searchable)}">
+        <a class="title" href="${escapeHtml(entry.url)}">${escapeHtml(entry.title || host)}</a>
+        <span class="when">${escapeHtml(formatTime(entry.visitedAt))}</span>
+        <span class="host">${escapeHtml(host)}</span>
+        <a class="remove" title="Forget this page" aria-label="Forget this page" href="${escapeHtml(
+          internalUrl('history', { remove: entry.url, q: query }),
+        )}">&times;</a>
+      </li>`;
+    })
+    .join('');
+
+  const body = `
+    <h1>History</h1>
+    <p class="sub">${total} entries on this machine. Private windows are never recorded.</p>
+    <form class="search" method="get" action="${escapeHtml(internalUrl('history'))}">
+      <input id="q" name="q" type="search" placeholder="Search history" value="${escapeHtml(query)}" aria-label="Search history">
+    </form>
+    ${
+      rows
+        ? `<ul>${rows}</ul>`
+        : `<p class="empty" id="empty">Nothing here${query ? ' for that search' : ' yet'}.</p>`
+    }
+    <p class="footnote">
+      <span id="shown">${entries.length}</span> shown.
+      <a class="action deny" href="${escapeHtml(internalUrl('history', { clear: '1' }))}">Clear all history</a>
+    </p>`;
+
+  return layout({
+    title: `${brand.name} — History`,
+    body,
+    section: 'history',
+    nonce,
+    script: FILTER_SCRIPT,
+    accent,
+  });
+}
+
+function sitePage({ store, params, siteContext, accent }) {
+  const host = (params.get('site') ?? '').toLowerCase();
+
+  if (!host) {
+    const body = `<h1>Site settings</h1><p class="sub">Open a page, then use the shield in the address bar to manage that site.</p>`;
+    return layout({ title: `${brand.name} — Site settings`, body, section: 'site', accent });
+  }
+
+  const permission = params.get('permission');
+  const state = params.get('state');
+  if (permission && (state === 'allow' || state === 'deny')) {
+    store.setPermission(host, permission, state === 'allow');
+  }
+  const allow = params.get('allow');
+  if (allow) store.setBlockedHostException(host, allow, true);
+  const deny = params.get('deny');
+  if (deny) store.setBlockedHostException(host, deny, false);
+
+  const site = store.site(host);
+  const context = siteContext(host) ?? { blockedHosts: [] };
+
+  const permissionRow = (name, label) => {
+    const granted = site.permissions[name] === 'allow';
+    return `<div class="kv">
+      <span class="name">${escapeHtml(label)}</span>
+      <span class="note">${granted ? 'allowed for this site' : 'blocked'}</span>
+      <a class="action${granted ? ' deny' : ''}" href="${escapeHtml(
+        internalUrl('site', { site: host, permission: name, state: granted ? 'deny' : 'allow' }),
+      )}">${granted ? 'Block' : 'Allow'}</a>
+    </div>`;
+  };
+
+  const blockedRows = context.blockedHosts.length
+    ? context.blockedHosts
+        .map(
+          (entry) => `<div class="kv">
+            <span class="name">${escapeHtml(entry.host)}</span>
+            <span class="note">${entry.count} blocked</span>
+            ${
+              site.allowHosts.includes(entry.host)
+                ? `<a class="action deny" href="${escapeHtml(
+                    internalUrl('site', { site: host, deny: entry.host }),
+                  )}">Allow again</a>`
+                : `<a class="action" href="${escapeHtml(
+                    internalUrl('site', { site: host, allow: entry.host }),
+                  )}">Allow</a>`
+            }
+          </div>`,
+        )
+        .join('')
+    : `<p class="empty">Nothing blocked on this page right now. Reload it and the counter will fill in.</p>`;
+
+  const allowedRows = site.allowHosts.length
+    ? site.allowHosts
+        .map(
+          (blockedHost) => `<div class="kv">
+            <span class="name">${escapeHtml(blockedHost)}</span>
+            <span class="note"><span class="pill">allowed</span></span>
+            <a class="action deny" href="${escapeHtml(
+              internalUrl('site', { site: host, deny: blockedHost }),
+            )}">Block again</a>
+          </div>`,
+        )
+        .join('')
+    : '';
+
+  const body = `
+    <h1>${escapeHtml(host)}</h1>
+    <p class="sub">Exceptions apply to this exact host only. Everything else stays blocked.</p>
+    <div class="card">
+      <h2>Permissions</h2>
+      ${permissionRow('media', 'Camera and microphone')}
+      ${permissionRow('geolocation', 'Location')}
+      ${permissionRow('notifications', 'Notifications')}
+      ${permissionRow('midi', 'MIDI devices')}
+    </div>
+    <div class="card">
+      <h2>Blocked requests on this page</h2>
+      ${blockedRows}
+    </div>
+    ${allowedRows ? `<div class="card"><h2>Requests you allowed here</h2>${allowedRows}</div>` : ''}
+    <p class="footnote">
+      Screen capture, clipboard reads, USB/HID/serial and external launches cannot be enabled — by design.
+      <a class="action" href="${escapeHtml(internalUrl('sites'))}">All site exceptions</a>
+    </p>`;
+
+  return layout({ title: `${brand.name} — ${host}`, body, section: 'site', accent });
+}
+
+/**
+ * Everything the user has granted, in one list, revocable one item at a time or
+ * wholesale. This is the page that makes the per-site model auditable: without
+ * it, an exception granted months ago is only discoverable by visiting the site.
+ */
+function sitesPage({ store, accent }) {
+  const sites = store.listSites();
+
+  const permissionLabel = (name) =>
+    ({
+      media: 'Camera & microphone',
+      geolocation: 'Location',
+      notifications: 'Notifications',
+      midi: 'MIDI',
+    })[name] ?? name;
+
+  const cards = sites
+    .map((site) => {
+      const chips = [
+        ...site.permissions.map(
+          (permission) => `<a class="chip" href="${escapeHtml(
+            internalUrl('sites', { site: site.host, permission }),
+          )}" aria-label="Revoke ${escapeHtml(permissionLabel(permission))} for ${escapeHtml(
+            site.host,
+          )}">${escapeHtml(permissionLabel(permission))}<span class="x" aria-hidden="true">×</span></a>`,
+        ),
+        ...site.allowHosts.map(
+          (allowed) => `<a class="chip" href="${escapeHtml(
+            internalUrl('sites', { site: site.host, revoke: allowed }),
+          )}" aria-label="Block ${escapeHtml(allowed)} again on ${escapeHtml(
+            site.host,
+          )}">Allows ${escapeHtml(allowed)}<span class="x" aria-hidden="true">×</span></a>`,
+        ),
+        site.zoom !== 1
+          ? `<span class="chip static">Zoom ${escapeHtml(formatZoom(site.zoom))}</span>`
+          : '',
+      ]
+        .filter(Boolean)
+        .join('');
+
+      return `<div class="card">
+        <div class="site-head">
+          <span class="site-host">${escapeHtml(site.host)}</span>
+          <a class="action deny" href="${escapeHtml(
+            internalUrl('sites', { clear: site.host }),
+          )}" aria-label="Revoke every exception for ${escapeHtml(site.host)}">Revoke all</a>
+        </div>
+        <div class="chips">${chips}</div>
+      </div>`;
+    })
+    .join('');
+
+  const body = `
+    <h1>Site exceptions</h1>
+    <p class="sub">${
+      sites.length
+        ? `${sites.length} site${sites.length === 1 ? '' : 's'} with something granted. Click an item to revoke it.`
+        : 'Nothing granted yet. Permissions stay blocked until you allow one for a specific site.'
+    }</p>
+    ${cards || '<p class="empty">Open the shield in the address bar to allow a permission or a blocked host.</p>'}
+    ${
+      sites.length
+        ? `<p class="footnote">Zoom is remembered per site, so it shows up here too.
+            <a class="action deny" href="${escapeHtml(
+              internalUrl('sites', { clear: 'all' }),
+            )}">Revoke everything</a></p>`
+        : ''
+    }`;
+
+  return layout({ title: `${brand.name} — Sites`, body, section: 'sites', accent });
+}
+
+/**
+ * Add-ons.
+ *
+ * Installed packages are Firefox WebExtensions, unpacked into the profile and
+ * run by Chromium's extension loader. The list is the audit view: what each
+ * add-on asked to be allowed to do, what had to be rewritten to make it load,
+ * and a switch to stop it running without deleting it.
+ */
+function addonsPage({ addons, params, accent }) {
+  if (!addons) {
+    // Private windows: Chromium will not load an extension into a throwaway
+    // session, so say that plainly instead of failing like an error.
+    const body = `
+      <h1>Add-ons</h1>
+      <p class="sub">Add-ons are switched off in private windows.</p>
+      <div class="card">
+        <h2>Why</h2>
+        <p class="about">
+          A private window gets a throwaway session that is thrown away when it closes, and an
+          extension cannot be loaded into one. Nothing installed in this browser runs here, so
+          nothing you do on a private page is seen by an add-on.
+        </p>
+      </div>
+      <p class="footnote">Open a normal window to install, disable or remove add-ons.</p>`;
+    return layout({ title: `${brand.name} — Add-ons`, body, section: 'addons', accent });
+  }
+
+  const list = addons.list();
+  const installed = params.get('installed');
+  const error = params.get('error');
+
+  const cards = list
+    .map((addon) => {
+      const permissions = addon.permissions.length
+        ? `<div class="perms" aria-label="Permissions this add-on asked for">${addon.permissions
+            .map((permission) => `<span class="perm">${escapeHtml(permission)}</span>`)
+            .join('')}</div>`
+        : '<div class="perms"><span class="perm">no special permissions</span></div>';
+
+      const notes = [...(addon.error ? [`the engine refused it: ${addon.error}`] : []), ...addon.warnings];
+      const warnings = notes.length
+        ? `<ul class="warnings">${notes.map((note) => `<li>${escapeHtml(note)}</li>`).join('')}</ul>`
+        : '';
+
+      const toggle = addon.enabled
+        ? `<a class="action deny" href="${escapeHtml(
+            internalUrl('addons', { disable: addon.id }),
+          )}">Disable</a>`
+        : `<a class="action" href="${escapeHtml(internalUrl('addons', { enable: addon.id }))}">Enable</a>`;
+
+      return `<div class="card${addon.enabled ? '' : ' off'}">
+        <div class="addon-head">
+          <span class="addon-name">${escapeHtml(addon.name)}</span>
+          <span class="addon-version">${escapeHtml(addon.version)}</span>
+          <span class="addon-source">${escapeHtml(
+            addon.source === 'file' ? 'from a file' : addon.source,
+          )}</span>
+        </div>
+        ${addon.description ? `<p class="addon-desc">${escapeHtml(addon.description)}</p>` : ''}
+        ${permissions}
+        ${warnings}
+        <div class="addon-actions">
+          ${toggle}
+          <a class="action deny" href="${escapeHtml(
+            internalUrl('addons', { remove: addon.id }),
+          )}" aria-label="Remove ${escapeHtml(addon.name)}">Remove</a>
+        </div>
+      </div>`;
+    })
+    .join('');
+
+  const body = `
+    <h1>Add-ons</h1>
+    <p class="sub">${list.length
+      ? `${list.length} installed in this profile.`
+      : 'Nothing installed yet.'} Firefox add-ons run inside Flint; they are disabled in private windows.</p>
+
+    ${installed ? `<div class="notice ok" role="status">Added ${escapeHtml(installed)}.</div>` : ''}
+    ${error ? `<div class="notice error" role="alert">Not installed: ${escapeHtml(error)}</div>` : ''}
+
+    <form class="search" method="get" action="${escapeHtml(internalUrl('addons'))}">
+      <input name="install" type="text" spellcheck="false" autocomplete="off"
+        placeholder="https://addons.mozilla.org/firefox/downloads/…/addon.xpi"
+        aria-label="Add-on package URL">
+      <button class="action" type="submit">Install</button>
+    </form>
+
+    <p class="pick">
+      <a class="action" href="${escapeHtml(internalUrl('addons', { pick: '1' }))}">Install from file…</a>
+      <span class="pick-hint">choose a <code>.xpi</code> already on this machine</span>
+    </p>
+
+    ${cards || '<p class="empty">Paste a package URL above, or press install on addons.mozilla.org.</p>'}
+
+    <p class="footnote">
+      Packages come from <code>addons.mozilla.org</code>, or from a file you choose on this machine.
+      Nothing is fetched from anywhere else.
+      They run on Chromium, which implements a smaller extension API than Firefox: add-ons built on
+      content scripts, storage and messaging work, Firefox-only APIs do not. Anything removed to
+      make a package load is listed above.<br>
+      An add-on can read and change the pages you visit. Install only what you trust.
+    </p>`;
+
+  return layout({ title: `${brand.name} — Add-ons`, body, section: 'addons', accent });
+}
+
+const THEME_LABELS = {
+  system: { label: 'System', hint: 'Follow the operating system' },
+  light: { label: 'Light', hint: 'Always light' },
+  dark: { label: 'Dark', hint: 'Always dark' },
+};
+
+const DNS_COPY = {
+  secure: { label: 'Encrypted, strict', hint: 'DoH only — refuses to fall back' },
+  automatic: { label: 'Encrypted, fallback', hint: 'DoH when available' },
+  off: { label: 'System resolver', hint: 'Plaintext DNS' },
+};
+
+const HTTPS_COPY = {
+  upgrade: { label: 'Upgrade to HTTPS', hint: 'Default' },
+  off: { label: 'Only when asked', hint: 'Open http:// as written' },
+};
+
+function settingsPage({ store, accent, version, nonce }) {
+  const settings = store.settings();
+
+  const choice = (href, { label, hint }, selected) => `<a class="choice" href="${escapeHtml(
+    href,
+  )}" ${selected ? 'aria-current="true"' : 'aria-current="false"'}>
+      <span class="dot" aria-hidden="true"></span>
+      <span class="label">${escapeHtml(label)}</span>
+      ${hint ? `<span class="hint">${escapeHtml(hint)}</span>` : ''}
+    </a>`;
+
+  const themeChoices = Object.entries(THEME_LABELS)
+    .map(([value, copy]) =>
+      choice(internalUrl('settings', { theme: value }), copy, settings.theme === value),
+    )
+    .join('');
+
+  const swatches = Object.entries(ACCENTS)
+    .map(
+      ([value, hex]) => `<a class="swatch" href="${escapeHtml(
+        internalUrl('settings', { accent: value }),
+      )}" title="${escapeHtml(value)}" aria-label="${escapeHtml(value)} accent" ${
+        settings.accent === value ? 'aria-current="true"' : 'aria-current="false"'
+      }><span style="background:${hex}"></span></a>`,
+    )
+    .join('');
+
+  // The colour input submits through a nonce'd script rather than a form: a
+  // native picker has no text field to submit, and this keeps the URL that
+  // results in the same one every other choice produces.
+  const customSwatch = `<label class="swatch custom" title="Choose any colour" ${
+    settings.accent === 'custom' ? 'aria-current="true"' : 'aria-current="false"'
+  }>
+    <span aria-hidden="true"></span>
+    <input type="color" id="accent-custom" value="${escapeHtml(settings.accentCustom)}"
+      aria-label="Custom accent colour"
+      data-action="${escapeHtml(internalUrl('settings'))}?accent=custom">
+  </label>`;
+
+  const engineChoices = Object.entries(SEARCH_ENGINES)
+    .map(([value, engine]) =>
+      choice(
+        internalUrl('settings', { engine: value }),
+        { label: engine.label, hint: value === 'duckduckgo' ? 'default' : '' },
+        settings.searchEngine === value,
+      ),
+    )
+    .join('');
+
+  const dnsChoices = DNS_MODES.map((mode) =>
+    choice(internalUrl('settings', { dns: mode }), DNS_COPY[mode], settings.dnsMode === mode),
+  ).join('');
+
+  const httpsChoices = HTTPS_MODES.map((mode) =>
+    choice(internalUrl('settings', { https: mode }), HTTPS_COPY[mode], settings.httpsMode === mode),
+  ).join('');
+
+  const body = `
+    <h1>Settings</h1>
+    <p class="sub">Kept on this machine, in one file. Nothing is synced.</p>
+
+    <div class="card">
+      <h2>Appearance</h2>
+      <div class="choices">${themeChoices}</div>
+      <div class="accent-row">
+        <span class="caption">Accent</span>
+        <div class="swatches" role="group" aria-label="Accent colour">${swatches}${customSwatch}</div>
+        <span class="accent-hex">${escapeHtml(
+          settings.accent === 'custom' ? settings.accentCustom : '',
+        )}</span>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Search</h2>
+      <div class="choices">${engineChoices}</div>
+    </div>
+
+    <div class="card">
+      <h2>Privacy</h2>
+      <div class="choices">${dnsChoices}</div>
+      <p class="footnote" style="margin-top:14px">
+        Tracker, ad and malware-host blocking is always on — requests are stopped before they
+        leave the browser.
+        <a class="action" href="${escapeHtml(internalUrl('sites'))}">Site exceptions</a>
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>Connection</h2>
+      <div class="choices">${httpsChoices}</div>
+      <p class="footnote" style="margin-top:14px">
+        Plain-http pages are requested over https first, so the unencrypted request is never sent.
+        A host with no working https — an old site, an appliance on your own network — is opened
+        over http, and remembered for an hour.
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>About</h2>
+      <p class="about">
+        <strong>${escapeHtml(brand.name)} ${escapeHtml(version)}</strong><br>
+        Chromium engine, sandboxed renderers, no bridge from pages to the browser.
+        Updates are checked only when a feed is configured.
+      </p>
+    </div>`;
+
+  return layout({
+    title: `${brand.name} — Settings`,
+    body,
+    section: 'settings',
+    nonce,
+    script: COLOUR_SCRIPT,
+    accent,
+  });
+}
+
+function errorPage(message, accent) {
+  const body = `<h1>Something went wrong</h1><p class="sub">${escapeHtml(message)}</p>`;
+  return layout({ title: `${brand.name} — Error`, body, accent });
+}
+
+/**
+ * Why a page did not load, told without guessing.
+ *
+ * `code` is Chromium's net error (< 0) or its HTTP status (> 0); the two mean
+ * different things, so they get different sentences and different advice.
+ */
+function loadErrorPage({ url, code, description, accent, engine }) {
+  const failed = Number(code) || 0;
+  // Only a real web address may become a link: `flint://error?url=javascript:…`
+  // typed into the address bar must not turn into a clickable script URL.
+  const retryable = isWebUrl(url);
+  const searchable = retryable && (failed === 0 || failed < 0);
+  const title = failed > 0 ? `The site answered ${failed}` : 'This site can’t be reached';
+  const detail = (() => {
+    if (failed > 0) return 'The page exists, but the server refused to serve it.';
+    switch (failed) {
+      case -105: // ERR_NAME_NOT_RESOLVED
+        return 'That name does not resolve. Check the spelling, or the network you are on.';
+      case -106: // ERR_INTERNET_DISCONNECTED
+        return 'This device is not connected to a network.';
+      case -102: // ERR_CONNECTION_REFUSED
+        return 'Nothing is listening at that address, or a firewall is refusing it.';
+      case -118: // ERR_CONNECTION_TIMED_OUT
+        return 'The server did not answer in time.';
+      case -200: // ERR_CERT_COMMON_NAME_INVALID
+      case -202: // ERR_CERT_AUTHORITY_INVALID
+        return 'Its certificate does not verify, so nothing was loaded. This is not a warning you can click past.';
+      default:
+        return description || 'The connection failed before anything was loaded.';
+    }
+  })();
+
+  const body = `
+    <h1>${escapeHtml(title)}</h1>
+    <p class="sub">${escapeHtml(detail)}</p>
+    <p class="failed-url"><code>${escapeHtml(url || '')}</code></p>
+    <p class="footnote">
+      ${retryable ? `<a class="action" href="${escapeHtml(url)}">Try again</a>` : ''}
+      ${
+        searchable
+          ? `<a class="action" href="${escapeHtml(searchUrl(url, engine))}">Search for this address</a>`
+          : ''
+      }
+      <a class="action" href="${escapeHtml(internalUrl('newtab'))}">Open a new tab</a>
+    </p>
+    <p class="footnote">${escapeHtml(brand.name)} refused to display this page. Nothing was executed.</p>`;
+
+  return layout({ title: `${brand.name} — ${title}`, body, accent });
+}
+
+function newNonce() {
+  return crypto.randomBytes(16).toString('base64');
+}
+
+function contentSecurityPolicy(nonce) {
+  const style = "style-src 'unsafe-inline'"; // generated pages carry their own styles
+  const script = nonce ? `script-src 'nonce-${nonce}'` : "script-src 'none'";
+  return `default-src 'none'; ${style}; ${script}; img-src data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`;
+}
+
+function htmlResponse(body, nonce) {
+  return new Response(body, {
+    headers: {
+      'content-type': 'text/html; charset=utf-8',
+      'content-security-policy': contentSecurityPolicy(nonce),
+      'x-frame-options': 'DENY',
+      'x-content-type-options': 'nosniff',
+      'referrer-policy': 'no-referrer',
+    },
+  });
+}
+
+/**
+ * Overridable native file picker for add-on packages. The real one is a modal
+ * dialog; the e2e harness swaps in a function so it can drive the same path.
+ */
+let addonFilePicker = null;
+
+function setAddonFilePicker(fn) {
+  addonFilePicker = fn;
+}
+
+/** Ask for an add-on package on disk. Returns '' when the user cancels. */
+async function chooseAddonFile() {
+  if (addonFilePicker) return (await addonFilePicker()) || '';
+  const chosen = await dialog.showOpenDialog({
+    title: 'Install an add-on from a file',
+    buttonLabel: 'Install',
+    properties: ['openFile'],
+    filters: [{ name: 'Firefox add-ons', extensions: ['xpi', 'zip'] }],
+  });
+  return chosen.canceled ? '' : ((chosen.filePaths ?? [])[0] ?? '');
+}
+
+/** 302 back to a clean URL after an action, so the omnibox does not keep `?theme=…`. */
+function redirect(location) {
+  return new Response(null, { status: 302, headers: { location } });
+}
+
+/** Install the flint:// handler on one session. */
+function registerInternalPages(
+  ses,
+  {
+    store,
+    siteContext = () => ({ blockedHosts: [] }),
+    onChangeSetting = () => {},
+    addons = null,
+    favicons = null,
+    version = '',
+  },
+) {
+  ses.protocol.handle(brand.scheme, async (request) => {
+    let page = '';
+    let params = new URLSearchParams();
+    try {
+      const url = new URL(request.url);
+      page = url.hostname;
+      params = url.searchParams;
+    } catch {
+      return new Response('Bad request', { status: 400 });
+    }
+
+    const settings = store.settings();
+    const accent = accentHue(settings.accent, settings.accentCustom);
+
+    try {
+      if (page === 'settings') {
+        const preset = params.get('accent');
+        const hex = params.get('hex');
+        if (preset === 'custom' || hex) {
+          if (hex) onChangeSetting('accentCustom', hex);
+          if (preset === 'custom') onChangeSetting('accent', 'custom');
+          return redirect(internalUrl('settings'));
+        }
+
+        const action = [
+          ['theme', 'theme'],
+          ['accent', 'accent'],
+          ['engine', 'searchEngine'],
+          ['dns', 'dnsMode'],
+          ['https', 'httpsMode'],
+        ].find(([param]) => params.get(param));
+        if (action) {
+          onChangeSetting(action[1], params.get(action[0]));
+          return redirect(internalUrl('settings'));
+        }
+
+        const nonce = newNonce();
+        return htmlResponse(settingsPage({ store, accent, version, nonce }), nonce);
+      }
+
+      if (page === 'sites') {
+        const clear = params.get('clear');
+        const host = (params.get('site') ?? '').toLowerCase();
+        const permission = params.get('permission');
+        const revoke = params.get('revoke');
+
+        if (clear === 'all') store.clearSites();
+        else if (clear) store.clearSite(clear);
+        if (host && permission) store.setPermission(host, permission, false);
+        if (host && revoke) store.setBlockedHostException(host, revoke, false);
+
+        if (clear || (host && (permission || revoke))) return redirect(internalUrl('sites'));
+        return htmlResponse(sitesPage({ store, accent }));
+      }
+
+      if (page === 'newtab') return htmlResponse(newTabPage({ accent }));
+
+      // Rendered for a failed load. The parameters come from the tab manager, so
+      // nothing here is trusted: every value is escaped, and the only links are
+      // a search for the address and a new tab.
+      if (page === 'error') {
+        return htmlResponse(
+          loadErrorPage({
+            url: params.get('url') ?? '',
+            code: params.get('code') ?? '',
+            description: params.get('description') ?? '',
+            accent,
+            engine: settings.searchEngine,
+          }),
+        );
+      }
+      if (page === 'bookmarks') {
+        const nonce = newNonce();
+        return htmlResponse(bookmarksPage({ store, params, nonce, accent, favicons }), nonce);
+      }
+      if (page === 'history') {
+        const nonce = newNonce();
+        return htmlResponse(historyPage({ store, params, nonce, accent }), nonce);
+      }
+      if (page === 'addons') {
+        if (!addons) return htmlResponse(addonsPage({ addons: null, params, accent }));
+
+        const install = (params.get('install') ?? '').trim();
+        const enable = params.get('enable');
+        const disable = params.get('disable');
+        const remove = params.get('remove');
+
+        // A package already on disk: the only way to install an add-on that is
+        // not served from addons.mozilla.org. The picker is native and modal, so
+        // the path that reaches the installer is one the user chose themselves.
+        if (params.get('pick')) {
+          const file = await chooseAddonFile();
+          if (!file) return redirect(internalUrl('addons'));
+          try {
+            const addon = await addons.installFromFile(file);
+            return redirect(internalUrl('addons', { installed: `${addon.name} ${addon.version}` }));
+          } catch (pickError) {
+            return redirect(internalUrl('addons', { error: pickError.message }));
+          }
+        }
+
+        try {
+          if (install) {
+            const addon = await addons.installFromUrl(install);
+            return redirect(internalUrl('addons', { installed: `${addon.name} ${addon.version}` }));
+          }
+          if (enable) await addons.setEnabled(enable, true);
+          if (disable) await addons.setEnabled(disable, false);
+          if (remove) await addons.remove(remove);
+        } catch (installError) {
+          return redirect(internalUrl('addons', { error: installError.message }));
+        }
+
+        if (enable || disable || remove) return redirect(internalUrl('addons'));
+        return htmlResponse(addonsPage({ addons, params, accent }));
+      }
+
+      if (page === 'site') return htmlResponse(sitePage({ store, params, siteContext, accent }));
+    } catch (error) {
+      console.error(`[${brand.slug}] internal page failed (${page}):`, error);
+      return htmlResponse(errorPage('The internal page could not be rendered.', accent));
+    }
+
+    return new Response('Not found', { status: 404, headers: { 'content-type': 'text/plain' } });
+  });
+}
+
+module.exports = {
+  registerInternalPages,
+  registerInternalScheme,
+  setAddonFilePicker,
+};

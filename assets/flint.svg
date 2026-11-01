@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024" role="img" aria-label="Flint">
+  <title>Flint</title>
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#141c29"/>
+      <stop offset="0.55" stop-color="#0c1119"/>
+      <stop offset="1" stop-color="#06080e"/>
+    </linearGradient>
+    <!-- Near (lit) knapped face. -->
+    <linearGradient id="near" gradientUnits="userSpaceOnUse" x1="560" y1="170" x2="740" y2="860">
+      <stop offset="0" stop-color="#dcefff"/>
+      <stop offset="0.42" stop-color="#5eb0ff"/>
+      <stop offset="1" stop-color="#2d68a8"/>
+    </linearGradient>
+    <!-- Far face, in shade. -->
+    <linearGradient id="far" gradientUnits="userSpaceOnUse" x1="286" y1="230" x2="512" y2="860">
+      <stop offset="0" stop-color="#4f95dd"/>
+      <stop offset="1" stop-color="#173d67"/>
+    </linearGradient>
+    <linearGradient id="star" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#ffe9c2"/>
+      <stop offset="0.5" stop-color="#ffc46b"/>
+      <stop offset="1" stop-color="#ff9a33"/>
+    </linearGradient>
+    <radialGradient id="glow" cx="0.44" cy="0.5" r="0.88">
+      <stop offset="0" stop-color="#4da3ff" stop-opacity="0.22"/>
+      <stop offset="0.5" stop-color="#4da3ff" stop-opacity="0.06"/>
+      <stop offset="1" stop-color="#4da3ff" stop-opacity="0"/>
+    </radialGradient>
+  </defs>
+
+  <rect width="1024" height="1024" rx="232" fill="url(#plate)"/>
+  <rect x="1.5" y="1.5" width="1021" height="1021" rx="230.5" fill="none" stroke="#324766" stroke-opacity="0.55" stroke-width="3"/>
+
+  <circle cx="512" cy="520" r="470" fill="url(#glow)"/>
+
+  <!-- One stone, two knapped faces: a point, a flared base, a concave heel. The
+       shaded edge bows inward where a flake came off, so the outline reads as a
+       worked point rather than a paper plane. -->
+  <path d="M512 158 L646 528 L736 846 L512 726 Z" fill="url(#near)"/>
+  <path d="M512 158 Q444 330 378 528 L288 846 L512 726 Z" fill="url(#far)"/>
+
+  <!-- Ridge where the faces meet, and the retouched edge of the lit face. Both
+       stay low-contrast: felt, not read. -->
+  <path d="M512 182 V700" stroke="#eaf6ff" stroke-opacity="0.22" stroke-width="7" stroke-linecap="round"/>
+  <path d="M638 540 L722 806" fill="none" stroke="#bfe0ff" stroke-opacity="0.16" stroke-width="6" stroke-linecap="round"/>
+
+  <!-- The spark the strike threw off. Solid shapes, not hairlines, so the mark
+       still reads at favicon size. -->
+  <path d="M742 226 L764 286 L824 308 L764 330 L742 390 L720 330 L660 308 L720 286 Z" fill="url(#star)"/>
+  <circle cx="742" cy="308" r="15" fill="#fff6e3"/>
+  <path d="M862 388 L872 420 L904 430 L872 440 L862 472 L852 440 L820 430 L852 420 Z" fill="url(#star)" fill-opacity="0.9"/>
+</svg>

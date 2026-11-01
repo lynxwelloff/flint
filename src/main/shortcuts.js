@@ -1,0 +1,56 @@
+'use strict';
+
+/**
+ * Shortcuts are handled through `before-input-event` on every WebContents
+ * instead of a native menu, so they work identically whether focus is in the
+ * address bar or in page content, and pages never see the keystrokes we act on.
+ */
+function attachShortcuts(webContents, actions) {
+  webContents.on('before-input-event', (event, input) => {
+    if (input.type !== 'keyDown') return;
+
+    const mod = process.platform === 'darwin' ? input.meta : input.control;
+    const key = typeof input.key === 'string' ? input.key : '';
+    const lower = key.toLowerCase();
+
+    // Escape doubles as "stop loading" and closes the find bar when it is open;
+    // the page still receives the key either way.
+    if (key === 'Escape') {
+      (actions.dismiss ?? actions.stop)?.();
+      return;
+    }
+
+    let handled = true;
+
+    if (mod && input.shift && lower === 'n') actions.newPrivateWindow();
+    else if (mod && input.shift && lower === 'o') actions.bookmarks();
+    else if (mod && input.shift && lower === 'delete') actions.history();
+    else if (mod && !input.alt && lower === 't') actions.newTab();
+    else if (mod && !input.alt && lower === 'w') actions.closeTab();
+    else if (mod && input.shift && key === 'Tab') actions.prevTab();
+    else if (mod && key === 'Tab') actions.nextTab();
+    else if (mod && !input.alt && /^[1-9]$/.test(key)) actions.selectIndex(Number(key) - 1);
+    else if (mod && lower === 'l') actions.focusAddress();
+    else if (mod && lower === 'f') actions.find();
+    else if (mod && (key === '=' || key === '+')) actions.zoomIn?.();
+    else if (mod && (key === '-' || key === '_')) actions.zoomOut?.();
+    else if (mod && key === '0') actions.zoomReset?.();
+    else if (mod && key === ',') actions.settings?.();
+    else if (mod && input.shift && lower === 'a') actions.addons?.();
+    else if (mod && lower === 'j') actions.downloads?.();
+    else if (mod && lower === 'd') actions.bookmark();
+    else if (mod && lower === 'h') actions.history();
+    else if (mod && lower === 'r') actions.reload({ hard: input.shift });
+    else if (key === 'F5') actions.reload({ hard: input.control || input.shift });
+    else if (mod && input.shift && lower === 'i') actions.devTools();
+    else if (key === 'F12') actions.devTools();
+    else if (key === 'F6' || (input.alt && lower === 'd')) actions.focusAddress();
+    else if (input.alt && key === 'ArrowLeft') actions.back();
+    else if (input.alt && key === 'ArrowRight') actions.forward();
+    else handled = false;
+
+    if (handled) event.preventDefault();
+  });
+}
+
+module.exports = { attachShortcuts };

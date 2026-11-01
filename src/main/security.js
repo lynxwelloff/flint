@@ -1,0 +1,134 @@
+'use strict';
+
+/**
+ * Process and session hardening.
+ *
+ * Rules enforced here for every web content in the browser:
+ *   - sandboxed renderer, no Node, no preload, isolated context
+ *   - no <webview>, no WebSQL, no drag-and-drop navigation, no mixed content
+ *   - every permission denied unless policy.js allowlists it or the user has
+ *     explicitly allowed it for that exact site
+ *   - all window opens intercepted and routed back through the tab manager
+ *   - navigation to anything but http(s)/internal pages cancelled
+ */
+
+const {
+  decidePermission,
+  hostFromUrl,
+  isAllowedContentNavigation,
+  isInternalUrl,
+} = require('./policy');
+
+/** webPreferences shared by page content and by the browser chrome. */
+function secureWebPreferences(overrides = {}) {
+  return {
+    sandbox: true,
+    contextIsolation: true,
+    nodeIntegration: false,
+    nodeIntegrationInSubFrames: false,
+    nodeIntegrationInWorker: false,
+    webviewTag: false,
+    webSecurity: true,
+    allowRunningInsecureContent: false,
+    experimentalFeatures: false,
+    enableWebSQL: false,
+    safeDialogs: true,
+    safeDialogsMessage: 'This page is showing dialogs too often.',
+    spellcheck: false,
+    navigateOnDragDrop: false,
+    backgroundThrottling: true,
+    autoplayPolicy: 'document-user-activation-required',
+    v8CacheOptions: 'code',
+    ...overrides,
+  };
+}
+
+/**
+ * `permissionsForSite(host)` returns the stored exceptions for one host, e.g.
+ * `{ media: 'allow' }`. It must be synchronous: Chromium asks for permission
+ * decisions without waiting.
+ */
+function hardenSession(ses, { permissionsForSite = () => null, log = console } = {}) {
+  const exceptionsFor = (url) => {
+    try {
+      return permissionsForSite(hostFromUrl(url));
+    } catch (error) {
+      log.warn?.(`[flint] permission lookup failed: ${error.message}`);
+      return null;
+    }
+  };
+
+  ses.setSpellCheckerEnabled(false);
+  ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const url = details?.requestingUrl || webContents?.getURL?.() || '';
+    const granted = decidePermission(permission, exceptionsFor(url));
+    if (!granted) log.info?.(`[flint] denied permission: ${permission}`);
+    callback(granted);
+  });
+  ses.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
+    const url = requestingOrigin || webContents?.getURL?.() || '';
+    return decidePermission(permission, exceptionsFor(url));
+  });
+  ses.setDevicePermissionHandler(() => false); // no USB/HID/serial device access
+  ses.setDisplayMediaRequestHandler((_request, callback) => callback({})); // no screen capture
+}
+
+/**
+ * Apply the navigation / window-open policy to one page WebContents.
+ * `openInNewTab(url, { background })` is called instead of allowing window.open.
+ */
+function hardenContent(
+  webContents,
+  { openInNewTab, isTrustedInternalNavigation = () => false, log = console } = {},
+) {
+  webContents.setWindowOpenHandler(({ url, disposition, features }) => {
+    // Pages cannot size, position or parent their own windows.
+    void features;
+    if (isAllowedContentNavigation(url)) {
+      openInNewTab?.(url, { background: disposition === 'background-tab' });
+    } else {
+      log.info?.(`[flint] blocked window.open to ${url}`);
+    }
+    return { action: 'deny' };
+  });
+
+  webContents.on('will-attach-webview', (event) => event.preventDefault());
+
+  webContents.on('will-navigate', (event, url) => {
+    if (!isAllowedContentNavigation(url, { currentUrl: webContents.getURL() })) {
+      event.preventDefault();
+      log.info?.(`[flint] blocked navigation to ${url}`);
+    }
+  });
+
+  webContents.on('will-redirect', (event, url) => {
+    if (isAllowedContentNavigation(url, { currentUrl: webContents.getURL() })) return;
+
+    // An internal page answers an action with a 302 back to a clean URL. That
+    // redirect arrives before the page commits, so `getURL()` is still whatever
+    // the tab showed before — possibly a web page. The tab manager marks the
+    // navigation as one it started itself; a page-initiated redirect to flint://
+    // has no such mark and stays blocked.
+    if (isInternalUrl(url) && isTrustedInternalNavigation()) return;
+
+    event.preventDefault();
+    log.info?.(`[flint] blocked redirect to ${url}`);
+  });
+
+  // A page must never be able to replace the browser UI or spawn new windows.
+  webContents.on('did-create-window', (child) => child.close());
+}
+
+/**
+ * Never render a page whose certificate chain does not verify.
+ * Registered on `app` in index.js (and in the e2e harness).
+ */
+function rejectInvalidCertificates(application, { log = console } = {}) {
+  application.on('certificate-error', (event, _webContents, url, error, _certificate, callback) => {
+    event.preventDefault();
+    log.warn?.(`[flint] rejected certificate for ${url}: ${error}`);
+    callback(false);
+  });
+}
+
+module.exports = { hardenContent, hardenSession, rejectInvalidCertificates, secureWebPreferences };

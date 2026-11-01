@@ -1,0 +1,68 @@
+{
+  "name": "flint",
+  "productName": "Flint",
+  "version": "0.3.0",
+  "description": "A fast, security-hardened web browser.",
+  "license": "MIT",
+  "author": "Flint",
+  "desktopName": "flint.desktop",
+  "main": "src/main/index.js",
+  "scripts": {
+    "start": "electron .",
+    "dev": "electron . --dev",
+    "test": "node --test test/unit/",
+    "test:e2e": "xvfb-run -a electron test/e2e.cjs",
+    "dist": "electron-builder --linux AppImage",
+    "dist:dir": "electron-builder --dir"
+  },
+  "dependencies": {
+    "@ghostery/adblocker-electron": "^2.20.3",
+    "electron-updater": "^6.8.11"
+  },
+  "devDependencies": {
+    "electron": "^45.2.1",
+    "electron-builder": "^26.18.0"
+  },
+  "build": {
+    "appId": "io.flint.browser",
+    "productName": "Flint",
+    "artifactName": "Flint-${version}-${os}-${arch}.${ext}",
+    "asar": true,
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "src/**/*",
+      "assets/**/*",
+      "package.json"
+    ],
+    "linux": {
+      "target": [
+        "AppImage"
+      ],
+      "category": "Network",
+      "icon": "build/icon.png",
+      "executableArgs": [],
+      "syncDesktopName": true,
+      "synopsis": "Fast, security-hardened web browser"
+    },
+    "mac": {
+      "target": [
+        "dmg"
+      ],
+      "category": "public.app-category.utilities",
+      "hardenedRuntime": true
+    },
+    "win": {
+      "target": [
+        "nsis"
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true
+    }
+  }
+}

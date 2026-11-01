@@ -1,0 +1,60 @@
+'use strict';
+
+/**
+ * The only bridge between the browser UI and the main process.
+ *
+ * It exposes a fixed set of verbs, not a generic IPC channel, so the UI (and any
+ * code that ever ends up running in it) cannot ask the main process to do
+ * anything outside this list. Nothing here is reachable from page content: pages
+ * get no preload at all.
+ */
+
+const { contextBridge, ipcRenderer } = require('electron');
+
+const send = (cmd, payload = {}) => ipcRenderer.send('chrome:command', { cmd, ...payload });
+
+const subscribe = (channel, callback) => {
+  const listener = (_event, data) => callback(data);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+};
+
+contextBridge.exposeInMainWorld('flint', {
+  newTab: () => send('new-tab'),
+  newPrivateWindow: () => send('new-private-window'),
+  closeTab: (id) => send('close-tab', { id }),
+  selectTab: (id) => send('select-tab', { id }),
+  navigate: (text) => send('navigate', { text: String(text ?? '') }),
+  back: () => send('back'),
+  forward: () => send('forward'),
+  reload: (hard = false) => send('reload', { hard: Boolean(hard) }),
+  stop: () => send('stop'),
+  zoomIn: () => send('zoom-in'),
+  zoomOut: () => send('zoom-out'),
+  zoomReset: () => send('zoom-reset'),
+  bookmark: () => send('bookmark'),
+  openBookmarks: () => send('open-bookmarks'),
+  openHistory: () => send('open-history'),
+  siteSettings: () => send('site-settings'),
+  openAddons: () => send('open-addons'),
+  openSettings: () => send('open-settings'),
+  focusPage: () => send('focus-page'),
+  find: (text, options = {}) =>
+    send('find', {
+      text: String(text ?? ''),
+      findNext: Boolean(options.findNext),
+      forward: options.forward !== false,
+    }),
+  findStop: () => send('find-stop'),
+  setChromeHeight: (height) => send('chrome-height', { height: Number(height) }),
+  showDownload: (id) => send('show-download', { id: String(id ?? '') }),
+  clearDownloads: () => send('clear-downloads'),
+  onState: (callback) => subscribe('chrome:state', callback),
+  onFavicon: (callback) => subscribe('chrome:favicon', callback),
+  onDownloads: (callback) => subscribe('chrome:downloads', callback),
+  onToggleDownloads: (callback) => subscribe('chrome:toggle-downloads', callback),
+  onSettings: (callback) => subscribe('chrome:settings', callback),
+  onFocusAddress: (callback) => subscribe('chrome:focus-address', callback),
+  onFindOpen: (callback) => subscribe('chrome:find-open', callback),
+  onToast: (callback) => subscribe('chrome:toast', callback),
+});

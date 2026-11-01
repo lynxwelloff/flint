@@ -1,0 +1,202 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <!-- The browser UI is local and inert: no remote code, no network, no inline scripts. -->
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Flint</title>
+    <link rel="stylesheet" href="chrome.css" />
+  </head>
+  <body>
+    <header id="chrome">
+      <div id="tabstrip">
+        <div id="tabs" role="tablist" aria-label="Open tabs"></div>
+        <span
+          id="private-badge"
+          class="private-badge"
+          title="Private window — cookies, history and cache are discarded when it closes"
+          hidden
+          >Private</span
+        >
+        <button id="new-tab" type="button" title="New tab (Ctrl+T)" aria-label="New tab">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+        </button>
+      </div>
+
+      <div id="toolbar">
+        <button id="back" type="button" class="nav" title="Back (Alt+Left)" aria-label="Back" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M15 5 8 12l7 7" /></svg>
+        </button>
+        <button id="forward" type="button" class="nav" title="Forward (Alt+Right)" aria-label="Forward" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m9 5 7 7-7 7" /></svg>
+        </button>
+        <button id="reload" type="button" class="nav" title="Reload (Ctrl+R)" aria-label="Reload">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.3-5.6M20 4v5h-5" /></svg>
+        </button>
+
+        <div id="omnibox" data-security="none">
+          <span id="security" class="security" title="Connection security">
+            <svg class="icon-lock" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 2a5 5 0 0 0-5 5v3H6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1h-1V7a5 5 0 0 0-5-5Zm-3 8V7a3 3 0 0 1 6 0v3H9Z" />
+            </svg>
+            <svg class="icon-open" viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 2a5 5 0 0 0-5 5h2a3 3 0 0 1 6 0v3H6a1 1 0 0 0-1 1v9a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-9a1 1 0 0 0-1-1h-1V7a5 5 0 0 0-5-5Z" />
+            </svg>
+          </span>
+
+          <span
+            id="host-risk"
+            class="risk"
+            title="This address mixes alphabets and may be impersonating another site"
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3.6 2.9 20h18.2L12 3.6Z" /><path d="M12 9.4v4.4" /><path d="M12 16.7v.2" />
+            </svg>
+          </span>
+
+          <input
+            id="address"
+            type="text"
+            spellcheck="false"
+            autocomplete="off"
+            autocapitalize="off"
+            placeholder="Search DuckDuckGo or type a URL"
+            aria-label="Address and search bar"
+          />
+
+          <button
+            id="bookmark"
+            type="button"
+            class="bookmark"
+            title="Bookmark this page (Ctrl+D)"
+            aria-label="Bookmark this page"
+            aria-pressed="false"
+            hidden
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true">
+              <path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8L3.6 9.7l5.8-.8z" />
+            </svg>
+          </button>
+
+          <button
+            id="shield"
+            type="button"
+            class="shield"
+            title="Trackers and ads blocked on this page"
+            aria-expanded="false"
+            hidden
+          >
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2 4 5v7c0 5 3.4 8.6 8 10 4.6-1.4 8-5 8-10V5l-8-3Z" /></svg>
+            <span id="shield-count">0</span>
+          </button>
+        </div>
+
+        <button
+          id="zoom"
+          type="button"
+          class="zoom"
+          title="Reset zoom to 100% (Ctrl+0)"
+          aria-label="Reset page zoom"
+          hidden
+        ></button>
+
+        <button
+          id="downloads"
+          type="button"
+          class="nav downloads"
+          title="Downloads (Ctrl+J)"
+          aria-label="Downloads"
+          aria-expanded="false"
+          hidden
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 4v9.5" /><path d="m8 10.5 4 4 4-4" /><path d="M5 19h14" />
+          </svg>
+          <span id="downloads-dot" class="downloads-dot" aria-hidden="true" hidden></span>
+        </button>
+
+        <button id="addons" type="button" class="nav" title="Add-ons (Ctrl+Shift+A)" aria-label="Add-ons">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M9.5 4.2a2.3 2.3 0 0 1 4.6 0c0 .6-.2 1-.5 1.4-.3.4-.2 1 .4 1h2.7A1.3 1.3 0 0 1 18 7.9v2.5c0 .6.5.8.9.5.4-.3.9-.5 1.5-.5a2.3 2.3 0 1 1 0 4.6c-.6 0-1.1-.2-1.5-.5-.4-.3-.9-.1-.9.5v2.7a1.3 1.3 0 0 1-1.3 1.3h-3.2c-.6 0-.8-.5-.5-.9.3-.4.5-.9.5-1.5a2.3 2.3 0 1 0-4.6 0c0 .6.2 1.1.5 1.5.3.4.1.9-.5.9H7.9a1.3 1.3 0 0 1-1.3-1.3v-3.2c0-.6-.5-.8-.9-.5-.4.3-.9.5-1.5.5a2.3 2.3 0 1 1 0-4.6c.6 0 1.1.2 1.5.5.4.3.9.1.9-.5V7.9a1.3 1.3 0 0 1 1.3-1.3h2.7c.6 0 .7-.6.4-1a2.4 2.4 0 0 1-.5-1.4Z" />
+          </svg>
+        </button>
+
+        <button id="settings" type="button" class="nav" title="Settings (Ctrl+,)" aria-label="Settings">
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3.5 7.5h9M17.5 7.5h3M3.5 16.5h3M11.5 16.5h9" />
+            <circle cx="15" cy="7.5" r="2.4" />
+            <circle cx="9" cy="16.5" r="2.4" />
+          </svg>
+        </button>
+
+      </div>
+
+      <!--
+        Messages sit in their own row instead of inside the toolbar: a toast that
+        appears inline shrinks the address bar every time a download finishes.
+      -->
+      <div id="statusbar" class="statusbar" hidden>
+        <output id="toast" role="status" aria-live="polite"></output>
+      </div>
+
+      <div id="findbar" class="findbar" hidden>
+        <svg class="find-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" />
+        </svg>
+        <input
+          id="find-input"
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="Find in page"
+          aria-label="Find in page"
+        />
+        <span id="find-count" class="find-count" aria-live="polite"></span>
+        <button id="find-prev" type="button" class="mini" title="Previous match (Shift+Enter)" aria-label="Previous match">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 14 6-6 6 6" /></svg>
+        </button>
+        <button id="find-next" type="button" class="mini" title="Next match (Enter)" aria-label="Next match">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 10 6 6 6-6" /></svg>
+        </button>
+        <button id="find-close" type="button" class="mini" title="Close (Esc)" aria-label="Close find bar">×</button>
+      </div>
+
+      <section id="shield-panel" class="panel" hidden aria-label="Blocked requests">
+        <div class="panel-head">
+          <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 2 4 5v7c0 5 3.4 8.6 8 10 4.6-1.4 8-5 8-10V5l-8-3Z" /><path d="m9 12 2 2 4-4" />
+          </svg>
+          <strong>Blocked on this page</strong>
+          <span id="shield-total" class="panel-total"></span>
+          <button id="shield-close" type="button" class="mini" title="Close" aria-label="Close blocked panel">×</button>
+        </div>
+        <ul id="shield-list" class="panel-list"></ul>
+        <p class="panel-note">
+          Stopped before they leave Flint. Same blocklist that keeps pages fast.
+          <button id="site-settings" type="button" class="link">Site settings</button>
+        </p>
+      </section>
+
+      <section id="downloads-panel" class="panel downloads-panel" hidden aria-label="Downloads">
+        <div class="panel-head">
+          <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M12 4v9.5" /><path d="m8 10.5 4 4 4-4" /><path d="M5 19h14" />
+          </svg>
+          <strong>Downloads</strong>
+          <span id="downloads-total" class="panel-total"></span>
+          <button id="downloads-close" type="button" class="mini" title="Close" aria-label="Close downloads">×</button>
+        </div>
+        <ul id="downloads-list" class="panel-list downloads-list"></ul>
+        <p class="panel-note">
+          Saved to your Downloads folder.
+          <button id="downloads-clear" type="button" class="link">Clear list</button>
+        </p>
+      </section>
+    </header>
+
+    <script src="chrome.js"></script>
+  </body>
+</html>
