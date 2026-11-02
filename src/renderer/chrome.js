@@ -39,6 +39,17 @@ const downloadsDot = document.getElementById('downloads-dot');
 const downloadsPanel = document.getElementById('downloads-panel');
 const downloadsList = document.getElementById('downloads-list');
 const downloadsTotal = document.getElementById('downloads-total');
+const closedButton = document.getElementById('closed');
+const closedPanel = document.getElementById('closed-panel');
+const closedList = document.getElementById('closed-list');
+const closedTotal = document.getElementById('closed-total');
+const suggestionsEl = document.getElementById('suggestions');
+const permissionbar = document.getElementById('permissionbar');
+const permissionHost = document.getElementById('permission-host');
+const permissionWant = document.getElementById('permission-want');
+const permissionBlock = document.getElementById('permission-block');
+const permissionOnce = document.getElementById('permission-once');
+const permissionSite = document.getElementById('permission-site');
 
 const isPrivate = new URLSearchParams(window.location.search).get('private') === '1';
 
@@ -47,8 +58,10 @@ let editing = false;
 let toastTimeout = null;
 let panelOpen = false;
 let downloadsOpen = false;
+let closedOpen = false;
 let findOpen = false;
 let downloads = [];
+let closedTabs = [];
 
 /** Icons arrive per host, once, instead of riding along in every state message. */
 const favicons = new Map();
@@ -67,6 +80,9 @@ if (isPrivate) {
 function applyTheme(theme) {
   if (!theme) return;
   document.documentElement.dataset.mode = theme.mode === 'light' ? 'light' : 'dark';
+  // Drives the chrome metrics in chrome.css. The ResizeObserver below reports the
+  // new height, so the page view is re-offset when this changes.
+  document.documentElement.dataset.density = theme.density === 'compact' ? 'compact' : 'comfortable';
   for (const [name, value] of Object.entries(theme.accentTokens ?? {})) {
     document.documentElement.style.setProperty(name, value);
   }
@@ -126,7 +142,10 @@ function updateTabNode(node, tab) {
   const label = tab.title || 'New tab';
   const title = node.querySelector('.tab-title');
   if (title.textContent !== label) title.textContent = label;
-  if (node.title !== label) node.title = label;
+  // A sleeping tab has no page behind it until it is clicked, so say so rather
+  // than letting it look like a tab that simply will not respond.
+  const tooltip = tab.sleeping ? `${label} — sleeping, click to reload` : label;
+  if (node.title !== tooltip) node.title = tooltip;
 
   const icon = node.querySelector('.tab-icon');
   const data = (tab.host && favicons.get(tab.host)) || '';
@@ -140,6 +159,7 @@ function updateTabNode(node, tab) {
 
   node.classList.toggle('active', Boolean(tab.active));
   node.classList.toggle('loading', Boolean(tab.loading));
+  node.classList.toggle('sleeping', Boolean(tab.sleeping));
   node.setAttribute('aria-selected', tab.active ? 'true' : 'false');
 
   const close = node.lastElementChild;
@@ -174,6 +194,12 @@ function renderTabs() {
 
 function renderToolbar() {
   const active = state.active;
+
+  // Focus can leave this document without the input firing `blur` (a tab view
+  // taking focus is a different web contents). Without this, the address bar
+  // stayed in "editing" mode and stopped following the page.
+  if (editing && !document.hasFocus()) editing = false;
+  if (!editing) closeSuggestions();
 
   backButton.disabled = !active?.canGoBack;
   forwardButton.disabled = !active?.canGoForward;
@@ -234,6 +260,7 @@ function renderToolbar() {
   zoomButton.title = `Page zoom ${Math.round(zoom * 100)}% — click to reset (Ctrl+0)`;
 
   renderDownloadsButton();
+  renderClosedButton();
 
   const blocked = active?.blocked ?? 0;
   shieldButton.hidden = blocked === 0 && !panelOpen;
@@ -300,6 +327,9 @@ document.addEventListener('click', (event) => {
     !downloadsButton.contains(event.target)
   ) {
     setDownloadsOpen(false);
+  }
+  if (closedOpen && !closedPanel.contains(event.target) && !closedButton.contains(event.target)) {
+    setClosedOpen(false);
   }
 });
 
@@ -388,7 +418,7 @@ function renderDownloads() {
   downloadsList.replaceChildren(
     ...(downloads.length
       ? downloads.map(downloadRow)
-      : [element('li', 'panel-empty', 'Nothing downloaded in this session yet.')]),
+      : [element('li', 'panel-empty', 'Nothing downloaded yet.')]),
   );
   renderDownloadsButton();
 }
@@ -399,6 +429,7 @@ function setDownloadsOpen(open) {
   downloadsButton.setAttribute('aria-expanded', String(open));
   if (open) {
     if (panelOpen) setPanelOpen(false);
+    if (closedOpen) setClosedOpen(false);
     renderDownloads();
   }
   renderDownloadsButton();
@@ -411,6 +442,90 @@ downloadsButton.addEventListener('click', (event) => {
 
 document.getElementById('downloads-close').addEventListener('click', () => setDownloadsOpen(false));
 document.getElementById('downloads-clear').addEventListener('click', () => api.clearDownloads());
+
+// ---------- recently closed ----------
+
+/** "example.com", "Flint page" or the raw value if it is not a URL we know. */
+function closedHost(url) {
+  try {
+    const parsed = new URL(String(url));
+    if (parsed.protocol === 'flint:') return 'Flint page';
+    return parsed.host || parsed.protocol.replace(':', '');
+  } catch {
+    return String(url);
+  }
+}
+
+function closedTime(at) {
+  return new Date(Number(at) || Date.now()).toLocaleTimeString([], {
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}
+
+function closedRow(record) {
+  const row = element('li', 'cl-row');
+
+  const main = element('div', 'cl-main');
+  const title = element('span', 'cl-title', String(record.title || record.url || 'Untitled'));
+  title.title = String(record.url ?? '');
+  main.append(
+    title,
+    element('span', 'cl-meta', `${closedHost(record.url)} · ${closedTime(record.at)}`),
+  );
+
+  const reopen = element('button', 'link cl-reopen', 'Reopen');
+  reopen.type = 'button';
+  reopen.title = 'Reopen this tab (Ctrl+Shift+T)';
+  reopen.addEventListener('click', () => {
+    api.reopenClosed(record.id);
+    setClosedOpen(false);
+  });
+
+  row.append(main, reopen);
+  return row;
+}
+
+function renderClosedButton() {
+  closedButton.hidden = closedTabs.length === 0 && !closedOpen;
+  closedButton.title =
+    closedTabs.length === 1
+      ? 'Recently closed tab (Ctrl+Shift+T)'
+      : 'Recently closed tabs (Ctrl+Shift+T)';
+  closedButton.setAttribute('aria-expanded', String(closedOpen));
+}
+
+function renderClosedPanel() {
+  closedTotal.textContent = closedTabs.length
+    ? `${closedTabs.length} tab${closedTabs.length === 1 ? '' : 's'}`
+    : '';
+
+  closedList.replaceChildren(
+    ...(closedTabs.length
+      ? closedTabs.map(closedRow)
+      : [element('li', 'panel-empty', 'No recently closed tabs.')]),
+  );
+  renderClosedButton();
+}
+
+function setClosedOpen(open) {
+  closedOpen = open;
+  closedPanel.hidden = !open;
+  closedButton.setAttribute('aria-expanded', String(open));
+  if (open) {
+    if (panelOpen) setPanelOpen(false);
+    if (downloadsOpen) setDownloadsOpen(false);
+    renderClosedPanel();
+  }
+  renderClosedButton();
+}
+
+closedButton.addEventListener('click', (event) => {
+  event.stopPropagation();
+  setClosedOpen(!closedOpen);
+});
+
+document.getElementById('closed-close').addEventListener('click', () => setClosedOpen(false));
 
 // ---------- find in page ----------
 
@@ -482,6 +597,161 @@ api.onFindOpen(() => {
   findInput.select();
 });
 
+// ---------- address bar suggestions ----------
+
+// Rows for what is being typed, built from history and bookmarks in the main
+// process. Nothing leaves the machine and nothing is stored about the query.
+let suggestionItems = [];
+let suggestionIndex = -1;
+let suggestTimer = 0;
+
+/** Fewer characters match nearly everything, which is noise rather than help. */
+const SUGGEST_MIN_LENGTH = 2;
+
+function closeSuggestions() {
+  if (suggestTimer) {
+    clearTimeout(suggestTimer);
+    suggestTimer = 0;
+  }
+  const wasOpen = !suggestionsEl.hidden;
+  suggestionItems = [];
+  suggestionIndex = -1;
+  if (wasOpen) {
+    suggestionsEl.hidden = true;
+    suggestionsEl.replaceChildren();
+  }
+  address.setAttribute('aria-expanded', 'false');
+  address.removeAttribute('aria-activedescendant');
+}
+
+function renderSuggestions() {
+  if (suggestionItems.length === 0) {
+    closeSuggestions();
+    return;
+  }
+
+  suggestionsEl.replaceChildren(
+    ...suggestionItems.map((item, index) => {
+      const row = element('li', 'sug-row');
+      row.id = `suggestion-${index}`;
+      row.dataset.index = String(index);
+      row.setAttribute('role', 'option');
+      row.setAttribute('aria-selected', index === suggestionIndex ? 'true' : 'false');
+      row.classList.toggle('active', index === suggestionIndex);
+
+      // A star is the only difference the user needs: a bookmark is a page they
+      // chose to keep, a plain row is somewhere they have been.
+      row.append(
+        element('span', 'sug-kind', item.kind === 'bookmark' ? '\u2605' : ''),
+        element('span', 'sug-title', String(item.title || item.host || item.url)),
+        element('span', 'sug-url', String(item.url)),
+      );
+
+      // mousedown, not click: the address bar's blur would close the list first.
+      row.addEventListener('mousedown', (event) => {
+        event.preventDefault();
+        navigateTo(String(item.url));
+      });
+      return row;
+    }),
+  );
+  suggestionsEl.hidden = false;
+  address.setAttribute('aria-expanded', 'true');
+  if (suggestionIndex >= 0) {
+    address.setAttribute('aria-activedescendant', `suggestion-${suggestionIndex}`);
+  } else {
+    address.removeAttribute('aria-activedescendant');
+  }
+}
+
+function moveSuggestion(delta) {
+  const count = suggestionItems.length;
+  if (count === 0) return;
+  // Past either end is "what I typed", which is what Enter falls back to.
+  let next = suggestionIndex + delta;
+  if (next < -1) next = count - 1;
+  if (next >= count) next = -1;
+  suggestionIndex = next;
+  renderSuggestions();
+}
+
+function navigateTo(url) {
+  closeSuggestions();
+  api.navigate(url);
+  address.blur();
+}
+
+function requestSuggestions() {
+  if (suggestTimer) clearTimeout(suggestTimer);
+  const text = address.value.trim();
+  if (!editing || text.length < SUGGEST_MIN_LENGTH) {
+    closeSuggestions();
+    return;
+  }
+  suggestTimer = setTimeout(() => {
+    suggestTimer = 0;
+    api.suggest(text);
+  }, 70);
+}
+
+api.onSuggestions((payload) => {
+  const query = String(payload?.query ?? '');
+  // A reply for text the user has already typed past is stale: dropping it keeps
+  // the list from flickering back to an older query.
+  if (!editing || query !== address.value.trim()) return;
+  suggestionItems = Array.isArray(payload?.items) ? payload.items : [];
+  suggestionIndex = -1;
+  renderSuggestions();
+});
+
+// ---------- permission prompts ----------
+
+let permissionPrompt = null;
+
+function renderPermission() {
+  if (!permissionPrompt) {
+    permissionbar.hidden = true;
+    delete permissionbar.dataset.id;
+    return;
+  }
+
+  permissionHost.textContent = permissionPrompt.host;
+  permissionWant.textContent = ` wants ${permissionPrompt.label}`;
+  permissionbar.hidden = false;
+  permissionbar.dataset.id = permissionPrompt.id;
+
+  // The safe answer takes focus. A prompt the user did not open should not make
+  // Enter mean "allow", and someone typing in a page that suddenly asks should
+  // have to move deliberately to grant it.
+  permissionBlock.focus();
+}
+
+function answerPermission(answer) {
+  const prompt = permissionPrompt;
+  if (!prompt) return;
+  // Clear first: the main process may hand us the next prompt before this click
+  // finishes, and it must not be answered with this decision.
+  permissionPrompt = null;
+  renderPermission();
+  api.answerPermission(prompt.id, answer);
+  // The question came from the page, so the page gets focus back either way.
+  api.focusPage();
+}
+
+permissionBlock.addEventListener('click', () => answerPermission('block'));
+permissionOnce.addEventListener('click', () => answerPermission('allow-once'));
+permissionSite.addEventListener('click', () => answerPermission('allow-site'));
+
+api.onPermission((prompt) => {
+  const valid =
+    prompt &&
+    typeof prompt.id === 'string' &&
+    typeof prompt.host === 'string' &&
+    typeof prompt.label === 'string';
+  permissionPrompt = valid ? prompt : null;
+  renderPermission();
+});
+
 // ---------- render ----------
 
 function render() {
@@ -490,6 +760,7 @@ function render() {
   renderFind();
   if (panelOpen) renderPanel();
   if (downloadsOpen) renderDownloads();
+  if (closedOpen) renderClosedPanel();
 }
 
 function showToast({ kind = 'ok', message = '' } = {}) {
@@ -549,13 +820,30 @@ api.onDownloads((list) => {
 
 api.onToggleDownloads(() => setDownloadsOpen(!downloadsOpen));
 
+api.onClosedTabs((list) => {
+  closedTabs = Array.isArray(list) ? list : [];
+  renderClosedButton();
+  if (closedOpen) renderClosedPanel();
+});
+
 api.onFocusAddress(() => {
-  address.value = state.active?.url ?? '';
+  address.value = editableAddress();
   address.focus();
   address.select();
 });
 
 api.onToast(showToast);
+
+/**
+ * What the address bar should hold when it takes focus. The new tab page has no
+ * address of its own, so the bar stays empty and shows the search placeholder
+ * instead of `flint://newtab`.
+ */
+function editableAddress() {
+  const active = state.active;
+  if (!active || active.internal === 'newtab') return '';
+  return active.url ?? '';
+}
 
 newTabButton.addEventListener('click', () => api.newTab());
 backButton.addEventListener('click', () => api.back());
@@ -575,23 +863,39 @@ document.getElementById('tabstrip').addEventListener('dblclick', (event) => {
 
 address.addEventListener('focus', () => {
   editing = true;
-  address.value = state.active?.url ?? '';
+  address.value = editableAddress();
   address.select();
+});
+
+address.addEventListener('input', () => {
+  editing = true;
+  requestSuggestions();
 });
 
 address.addEventListener('blur', () => {
   editing = false;
   address.value = state.active?.displayUrl ?? '';
+  closeSuggestions();
 });
 
 address.addEventListener('keydown', (event) => {
-  if (event.key === 'Enter') {
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if (suggestionItems.length === 0) return;
     event.preventDefault();
-    const value = address.value.trim();
+    moveSuggestion(event.key === 'ArrowDown' ? 1 : -1);
+  } else if (event.key === 'Enter') {
+    event.preventDefault();
+    const chosen = suggestionItems[suggestionIndex]?.url;
+    const value = String(chosen ?? address.value).trim();
     if (!value) return;
-    api.navigate(value);
-    address.blur();
+    navigateTo(value);
   } else if (event.key === 'Escape') {
+    // First Escape closes the list; a second one leaves the address bar.
+    if (suggestionItems.length > 0) {
+      event.preventDefault();
+      closeSuggestions();
+      return;
+    }
     event.preventDefault();
     address.value = state.active?.displayUrl ?? '';
     address.blur();

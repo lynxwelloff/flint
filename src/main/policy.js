@@ -28,6 +28,10 @@ const INTERNAL_PAGES = new Set([
   // the address that failed, reload retries it, and the security indicator has
   // something truthful to say.
   'error',
+  // Shown instead of a page whose host is on the phishing/malware list. The
+  // address bar keeps the address, so the user can see what they were about to
+  // open and still choose to go there.
+  'blocked',
 ]);
 
 /**
@@ -186,7 +190,36 @@ function isAllowedContentNavigation(value, { currentUrl = '' } = {}) {
   return parseInternalUrl(currentUrl) !== null;
 }
 
-function searchUrl(query, engine = DEFAULT_SEARCH_ENGINE) {
+/**
+ * A user-supplied search URL: https only (a query must never travel in clear),
+ * exactly one `%s` to put it in, and no credentials smuggled into the URL. The
+ * template is what the address bar, the error page and the settings hint all
+ * build from, so it is validated once and rejected whole rather than patched up.
+ */
+function isSearchTemplate(value) {
+  const text = String(value ?? '').trim();
+  if (!/^https:\/\//i.test(text)) return false;
+  if (/\s/.test(text)) return false;
+  if (text.split('%s').length !== 2) return false;
+  try {
+    const probe = new URL(text.replace('%s', 'flint'));
+    if (probe.protocol !== 'https:') return false;
+    if (probe.username || probe.password) return false;
+  } catch {
+    return false;
+  }
+  return true;
+}
+
+/**
+ * The URL for a search query. `engine` is one of the presets, or `custom` with a
+ * template that passed `isSearchTemplate`; anything else falls back to the
+ * default engine rather than searching nowhere.
+ */
+function searchUrl(query, engine = DEFAULT_SEARCH_ENGINE, template = '') {
+  if (engine === 'custom' && isSearchTemplate(template)) {
+    return String(template).trim().replace('%s', encodeURIComponent(query));
+  }
   const chosen = SEARCH_ENGINES[engine] ?? SEARCH_ENGINES[DEFAULT_SEARCH_ENGINE];
   return chosen.template.replace('%s', encodeURIComponent(query));
 }
@@ -243,7 +276,8 @@ function isLikelyHost(input) {
  * and friends typed into the address bar are treated as search terms, so the
  * address bar itself cannot be used to execute script or read local files.
  */
-function resolveAddressInput(raw, { engine = DEFAULT_SEARCH_ENGINE } = {}) {
+function resolveAddressInput(raw, { engine = DEFAULT_SEARCH_ENGINE, template = '' } = {}) {
+  const search = (query) => searchUrl(query, engine, template);
   const input = String(raw ?? '').trim();
   if (!input) return null;
 
@@ -254,7 +288,7 @@ function resolveAddressInput(raw, { engine = DEFAULT_SEARCH_ENGINE } = {}) {
     if (INTERNAL_PAGES.has(page)) {
       return internalUrl(page, Object.fromEntries(new URLSearchParams(internal[2].replace(/^\?/, ''))));
     }
-    return searchUrl(input, engine);
+    return search(input);
   }
 
   // Explicit http(s) URL: honour it, including an intentional http://.
@@ -266,7 +300,7 @@ function resolveAddressInput(raw, { engine = DEFAULT_SEARCH_ENGINE } = {}) {
     } catch {
       /* fall through to search */
     }
-    return searchUrl(input, engine);
+    return search(input);
   }
 
   // An IP address is an address, not a query. Plain http, because that is what
@@ -292,7 +326,7 @@ function resolveAddressInput(raw, { engine = DEFAULT_SEARCH_ENGINE } = {}) {
   }
 
   // Any other scheme (javascript:, data:, file:, chrome:, ...) is not navigable.
-  return searchUrl(input, engine);
+  return search(input);
 }
 
 /** Compact form for the address bar. */
@@ -413,6 +447,7 @@ module.exports = {
   normalizeDownloadName,
   parseInternalUrl,
   resolveAddressInput,
+  isSearchTemplate,
   searchUrl,
   stepZoom,
 };

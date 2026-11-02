@@ -7,6 +7,9 @@
   "author": "Flint",
   "desktopName": "flint.desktop",
   "main": "src/main/index.js",
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
@@ -35,6 +38,7 @@
     "files": [
       "src/**/*",
       "assets/**/*",
+      "!assets/screenshots/**",
       "package.json"
     ],
     "linux": {

@@ -13,6 +13,7 @@
  */
 
 const {
+  EXCEPTION_PERMISSIONS,
   decidePermission,
   hostFromUrl,
   isAllowedContentNavigation,
@@ -39,16 +40,42 @@ function secureWebPreferences(overrides = {}) {
     backgroundThrottling: true,
     autoplayPolicy: 'document-user-activation-required',
     v8CacheOptions: 'code',
+    // Chromium's PDF reader is a plugin document. Without this a PDF opened in
+    // a tab is a blank page that is neither rendered nor downloaded, so the one
+    // plugin allowed here is the one that makes a link to a PDF work at all. It
+    // runs in the same sandbox as any other page.
+    plugins: true,
     ...overrides,
   };
+}
+
+/**
+ * Chromium features that ask Google for page and form metadata on their own:
+ * autofill server communication, connection/optimisation hints, and the
+ * translation service (which uploads page text). None of them is triggered by
+ * anything the user did, so a browser whose whole pitch is local-only browsing
+ * switches them off. Feature names Chromium does not know are ignored.
+ */
+const TELEMETRY_FEATURES = ['AutofillServerCommunication', 'OptimizationHints', 'Translate'];
+
+/** Must be called before `app.whenReady()`. */
+function disableTelemetryFeatures(application) {
+  application.commandLine.appendSwitch('disable-features', TELEMETRY_FEATURES.join(','));
 }
 
 /**
  * `permissionsForSite(host)` returns the stored exceptions for one host, e.g.
  * `{ media: 'allow' }`. It must be synchronous: Chromium asks for permission
  * decisions without waiting.
+ *
+ * `requestPermission({ webContents, permission, details })` is asked, and may
+ * answer later, only for the permissions a user is allowed to grant (camera,
+ * microphone, location, notifications, MIDI). Without it those stay denied.
  */
-function hardenSession(ses, { permissionsForSite = () => null, log = console } = {}) {
+function hardenSession(
+  ses,
+  { permissionsForSite = () => null, requestPermission = null, log = console } = {},
+) {
   const exceptionsFor = (url) => {
     try {
       return permissionsForSite(hostFromUrl(url));
@@ -61,9 +88,24 @@ function hardenSession(ses, { permissionsForSite = () => null, log = console } =
   ses.setSpellCheckerEnabled(false);
   ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const url = details?.requestingUrl || webContents?.getURL?.() || '';
-    const granted = decidePermission(permission, exceptionsFor(url));
-    if (!granted) log.info?.(`[flint] denied permission: ${permission}`);
-    callback(granted);
+    if (decidePermission(permission, exceptionsFor(url))) return callback(true);
+
+    // A permission that cannot be granted at all is refused without asking, so
+    // no prompt can talk the user into turning on a device.
+    if (!requestPermission || !EXCEPTION_PERMISSIONS.has(permission)) {
+      log.info?.(`[flint] denied permission: ${permission}`);
+      return callback(false);
+    }
+
+    let answered = false;
+    const answer = (granted) => {
+      if (answered) return;
+      answered = true;
+      callback(Boolean(granted));
+    };
+    Promise.resolve(requestPermission({ webContents, permission, details }))
+      .then(answer)
+      .catch(() => answer(false));
   });
   ses.setPermissionCheckHandler((webContents, permission, requestingOrigin) => {
     const url = requestingOrigin || webContents?.getURL?.() || '';
@@ -131,4 +173,11 @@ function rejectInvalidCertificates(application, { log = console } = {}) {
   });
 }
 
-module.exports = { hardenContent, hardenSession, rejectInvalidCertificates, secureWebPreferences };
+module.exports = {
+  TELEMETRY_FEATURES,
+  disableTelemetryFeatures,
+  hardenContent,
+  hardenSession,
+  rejectInvalidCertificates,
+  secureWebPreferences,
+};

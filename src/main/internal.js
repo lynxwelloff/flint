@@ -20,9 +20,17 @@ const crypto = require('node:crypto');
 const { dialog, protocol } = require('electron');
 
 const brand = require('./brand');
-const { DNS_MODES, HTTPS_MODES } = require('./settings');
+const { DENSITIES, DNS_MODES, HTTPS_MODES, SLEEP_MINUTES } = require('./settings');
 const { ACCENTS, accentHue, accentTokens, SURFACES } = require('./theme');
-const { SEARCH_ENGINES, formatZoom, hostFromUrl, internalUrl, isWebUrl, searchUrl } = require('./policy');
+const {
+  SEARCH_ENGINES,
+  formatZoom,
+  hostFromUrl,
+  internalUrl,
+  isSearchTemplate,
+  isWebUrl,
+  searchUrl,
+} = require('./policy');
 
 /** Must be called before `app.whenReady()`. */
 function registerInternalScheme() {
@@ -203,6 +211,15 @@ const STYLE = `
   .kv:first-of-type { border-top: 0; }
   .kv .name { flex: 1; color: var(--text); }
   .kv .note { color: var(--faint); font-size: 11.5px; }
+  .kv .text-field {
+    flex: 1.4; min-width: 0; padding: 6px 10px; border: 1px solid var(--line-strong);
+    border-radius: 8px; background: var(--field); color: var(--text);
+    font: 12px/1.4 ui-monospace, "SF Mono", Menlo, monospace;
+  }
+  .kv .text-field:focus {
+    outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .warn { color: var(--warn); font-size: 11.5px; }
   .action {
     padding: 4px 11px; border: 1px solid var(--accent-border); border-radius: 999px;
     color: var(--accent-text); background: transparent; font-size: 11.5px; text-decoration: none;
@@ -301,7 +318,7 @@ const STYLE = `
   .chip.static:hover { color: var(--muted); }
 
   .hero { display: flex; flex-direction: column; align-items: center; gap: 12px; padding: 64px 0 30px; text-align: center; }
-  .hero svg { width: 68px; height: 68px; }
+  .hero svg { width: 88px; height: 88px; }
   .hero h1 { margin: 0; font-size: 33px; letter-spacing: -0.025em; }
   .hero p { margin: 0; max-width: 36em; color: var(--muted); }
   /* Four cards, two rows: a 3+1 wrap left the last card orphaned at every width
@@ -405,36 +422,66 @@ const FILTER_SCRIPT = `
 })();
 `;
 
-const COLOUR_SCRIPT = `
+/**
+ * The two settings that cannot be a plain link: a colour picker (no text field to
+ * submit) and a free-text search URL. Both turn into the same kind of URL the
+ * other choices produce, so there is one code path on the server side.
+ */
+const SETTINGS_SCRIPT = `
 (function () {
-  var input = document.getElementById('accent-custom');
-  if (!input) return;
-  input.addEventListener('change', function () {
-    if (!input.value) return;
-    location.href = input.getAttribute('data-action') + '&hex=' + encodeURIComponent(input.value);
+  var colour = document.getElementById('accent-custom');
+  if (colour) {
+    colour.addEventListener('change', function () {
+      if (!colour.value) return;
+      location.href = colour.getAttribute('data-action') + '&hex=' + encodeURIComponent(colour.value);
+    });
+  }
+
+  var field = document.getElementById('search-template');
+  if (!field) return;
+  function save() {
+    var value = field.value.trim();
+    if (!value) return;
+    location.href = field.getAttribute('data-action') + encodeURIComponent(value);
+  }
+  field.addEventListener('keydown', function (event) {
+    if (event.key === 'Enter') {
+      event.preventDefault();
+      save();
+    }
   });
+  var button = document.getElementById('search-template-save');
+  if (button) button.addEventListener('click', save);
 })();
 `;
 
-function newTabPage({ accent }) {
+function newTabPage({ accent, settings }) {
+  const showCards = settings?.newTabCards !== false;
+  const showTips = settings?.newTabTips !== false;
+  const cards = showCards
+    ? `<div class="cards">
+      <a href="${escapeHtml(internalUrl('bookmarks'))}"><strong>Bookmarks</strong><span>Pages you kept, saved on this machine</span></a>
+      <a href="${escapeHtml(internalUrl('history'))}"><strong>History</strong><span>Search everything you visited</span></a>
+      <a href="${escapeHtml(internalUrl('sites'))}"><strong>Site exceptions</strong><span>Every permission and allow-rule you granted</span></a>
+      <a href="${escapeHtml(internalUrl('settings'))}"><strong>Settings</strong><span>Theme, accent, search engine and DNS</span></a>
+    </div>`
+    : '';
+  const tips = showTips
+    ? `<p class="footnote">
+      Type a URL or a search above, or press <kbd>Ctrl</kbd>+<kbd>L</kbd> to jump to the address bar.
+      <kbd>Ctrl</kbd>+<kbd>F</kbd> finds text, <kbd>Ctrl</kbd>+<kbd>,</kbd> opens settings,
+      <kbd>Ctrl</kbd>+<kbd>+</kbd> zooms the page (remembered per site).
+      Trackers, ads and known malicious hosts are blocked before they load.
+    </p>`
+    : '';
+
   const body = `
     <div class="hero">
       ${markMarkup('hero')}
       <h1>${escapeHtml(brand.name)}</h1>
       <p>${escapeHtml(brand.tagline)}</p>
     </div>
-    <div class="cards">
-      <a href="${escapeHtml(internalUrl('bookmarks'))}"><strong>Bookmarks</strong><span>Pages you kept, saved on this machine</span></a>
-      <a href="${escapeHtml(internalUrl('history'))}"><strong>History</strong><span>Search everything you visited</span></a>
-      <a href="${escapeHtml(internalUrl('sites'))}"><strong>Site exceptions</strong><span>Every permission and allow-rule you granted</span></a>
-      <a href="${escapeHtml(internalUrl('settings'))}"><strong>Settings</strong><span>Theme, accent, search engine and DNS</span></a>
-    </div>
-    <p class="footnote">
-      Type a URL or a search above, or press <kbd>Ctrl</kbd>+<kbd>L</kbd> to jump to the address bar.
-      <kbd>Ctrl</kbd>+<kbd>F</kbd> finds text, <kbd>Ctrl</kbd>+<kbd>,</kbd> opens settings,
-      <kbd>Ctrl</kbd>+<kbd>+</kbd> zooms the page (remembered per site).
-      Trackers, ads and known malicious hosts are blocked before they load.
-    </p>`;
+    ${cards}${tips}`;
   return layout({ title: brand.name, body, section: 'newtab', accent });
 }
 
@@ -489,7 +536,7 @@ function bookmarksPage({ store, params, nonce, accent, favicons }) {
   });
 }
 
-function historyPage({ store, params, nonce, accent }) {
+function historyPage({ store, params, nonce, accent, recentlyClosed = [] }) {
   if (params.get('clear')) store.clearHistory();
   const remove = params.get('remove');
   if (remove) store.removeHistory(remove);
@@ -513,15 +560,38 @@ function historyPage({ store, params, nonce, accent }) {
     })
     .join('');
 
+  // Closed tabs are not history: they are the tabs that were just here, with a
+  // way back that does not need the keyboard shortcut.
+  const closedRows = recentlyClosed
+    .map((entry) => {
+      const host = hostFromUrl(entry.url);
+      return `<li class="row">
+        <a class="title" href="${escapeHtml(entry.url)}">${escapeHtml(
+          entry.title || host || entry.url,
+        )}</a>
+        <span class="when">${escapeHtml(formatTime(entry.at))}</span>
+        <span class="host">${escapeHtml(host || 'Flint page')}</span>
+        <a class="action" href="${escapeHtml(
+          internalUrl('history', { reopen: entry.id }),
+        )}">Reopen</a>
+      </li>`;
+    })
+    .join('');
+
   const body = `
     <h1>History</h1>
     <p class="sub">${total} entries on this machine. Private windows are never recorded.</p>
+    ${
+      closedRows
+        ? `<h2>Recently closed</h2><ul class="closed">${closedRows}</ul>`
+        : ''
+    }
     <form class="search" method="get" action="${escapeHtml(internalUrl('history'))}">
       <input id="q" name="q" type="search" placeholder="Search history" value="${escapeHtml(query)}" aria-label="Search history">
     </form>
     ${
       rows
-        ? `<ul>${rows}</ul>`
+        ? `<ul id="history">${rows}</ul>`
         : `<p class="empty" id="empty">Nothing here${query ? ' for that search' : ' yet'}.</p>`
     }
     <p class="footnote">
@@ -812,6 +882,11 @@ const THEME_LABELS = {
   dark: { label: 'Dark', hint: 'Always dark' },
 };
 
+const DENSITY_LABELS = {
+  comfortable: { label: 'Comfortable', hint: 'Tab strip and toolbar at full height' },
+  compact: { label: 'Compact', hint: 'Shorter chrome, more page' },
+};
+
 const DNS_COPY = {
   secure: { label: 'Encrypted, strict', hint: 'DoH only — refuses to fall back' },
   automatic: { label: 'Encrypted, fallback', hint: 'DoH when available' },
@@ -823,7 +898,16 @@ const HTTPS_COPY = {
   off: { label: 'Only when asked', hint: 'Open http:// as written' },
 };
 
-function settingsPage({ store, accent, version, nonce }) {
+/** Idle minutes before a background tab is released, keyed by the stored value. */
+const SLEEP_COPY = {
+  0: { label: 'Never', hint: 'Every tab keeps its page in memory' },
+  5: { label: 'After 5 minutes', hint: 'Aggressive' },
+  15: { label: 'After 15 minutes', hint: '' },
+  30: { label: 'After 30 minutes', hint: 'Default' },
+  60: { label: 'After 1 hour', hint: 'Gentle' },
+};
+
+function settingsPage({ store, accent, version, nonce, badTemplate = false }) {
   const settings = store.settings();
 
   const choice = (href, { label, hint }, selected) => `<a class="choice" href="${escapeHtml(
@@ -862,15 +946,64 @@ function settingsPage({ store, accent, version, nonce }) {
       data-action="${escapeHtml(internalUrl('settings'))}?accent=custom">
   </label>`;
 
-  const engineChoices = Object.entries(SEARCH_ENGINES)
-    .map(([value, engine]) =>
+  const customEngine = settings.searchEngine === 'custom' && isSearchTemplate(settings.searchTemplate);
+  const customLabel = customEngine
+    ? hostFromUrl(settings.searchTemplate.replace('%s', '')) || 'Custom'
+    : 'Custom search URL';
+  const engineChoices = [
+    ...Object.entries(SEARCH_ENGINES).map(([value, engine]) =>
       choice(
         internalUrl('settings', { engine: value }),
         { label: engine.label, hint: value === 'duckduckgo' ? 'default' : '' },
         settings.searchEngine === value,
       ),
+    ),
+    choice(
+      internalUrl('settings', { engine: 'custom' }),
+      {
+        label: customLabel,
+        hint: customEngine ? 'in use' : isSearchTemplate(settings.searchTemplate) ? '' : 'set a URL below',
+      },
+      customEngine,
+    ),
+  ].join('');
+
+  const densityChoices = Object.entries(DENSITY_LABELS)
+    .map(([value, copy]) =>
+      choice(internalUrl('settings', { density: value }), copy, settings.density === value),
     )
     .join('');
+
+  const sleepChoices = SLEEP_MINUTES.map((minutes) =>
+    choice(
+      internalUrl('settings', { sleep: String(minutes) }),
+      SLEEP_COPY[minutes],
+      settings.sleepMinutes === minutes,
+    ),
+  ).join('');
+
+  // A free-text field submits through the same nonce'd script as the colour
+  // picker, so the server keeps handling one shape of action.
+  const templateRow = `
+      <div class="kv">
+        <span class="name">Search URL</span>
+        <input class="text-field" id="search-template" type="text" spellcheck="false"
+          autocomplete="off" aria-label="Custom search URL"
+          value="${escapeHtml(settings.searchTemplate)}"
+          placeholder="https://search.example/?q=%s"
+          data-action="${escapeHtml(internalUrl('settings'))}?template=">
+        <button class="action" id="search-template-save" type="button">Save</button>
+      </div>`;
+
+  const toggleRow = (label, note, param, shown) => `
+      <div class="kv">
+        <span class="name">${escapeHtml(label)}<br><span class="note">${escapeHtml(
+          note,
+        )}</span></span>
+        <a class="action${shown ? '' : ' deny'}" href="${escapeHtml(
+          internalUrl('settings', { [param]: shown ? 'off' : 'on' }),
+        )}" aria-pressed="${shown ? 'true' : 'false'}">${shown ? 'Shown' : 'Hidden'}</a>
+      </div>`;
 
   const dnsChoices = DNS_MODES.map((mode) =>
     choice(internalUrl('settings', { dns: mode }), DNS_COPY[mode], settings.dnsMode === mode),
@@ -897,8 +1030,41 @@ function settingsPage({ store, accent, version, nonce }) {
     </div>
 
     <div class="card">
+      <h2>Chrome</h2>
+      <div class="choices">${densityChoices}</div>
+      <p class="footnote" style="margin-top:14px">
+        Compact shortens the tab strip and toolbar, leaving more of the window for the page.
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>Memory</h2>
+      <div class="choices">${sleepChoices}</div>
+      <p class="footnote" style="margin-top:14px">
+        A sleeping tab gives its memory back and reloads when you click it, with its
+        scroll position, form values and back/forward history kept. The tab you are
+        on and tabs playing sound are never released; when the system runs low on
+        memory, the longest-idle tabs go first whatever this setting says.
+      </p>
+    </div>
+
+    <div class="card">
       <h2>Search</h2>
       <div class="choices">${engineChoices}</div>
+      <div style="margin-top:14px">${templateRow}</div>
+      <p class="footnote" style="margin-top:10px">
+        ${
+          badTemplate
+            ? '<span class="warn">That URL has no <code>%s</code>, so there is nowhere to put the query.</span>'
+            : 'Put <code>%s</code> where the query goes. Saving a URL switches the browser to it.'
+        }
+      </p>
+    </div>
+
+    <div class="card">
+      <h2>New tab</h2>
+      ${toggleRow('Shortcut cards', 'Links to bookmarks, history and settings', 'cards', settings.newTabCards)}
+      ${toggleRow('Keyboard hints', 'The shortcut reminder under the cards', 'tips', settings.newTabTips)}
     </div>
 
     <div class="card">
@@ -935,7 +1101,7 @@ function settingsPage({ store, accent, version, nonce }) {
     body,
     section: 'settings',
     nonce,
-    script: COLOUR_SCRIPT,
+    script: SETTINGS_SCRIPT,
     accent,
   });
 }
@@ -951,7 +1117,7 @@ function errorPage(message, accent) {
  * `code` is Chromium's net error (< 0) or its HTTP status (> 0); the two mean
  * different things, so they get different sentences and different advice.
  */
-function loadErrorPage({ url, code, description, accent, engine }) {
+function loadErrorPage({ url, code, description, accent, engine, template = '' }) {
   const failed = Number(code) || 0;
   // Only a real web address may become a link: `flint://error?url=javascript:…`
   // typed into the address bar must not turn into a clickable script URL.
@@ -985,7 +1151,7 @@ function loadErrorPage({ url, code, description, accent, engine }) {
       ${retryable ? `<a class="action" href="${escapeHtml(url)}">Try again</a>` : ''}
       ${
         searchable
-          ? `<a class="action" href="${escapeHtml(searchUrl(url, engine))}">Search for this address</a>`
+          ? `<a class="action" href="${escapeHtml(searchUrl(url, engine, template))}">Search for this address</a>`
           : ''
       }
       <a class="action" href="${escapeHtml(internalUrl('newtab'))}">Open a new tab</a>
@@ -993,6 +1159,45 @@ function loadErrorPage({ url, code, description, accent, engine }) {
     <p class="footnote">${escapeHtml(brand.name)} refused to display this page. Nothing was executed.</p>`;
 
   return layout({ title: `${brand.name} — ${title}`, body, accent });
+}
+
+/**
+ * The warning shown instead of a page whose host is on the phishing list.
+ *
+ * It is not a dismissible banner: the page was never loaded, and the only way on
+ * is a deliberate click. The address is shown in a code block so the user can see
+ * where they were about to go, and the list entry is named so the warning can be
+ * checked against the source.
+ */
+function blockedPage({ url, host, entry, accent }) {
+  const shown = isWebUrl(url) ? url : '';
+  const name = host || hostFromUrl(url) || shown;
+  const body = `
+    <h1>This site is flagged as dangerous</h1>
+    <p class="sub">
+      ${escapeHtml(name)} is on a list of sites that steal passwords or deliver malware.
+      The page was not loaded, so nothing on it ran.
+    </p>
+    <p class="failed-url"><code>${escapeHtml(shown || url || '')}</code></p>
+    ${
+      entry
+        ? `<p class="footnote">Flagged by the list entry <code>${escapeHtml(entry)}</code>.</p>`
+        : ''
+    }
+    <p class="footnote">
+      <a class="action" href="${escapeHtml(internalUrl('newtab'))}">Back to safety</a>
+      ${
+        shown
+          ? `<a class="action deny" href="${escapeHtml(shown)}">Continue to this site anyway</a>`
+          : ''
+      }
+    </p>
+    <p class="footnote">
+      If you own this site, the list can be wrong. Continue once to check it, and
+      nothing is remembered about the visit beyond your normal history.
+    </p>`;
+
+  return layout({ title: `${brand.name} — Site blocked`, body, accent });
 }
 
 function newNonce() {
@@ -1054,6 +1259,8 @@ function registerInternalPages(
     addons = null,
     favicons = null,
     version = '',
+    recentlyClosed = () => [],
+    reopenClosed = () => false,
   },
 ) {
   ses.protocol.handle(brand.scheme, async (request) => {
@@ -1080,20 +1287,60 @@ function registerInternalPages(
           return redirect(internalUrl('settings'));
         }
 
+        // A saved template is also a choice of engine: typing a URL and pressing
+        // Save should start searching with it, not just store it. This is checked
+        // before the plain choices below, because saving from the form also sends
+        // `engine=custom` and the first match wins.
+        if (params.has('template')) {
+          const template = (params.get('template') ?? '').trim();
+          if (!template) {
+            onChangeSetting('searchEngine', 'duckduckgo');
+            return redirect(internalUrl('settings'));
+          }
+          if (!isSearchTemplate(template)) {
+            return redirect(internalUrl('settings', { bad: 'template' }));
+          }
+          onChangeSetting('searchTemplate', template);
+          onChangeSetting('searchEngine', 'custom');
+          return redirect(internalUrl('settings'));
+        }
+
         const action = [
           ['theme', 'theme'],
           ['accent', 'accent'],
           ['engine', 'searchEngine'],
+          ['density', 'density'],
           ['dns', 'dnsMode'],
           ['https', 'httpsMode'],
+          ['sleep', 'sleepMinutes'],
         ].find(([param]) => params.get(param));
         if (action) {
           onChangeSetting(action[1], params.get(action[0]));
           return redirect(internalUrl('settings'));
         }
 
+        // Booleans get their own branch: a value of `off` is a truthy string and
+        // would be rejected by the settings validator, not stored as `false`.
+        const toggles = [
+          ['cards', 'newTabCards'],
+          ['tips', 'newTabTips'],
+        ].filter(([param]) => params.get(param));
+        if (toggles.length > 0) {
+          for (const [param, name] of toggles) onChangeSetting(name, params.get(param) === 'on');
+          return redirect(internalUrl('settings'));
+        }
+
         const nonce = newNonce();
-        return htmlResponse(settingsPage({ store, accent, version, nonce }), nonce);
+        return htmlResponse(
+          settingsPage({
+            store,
+            accent,
+            version,
+            nonce,
+            badTemplate: params.get('bad') === 'template',
+          }),
+          nonce,
+        );
       }
 
       if (page === 'sites') {
@@ -1111,7 +1358,7 @@ function registerInternalPages(
         return htmlResponse(sitesPage({ store, accent }));
       }
 
-      if (page === 'newtab') return htmlResponse(newTabPage({ accent }));
+      if (page === 'newtab') return htmlResponse(newTabPage({ accent, settings }));
 
       // Rendered for a failed load. The parameters come from the tab manager, so
       // nothing here is trusted: every value is escaped, and the only links are
@@ -1124,6 +1371,19 @@ function registerInternalPages(
             description: params.get('description') ?? '',
             accent,
             engine: settings.searchEngine,
+            template: settings.searchTemplate,
+          }),
+        );
+      }
+      // Reached only through a tab that refused to load a listed host, so the
+      // parameters are ours; they are escaped all the same.
+      if (page === 'blocked') {
+        return htmlResponse(
+          blockedPage({
+            url: params.get('url') ?? '',
+            host: params.get('host') ?? '',
+            entry: params.get('entry') ?? '',
+            accent,
           }),
         );
       }
@@ -1132,8 +1392,18 @@ function registerInternalPages(
         return htmlResponse(bookmarksPage({ store, params, nonce, accent, favicons }), nonce);
       }
       if (page === 'history') {
+        // Reopening is an action, not a page: redirect straight back to the list
+        // so the address bar does not keep the id of a tab that is now open.
+        const reopen = params.get('reopen');
+        if (reopen) {
+          reopenClosed(reopen);
+          return redirect(internalUrl('history'));
+        }
         const nonce = newNonce();
-        return htmlResponse(historyPage({ store, params, nonce, accent }), nonce);
+        return htmlResponse(
+          historyPage({ store, params, nonce, accent, recentlyClosed: recentlyClosed() }),
+          nonce,
+        );
       }
       if (page === 'addons') {
         if (!addons) return htmlResponse(addonsPage({ addons: null, params, accent }));

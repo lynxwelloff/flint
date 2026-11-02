@@ -39,6 +39,14 @@
 
   --radius: 10px;
   --ease: 130ms cubic-bezier(0.2, 0.8, 0.2, 1);
+
+  /* Chrome metrics. One place for the heights so the density setting can
+     override all four together — the tab strip and toolbar are what the page
+     view is offset by, so a stale value here clips the page. */
+  --tabstrip-height: 44px;
+  --tab-height: 36px;
+  --toolbar-height: 52px;
+  --omnibox-height: 34px;
 }
 
 @media (prefers-color-scheme: light) {
@@ -65,6 +73,15 @@
     --violet-soft: rgb(108 70 200 / 10%);
     --violet-border: rgb(108 70 200 / 28%);
   }
+}
+
+/* Set by chrome.js from the density setting. Only the compact case needs rules:
+   the values in :root above are the comfortable layout. */
+:root[data-density="compact"] {
+  --tabstrip-height: 36px;
+  --tab-height: 30px;
+  --toolbar-height: 44px;
+  --omnibox-height: 30px;
 }
 
 * {
@@ -124,9 +141,13 @@ button:focus-visible {
   display: flex;
   align-items: flex-end;
   gap: 3px;
-  height: 44px;
+  height: var(--tabstrip-height);
   padding: 8px 8px 0;
   background: var(--panel);
+}
+
+:root[data-density="compact"] #tabstrip {
+  padding: 6px 8px 0;
 }
 
 #tabs {
@@ -153,7 +174,7 @@ button:focus-visible {
   gap: 8px;
   min-width: 46px;
   max-width: 250px;
-  height: 36px;
+  height: var(--tab-height);
   padding: 0 6px 0 12px;
   border: 1px solid transparent;
   border-bottom: 0;
@@ -225,6 +246,16 @@ button:focus-visible {
   white-space: nowrap;
 }
 
+/* A tab whose page was released to save memory. Dimmed rather than hidden: the
+   address and title are still true, and clicking it brings the page back. */
+.tab.sleeping .tab-title {
+  opacity: 0.55;
+}
+
+.tab.sleeping .tab-icon {
+  opacity: 0.5;
+}
+
 .tab-close {
   flex: none;
   width: 19px;
@@ -291,7 +322,7 @@ button:focus-visible {
   display: flex;
   align-items: center;
   gap: 3px;
-  height: 52px;
+  height: var(--toolbar-height);
   padding: 0 10px;
 }
 
@@ -388,7 +419,7 @@ button:focus-visible {
   align-items: center;
   gap: 7px;
   min-width: 0;
-  height: 34px;
+  height: var(--omnibox-height);
   margin: 0 8px;
   padding: 0 6px 0 11px;
   border: 1px solid var(--line-strong);
@@ -564,6 +595,65 @@ button:focus-visible {
   }
 }
 
+/* ---------- address bar suggestions ---------- */
+
+.suggestions {
+  display: block;
+  margin: 0;
+  padding: 0 11px 8px;
+  list-style: none;
+}
+
+.suggestions[hidden] {
+  display: none;
+}
+
+.sug-row {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 8px;
+  color: var(--text);
+  cursor: default;
+  transition: background var(--ease);
+}
+
+.sug-row.active {
+  background: var(--accent-soft);
+}
+
+.sug-row:hover {
+  background: var(--tab-active);
+}
+
+.sug-kind {
+  flex: none;
+  width: 12px;
+  color: var(--warn);
+  font-size: 11px;
+  text-align: center;
+}
+
+.sug-title {
+  flex: none;
+  max-width: 45%;
+  overflow: hidden;
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sug-url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 11.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 /* ---------- status bar ---------- */
 
 .statusbar {
@@ -721,6 +811,86 @@ button:focus-visible {
 .mini:hover {
   background: var(--tab-active);
   color: var(--text);
+}
+
+/* ---------- permission prompt ---------- */
+
+.permissionbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 0 11px 11px;
+  animation: status-in 140ms ease-out;
+}
+
+.permissionbar[hidden] {
+  display: none;
+}
+
+.permission-icon {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  color: var(--warn);
+  stroke-width: 1.9;
+}
+
+.permission-text {
+  flex: 1;
+  min-width: 0;
+  margin: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-size: 12.5px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.permission-text strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.permission-actions {
+  display: flex;
+  flex: none;
+  gap: 6px;
+}
+
+.permission-button {
+  height: 27px;
+  padding: 0 11px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+  white-space: nowrap;
+  transition:
+    background var(--ease),
+    border-color var(--ease);
+}
+
+.permission-button:hover {
+  background: var(--tab-active);
+}
+
+.permission-button:focus-visible {
+  border-color: var(--accent-border);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+.permission-button.allow {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.permission-button.allow:hover {
+  background: var(--accent-soft);
+  border-color: var(--accent);
 }
 
 /* ---------- blocked requests panel ---------- */
@@ -895,4 +1065,49 @@ button:focus-visible {
 
 .dl-show {
   justify-self: end;
+}
+
+/* ---------- recently closed panel ---------- */
+
+.closed-list {
+  grid-template-columns: 1fr;
+  gap: 0;
+  max-height: 190px;
+}
+
+.cl-row {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 4px 10px;
+  padding: 6px 0;
+  border-bottom: 1px solid var(--line);
+}
+
+.cl-main {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.cl-title {
+  overflow: hidden;
+  color: var(--text);
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cl-meta {
+  overflow: hidden;
+  color: var(--faint);
+  font-size: 11px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.cl-reopen {
+  justify-self: end;
+  cursor: pointer;
 }

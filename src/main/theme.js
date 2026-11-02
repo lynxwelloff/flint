@@ -13,12 +13,20 @@
  * applies to open pages without reloading them.
  */
 
-/** Accent hues. Any of these stays readable on both surfaces. */
+/**
+ * Accent hues. Any of these stays readable on both surfaces — the tokens are
+ * mixed into the neutral palette rather than used raw, so light mode gets a
+ * darker variant automatically. Order matters: it is the order of the swatches.
+ */
 const ACCENTS = {
   blue: '#4da3ff',
   violet: '#a98bff',
   teal: '#45d0be',
+  green: '#5fcf82',
   amber: '#f2b25c',
+  coral: '#ff8a70',
+  rose: '#ff7bb0',
+  graphite: '#9fb2c9',
 };
 
 const THEMES = ['system', 'light', 'dark'];

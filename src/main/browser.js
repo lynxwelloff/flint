@@ -30,6 +30,8 @@ const { installBlocker, registerBlockedSink } = require('./blocker');
 const { removeIfExecutable } = require('./downloads');
 const { FaviconCache } = require('./favicons');
 const { shouldUpgradeRequest } = require('./https');
+const { buildSuggestions } = require('./omnibox');
+const { phishingEntryFor } = require('./phishing');
 const { registerInternalPages } = require('./internal');
 const { configureEncryptedDns } = require('./net');
 const { getPageHost } = require('./page-registry');
@@ -38,12 +40,14 @@ const {
   hostFromUrl,
   internalUrl,
   isDangerousDownload,
+  isSearchTemplate,
   isWebUrl,
   normalizeDownloadName,
   resolveAddressInput,
 } = require('./policy');
 const { hardenSession, secureWebPreferences } = require('./security');
 const { attachShortcuts } = require('./shortcuts');
+const { timeoutMs: sleepTimeout, underMemoryPressure } = require('./sleep');
 const { Store } = require('./store');
 const { DEFAULT_CHROME_HEIGHT, TabManager } = require('./tabs');
 const { accentTokens, resolveMode, windowBackground } = require('./theme');
@@ -55,6 +59,9 @@ const APP_ICON = path.join(__dirname, '..', '..', 'assets', brand.iconFile);
 const openWindows = new Set();
 const preparedSessions = new WeakSet();
 const downloadSessions = new WeakSet();
+
+/** The saved session is offered to one window per process, not every window. */
+let sessionRestored = false;
 
 let storeInstance = null;
 let addonManagerInstance = null;
@@ -68,6 +75,42 @@ let addonConfirm = null;
 
 function setAddonConfirm(fn) {
   addonConfirm = fn;
+}
+
+/**
+ * Overridable "where should this PDF go" prompt, for the same reason as the
+ * add-on one: a native save dialog cannot be driven from a test.
+ */
+let printTarget = null;
+
+function setPrintTarget(fn) {
+  printTarget = fn;
+}
+
+/** What a permission prompt says the site wants, in the user's words. */
+function permissionLabel(permission, details) {
+  if (permission === 'media') {
+    const types = Array.isArray(details?.mediaTypes) ? details.mediaTypes : [];
+    const camera = types.includes('video');
+    const microphone = types.includes('audio');
+    if (camera && microphone) return 'your camera and microphone';
+    if (camera) return 'your camera';
+    if (microphone) return 'your microphone';
+    return 'your camera or microphone';
+  }
+  if (permission === 'geolocation') return 'your location';
+  if (permission === 'notifications') return 'to show notifications';
+  if (permission === 'midi') return 'your MIDI devices';
+  return permission;
+}
+
+/** A file name for a printed page: the title, cleaned, never empty. */
+function printName(title) {
+  const base = normalizeDownloadName(String(title ?? '').trim() || 'page')
+    .replace(/\.pdf$/i, '')
+    .slice(0, 80)
+    .trim();
+  return base || 'page';
 }
 
 function getStore() {
@@ -110,6 +153,7 @@ let downloadPushTimer = null;
  * process and one list.
  */
 function listDownloads({ isPrivate = false } = {}) {
+  restoreDownloads();
   return [...downloadRecords.values()]
     .filter((record) => Boolean(record.private) === Boolean(isPrivate))
     .sort((a, b) => b.startedAt - a.startedAt);
@@ -141,12 +185,14 @@ function pushDownloadsSoon() {
 }
 
 function addDownloadRecord(record) {
+  restoreDownloads();
   downloadRecords.set(record.id, record);
   while (downloadRecords.size > MAX_DOWNLOADS) {
     const oldest = [...downloadRecords.values()].sort((a, b) => a.startedAt - b.startedAt)[0];
     downloadRecords.delete(oldest.id);
   }
   pushDownloads();
+  persistDownloads();
   return record;
 }
 
@@ -157,12 +203,194 @@ function updateDownloadRecord(id, patch) {
   pushDownloadsSoon();
 }
 
-/** A record that has reached its final state: tell the UI at once. */
+/** A record that has reached its final state: tell the UI at once, and keep it. */
 function settleDownloadRecord(id, patch) {
   const record = downloadRecords.get(id);
   if (!record) return;
   Object.assign(record, patch);
   pushDownloads();
+  persistDownloads();
+}
+
+/**
+ * Downloads survive a restart, so the panel is not empty every time the browser
+ * opens. Only finished, non-private records are saved — a download that was
+ * still running when the process ended left an incomplete file behind — and the
+ * record ids keep counting past the restored ones so a new download cannot
+ * overwrite an old entry.
+ */
+let downloadsRestored = false;
+function restoreDownloads() {
+  if (downloadsRestored) return;
+  downloadsRestored = true;
+  for (const record of getStore().listDownloads()) {
+    if (downloadRecords.has(record.id)) continue;
+    downloadRecords.set(record.id, { ...record, private: false });
+    const match = /^d(\d+)$/.exec(record.id);
+    if (match) downloadSeq = Math.max(downloadSeq, Number(match[1]));
+  }
+}
+
+function persistDownloads() {
+  getStore().saveDownloads(
+    [...downloadRecords.values()].filter(
+      (record) =>
+        !record.private && record.state !== 'progress' && record.state !== 'paused',
+    ),
+  );
+}
+
+// --------------------------------------------------------- recently closed tabs
+//
+// One list for the process, like downloads: Ctrl+Shift+T and the toolbar panel
+// in any normal window see the same entries, and they are written to the profile
+// so the list is still there after a restart. A private window gets a list of its
+// own that never reaches the profile and is forgotten with the window.
+
+const MAX_CLOSED_TABS = 25;
+const MAX_TRAIL_ENTRIES = 30;
+const MAX_SAVED_PAGE_STATE = 32 * 1024;
+const MAX_SAVED_STATE_TOTAL = 1024 * 1024;
+
+let closedSeq = 0;
+let windowSeq = 0;
+let closedRestored = false;
+
+/** Newest first. */
+const closedTabs = [];
+
+/** Keep the newest entries of a trail, moving the active index with them. */
+function trimTrail(trail) {
+  if (!trail?.entries?.length) return null;
+  const dropped = Math.max(0, trail.entries.length - MAX_TRAIL_ENTRIES);
+  const entries = trail.entries.slice(dropped).map((entry) => ({
+    url: String(entry.url ?? ''),
+    title: String(entry.title ?? ''),
+    ...(typeof entry.pageState === 'string' && entry.pageState
+      ? { pageState: entry.pageState }
+      : {}),
+  }));
+  const rawIndex = Number.isInteger(trail.index) ? trail.index : entries.length - 1;
+  return {
+    entries,
+    index: Math.max(0, Math.min(entries.length - 1, rawIndex - dropped)),
+  };
+}
+
+/**
+ * A trail as it may be saved: page state is dropped when it is large, or when
+ * the saved list is already at its budget. Navigation still restores; only that
+ * entry's scroll and form state is lost.
+ */
+function savedTrail(trail, budget) {
+  if (!trail) return null;
+  return {
+    index: trail.index,
+    entries: trail.entries.map((entry) => {
+      if (!entry.pageState) return entry;
+      if (entry.pageState.length > MAX_SAVED_PAGE_STATE || entry.pageState.length > budget.left) {
+        return { url: entry.url, title: entry.title };
+      }
+      budget.left -= entry.pageState.length;
+      return entry;
+    }),
+  };
+}
+
+function restoreClosedTabs() {
+  if (closedRestored) return;
+  closedRestored = true;
+  for (const tab of getStore().listClosedTabs()) {
+    closedTabs.push({ ...tab, private: false, windowId: 0 });
+    const match = /^c(\d+)$/.exec(tab.id);
+    if (match) closedSeq = Math.max(closedSeq, Number(match[1]));
+  }
+  closedTabs.sort((a, b) => b.at - a.at);
+}
+
+function persistClosedTabs() {
+  const budget = { left: MAX_SAVED_STATE_TOTAL };
+  getStore().saveClosedTabs(
+    closedTabs
+      .filter((tab) => !tab.private)
+      .map((tab) => ({ ...tab, trail: savedTrail(tab.trail, budget) })),
+  );
+}
+
+/** What the UI and the history page need: the trail never leaves this process. */
+function closedPayload({ isPrivate = false } = {}) {
+  restoreClosedTabs();
+  return closedTabs
+    .filter((tab) => Boolean(tab.private) === Boolean(isPrivate))
+    .map(({ id, url, title, at }) => ({ id, url, title, at }));
+}
+
+function pushClosedTabs() {
+  for (const created of openWindows) {
+    if (created.chrome.isDestroyed()) continue;
+    created.chrome.send('chrome:closed-tabs', closedPayload({ isPrivate: created.isPrivate }));
+  }
+}
+
+/** Record a tab a window just closed, before its contents are gone. */
+function recordClosedTab(entry, { isPrivate = false, windowId = 0 } = {}) {
+  restoreClosedTabs();
+  closedTabs.unshift({
+    id: `c${++closedSeq}`,
+    url: entry.url,
+    title: entry.title ?? '',
+    at: entry.at ?? Date.now(),
+    index: Number.isInteger(entry.index) ? entry.index : 0,
+    trail: trimTrail(entry.trail),
+    state: entry.viewState ?? null,
+    private: Boolean(isPrivate),
+    windowId,
+  });
+  if (closedTabs.length > MAX_CLOSED_TABS) closedTabs.length = MAX_CLOSED_TABS;
+  persistClosedTabs();
+  pushClosedTabs();
+}
+
+/** A private window takes its closed tabs with it. */
+function forgetClosedTabs(windowId) {
+  for (let index = closedTabs.length - 1; index >= 0; index -= 1) {
+    if (closedTabs[index].windowId === windowId) closedTabs.splice(index, 1);
+  }
+}
+
+/**
+ * Put a closed tab back in the window that closed it, with its trail. Without an
+ * `id` the newest entry of this kind is used (Ctrl+Shift+T).
+ */
+function reopenClosedTab(id = null, { isPrivate = false } = {}) {
+  restoreClosedTabs();
+  const matches = (tab) => Boolean(tab.private) === Boolean(isPrivate);
+  const index = id
+    ? closedTabs.findIndex((tab) => tab.id === id && matches(tab))
+    : closedTabs.findIndex(matches);
+  if (index === -1) return false;
+
+  const [tab] = closedTabs.splice(index, 1);
+  const target =
+    [...openWindows].find(
+      (created) => created.isPrivate === Boolean(isPrivate) && created.windowId === tab.windowId,
+    ) ?? [...openWindows].find((created) => created.isPrivate === Boolean(isPrivate));
+  if (!target) {
+    // Nothing to reopen it in: keep it for the next window.
+    closedTabs.splice(index, 0, tab);
+    return false;
+  }
+
+  persistClosedTabs();
+  pushClosedTabs();
+  if (!target.window.isDestroyed()) target.window.focus();
+  target.tabs.add(tab.url, {
+    index: Number.isInteger(tab.index) ? tab.index : null,
+    history: tab.trail,
+    viewState: tab.state ?? null,
+    focusPage: true,
+  });
+  return true;
 }
 
 /**
@@ -180,6 +408,59 @@ function getAddonManager() {
   return addonManagerInstance;
 }
 
+// ---------------------------------------------------------------- tab sleeping
+//
+// Chromium keeps every background tab's renderer alive, animated GIFs, timers
+// and all. Releasing them is the one large memory saving available without
+// weakening the site isolation the rest of this browser is built around, so idle
+// background tabs give their renderer back and are rebuilt on demand.
+
+/** How often the sweeper looks for tabs that have been idle long enough. */
+const SLEEP_SWEEP_MS = 60_000;
+
+let sleepTimer = null;
+
+/** Free and total memory in bytes, or null when the platform will not say. */
+function memoryState() {
+  try {
+    // Electron reports these in kibibytes on every platform.
+    const { total, free } = process.getSystemMemoryInfo();
+    return { total: total * 1024, free: free * 1024 };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Release idle background tabs in every window. Returns how many went to sleep.
+ *
+ * Two reasons to sleep a tab: it has been in the background past the configured
+ * timeout, or the machine is short of memory, in which case the timeout is
+ * ignored (except for the one-minute floor in sleep.js, so a tab you just left
+ * is not pulled out from under you) and the longest-idle tabs go first.
+ */
+async function sweepSleep({ now = Date.now(), memory = memoryState() } = {}) {
+  const limit = sleepTimeout(getStore().settings().sleepMinutes);
+  const pressure = underMemoryPressure(memory ?? {});
+  if (!pressure && limit === 0) return 0;
+
+  let slept = 0;
+  for (const created of openWindows) {
+    if (created.window.isDestroyed()) continue;
+    slept += await created.tabs.sleepIdle({ now, timeoutMs: limit, pressure });
+  }
+  return slept;
+}
+
+/** One sweeper for the process, started with the first window. */
+function startSleeper() {
+  if (sleepTimer) return;
+  sleepTimer = setInterval(() => {
+    sweepSleep().catch(() => {});
+  }, SLEEP_SWEEP_MS);
+  sleepTimer.unref?.();
+}
+
 // ---------------------------------------------------------------- settings
 
 /**
@@ -192,14 +473,21 @@ function getAddonManager() {
  */
 function themePayload(settings) {
   const mode = resolveMode(settings.theme, nativeTheme.shouldUseDarkColors);
+  // A custom engine is named after the host it searches, so the address bar
+  // placeholder says the truth in both cases.
+  const custom = settings.searchEngine === 'custom' && isSearchTemplate(settings.searchTemplate);
   const engine = SEARCH_ENGINES[settings.searchEngine] ?? SEARCH_ENGINES.duckduckgo;
+  const searchLabel = custom
+    ? hostFromUrl(settings.searchTemplate.replace('%s', '')) || engine.label
+    : engine.label;
   return {
     theme: settings.theme,
     mode,
+    density: settings.density,
     accent: settings.accent,
     accentTokens: accentTokens(mode, settings.accent, settings.accentCustom),
     searchEngine: settings.searchEngine,
-    searchLabel: engine.label,
+    searchLabel,
     dnsMode: settings.dnsMode,
   };
 }
@@ -237,8 +525,15 @@ function changeSetting(name, value) {
 
 nativeTheme.on('updated', () => refreshTheme());
 
-async function createBrowserWindow({ show = true, isPrivate = false } = {}) {
+async function createBrowserWindow({ show = true, isPrivate = false, restore = null } = {}) {
   const store = getStore();
+  // Only the first normal window is offered the saved session; a second window
+  // opened by hand should not be a duplicate of the first.
+  const wantsRestore = restore ?? (isPrivate ? false : !sessionRestored);
+  if (!isPrivate && restore !== true) sessionRestored = true;
+  const windowId = ++windowSeq;
+  restoreDownloads();
+  restoreClosedTabs();
   const settings = store.settings();
   const mode = resolveMode(settings.theme, nativeTheme.shouldUseDarkColors);
 
@@ -350,22 +645,145 @@ async function createBrowserWindow({ show = true, isPrivate = false } = {}) {
   async function installAddonFromDownload(url, name) {
     try {
       if (!(await confirmAddon({ url, name }))) {
-        tabs.notify('Add-on installation cancelled');
+        downloadNotify({ kind: 'warn', message: 'Add-on installation cancelled' });
         return;
       }
       const addon = await getAddonManager().installFromUrl(url);
-      tabs.notify(`Added ${addon.name} ${addon.version}`);
+      downloadNotify({ kind: 'ok', message: `Added ${addon.name} ${addon.version}` });
     } catch (error) {
-      notify({ kind: 'danger', message: `Add-on not installed: ${error.message}` });
+      downloadNotify({ kind: 'danger', message: `Add-on not installed: ${error.message}` });
     }
   }
 
+  /**
+   * Permission prompts for this window.
+   *
+   * Chromium asks a page's question here and waits for the answer. The prompt
+   * lives in the chrome, so the page can neither draw it nor forge the origin it
+   * names: both come from this process. `allow-once` grants the request in front
+   * of the user; `allow-site` also writes the exception the site page shows and
+   * can revoke; `block` denies and records nothing.
+   */
+  const PERMISSION_PROMPT_TIMEOUT_MS = 30_000;
+  const permissionQueue = [];
+  let shownPermission = null;
+  let permissionSeq = 0;
+
+  const showPermission = () => {
+    if (shownPermission || permissionQueue.length === 0 || win.isDestroyed()) return;
+    shownPermission = permissionQueue.shift();
+    send('chrome:permission', shownPermission.payload);
+  };
+
+  const askPermission = ({ webContents, permission, details }) =>
+    new Promise((resolve) => {
+      const host = hostFromUrl(details?.requestingUrl || webContents?.getURL?.() || '');
+      // A session's own pages have no site to name, and a page that has asked
+      // three times over before the first answer is a page trying it on.
+      if (!host || win.isDestroyed() || permissionQueue.length + (shownPermission ? 1 : 0) >= 3) {
+        resolve(false);
+        return;
+      }
+
+      const request = {
+        id: `p${++permissionSeq}`,
+        host,
+        permission,
+        resolve,
+        payload: {
+          id: `p${permissionSeq}`,
+          host,
+          permission,
+          label: permissionLabel(permission, details),
+        },
+      };
+      request.timer = setTimeout(() => {
+        answerPermission(request.id, 'block');
+      }, PERMISSION_PROMPT_TIMEOUT_MS);
+      request.timer.unref?.();
+      permissionQueue.push(request);
+      showPermission();
+    });
+
+  /** Settle one prompt; `answer` is `allow-once`, `allow-site` or `block`. */
+  function answerPermission(id, answer) {
+    const shown = shownPermission?.id === id;
+    const request = shown
+      ? shownPermission
+      : permissionQueue.find((entry) => entry.id === id);
+    if (!request) return;
+
+    if (shown) {
+      shownPermission = null;
+    } else {
+      permissionQueue.splice(permissionQueue.indexOf(request), 1);
+    }
+    clearTimeout(request.timer);
+
+    const granted = answer !== 'block';
+    if (granted && answer === 'allow-site') {
+      store.setPermission(request.host, request.permission, true);
+    }
+    request.resolve(granted);
+
+    if (!shown) return;
+    if (permissionQueue.length > 0) showPermission();
+    else if (!win.isDestroyed()) send('chrome:permission', null);
+  }
+
+  const printPage = () => {
+    const wc = tabs.contents;
+    if (!wc || wc.isDestroyed()) return;
+    wc.print({}, (success, reason) => {
+      if (!success) tabs.notify(`Printing failed: ${reason || 'no printer available'}`);
+    });
+  };
+
+  const savePageAsPdf = async () => {
+    const wc = tabs.contents;
+    if (!wc || wc.isDestroyed()) return;
+    const suggested = path.join(app.getPath('downloads'), `${printName(tabs.active?.title)}.pdf`);
+
+    let target = suggested;
+    if (printTarget) {
+      target = await printTarget({ suggested, title: tabs.active?.title ?? '' });
+    } else {
+      const { canceled, filePath } = await dialog.showSaveDialog(win, {
+        title: 'Save as PDF',
+        defaultPath: suggested,
+        filters: [{ name: 'PDF', extensions: ['pdf'] }],
+      });
+      target = canceled ? null : filePath;
+    }
+    if (!target || wc.isDestroyed()) return;
+
+    try {
+      const data = await wc.printToPDF({ printBackground: true });
+      fs.mkdirSync(path.dirname(target), { recursive: true });
+      fs.writeFileSync(target, data);
+      tabs.notify(`Saved ${path.basename(target)}`);
+    } catch (error) {
+      tabs.notify(`Could not save the PDF: ${error.message}`);
+    }
+  };
+
   const actions = {
-    newTab: () => tabs.add(),
+    // A new tab starts with the address bar focused, so the first thing typed
+    // goes where the user meant it to go.
+    newTab: () => {
+      tabs.requestAddressFocus();
+      tabs.add(undefined, { focusPage: false });
+      focusAddress();
+    },
     settings: () => openInternal('settings'),
     newPrivateWindow: () => openWindow({ isPrivate: true }),
     closeTab: () => {
       if (tabs.active) tabs.close(tabs.active.id);
+    },
+    reopenTab: () => {
+      if (!reopenClosedTab(null, { isPrivate })) {
+        tabs.notify('No recently closed tab to reopen');
+      }
     },
     nextTab: () => tabs.cycle(1),
     prevTab: () => tabs.cycle(-1),
@@ -382,7 +800,10 @@ async function createBrowserWindow({ show = true, isPrivate = false } = {}) {
      * the keystroke when focus is inside page content.
      */
     dismiss: () => {
-      if (tabs.findState.open) tabs.stopFind();
+      // Escape answers an open permission prompt first: it is a question, and
+      // "no" is the safe answer to a question you dismiss.
+      if (shownPermission) answerPermission(shownPermission.id, 'block');
+      else if (tabs.findState.open) tabs.stopFind();
       else tabs.stop();
     },
     zoomIn: () => tabs.zoomBy(1),
@@ -393,6 +814,8 @@ async function createBrowserWindow({ show = true, isPrivate = false } = {}) {
     bookmarks: () => openInternal('bookmarks'),
     addons: () => openInternal('addons'),
     downloads: () => send('chrome:toggle-downloads'),
+    print: () => printPage(),
+    printToPdf: () => savePageAsPdf(),
     devTools: () => {
       const wc = tabs.contents;
       if (!wc || wc.isDestroyed()) return;
@@ -404,10 +827,46 @@ async function createBrowserWindow({ show = true, isPrivate = false } = {}) {
   /** Messages that describe one window's activity go only to that window. */
   const notify = (toast) => send('chrome:toast', toast);
 
+  /**
+   * A normal window's downloads belong to a list every normal window shares, so
+   * the toast belongs in all of them; a private window only ever sees its own.
+   */
+  const downloadNotify = isPrivate
+    ? notify
+    : (toast) => sendToWindows('chrome:toast', toast, { isPrivate: false });
+
+  /**
+   * Remember the open tabs so a restart — or a crash — can pick them up.
+   *
+   * Every state change schedules one save, so a burst of navigations writes the
+   * file once, and a window that closes between two changes is flushed by the
+   * close handler rather than losing the last second of browsing.
+   */
+  let sessionTimer = null;
+  const persistSession = () => {
+    if (isPrivate || win.isDestroyed()) return;
+    const entries = tabs.sessionTabs();
+    if (entries.length === 0) return;
+    const active = Math.max(
+      0,
+      tabs.tabs.findIndex((tab) => tab.id === tabs.activeId),
+    );
+    store.saveSession({ tabs: entries, active });
+  };
+  const persistSessionSoon = () => {
+    if (isPrivate || sessionTimer) return;
+    sessionTimer = setTimeout(() => {
+      sessionTimer = null;
+      persistSession();
+    }, 800);
+    sessionTimer.unref?.();
+  };
+
   const sendState = (state) => {
     send('chrome:state', { ...state, theme: themePayload(store.settings()) });
     if (win.isDestroyed()) return;
     win.setTitle(windowTitle(state.tabs.find((tab) => tab.active)?.title, isPrivate));
+    persistSessionSoon();
   };
 
   tabs = new TabManager({
@@ -423,6 +882,9 @@ async function createBrowserWindow({ show = true, isPrivate = false } = {}) {
     onZoom: (host, factor) => store.setSiteZoom(host, factor),
     favicons,
     onFavicon: (host, data) => send('chrome:favicon', { host, data }),
+    onAddressFocus: focusAddress,
+    onClosed: (entry) => recordClosedTab(entry, { isPrivate, windowId }),
+    isPhishing: (url) => phishingEntryFor(url),
   });
 
   attachShortcuts(chrome, actions);
@@ -434,7 +896,9 @@ async function createBrowserWindow({ show = true, isPrivate = false } = {}) {
 
     switch (payload.cmd) {
       case 'new-tab':
-        tabs.add();
+        tabs.requestAddressFocus();
+        tabs.add(undefined, { focusPage: false });
+        focusAddress();
         break;
       case 'new-private-window':
         openWindow({ isPrivate: true });
@@ -445,9 +909,24 @@ async function createBrowserWindow({ show = true, isPrivate = false } = {}) {
       case 'select-tab':
         if (Number.isInteger(payload.id)) tabs.activate(payload.id);
         break;
+      case 'suggest': {
+        // Local only: history and bookmarks already on this machine. The reply is
+        // tagged with the text it answers, so the UI can drop a late one.
+        const text = String(payload.text ?? '').slice(0, 200);
+        send('chrome:suggestions', {
+          query: text.trim(),
+          items: buildSuggestions(text, {
+            history: store.searchHistory('', 600),
+            bookmarks: store.listBookmarks(),
+          }),
+        });
+        break;
+      }
       case 'navigate': {
+        const settings = store.settings();
         const url = resolveAddressInput(payload.text, {
-          engine: store.settings().searchEngine,
+          engine: settings.searchEngine,
+          template: settings.searchTemplate,
         });
         if (url) {
           tabs.navigate(url);
@@ -505,6 +984,25 @@ async function createBrowserWindow({ show = true, isPrivate = false } = {}) {
       case 'open-addons':
         openInternal('addons');
         break;
+      case 'print':
+        printPage();
+        break;
+      case 'print-pdf':
+        savePageAsPdf();
+        break;
+      case 'permission-answer':
+        if (
+          typeof payload.id === 'string' &&
+          ['allow-once', 'allow-site', 'block'].includes(payload.answer)
+        ) {
+          answerPermission(payload.id, payload.answer);
+        }
+        break;
+      case 'reopen-closed':
+        if (typeof payload.id === 'string' && payload.id) {
+          reopenClosedTab(payload.id, { isPrivate });
+        }
+        break;
       case 'show-download': {
         const record = downloadRecords.get(String(payload.id ?? ''));
         if (record?.savePath && fs.existsSync(record.savePath)) {
@@ -522,6 +1020,7 @@ async function createBrowserWindow({ show = true, isPrivate = false } = {}) {
           }
         }
         pushDownloads();
+        persistDownloads();
         break;
       case 'site-settings': {
         const site = hostFromUrl(tabs.contents?.getURL() ?? '');
@@ -536,6 +1035,11 @@ async function createBrowserWindow({ show = true, isPrivate = false } = {}) {
         const height = Math.round(Number(payload.height));
         if (Number.isFinite(height) && height > 0 && height < 600) {
           chromeHeight = height;
+          // Both owners of that number have to hear it: this one sizes the UI
+          // view, the tab manager offsets page content from it. Updating only
+          // the first left the page where it was, so an open panel covered the
+          // top of the page instead of pushing it down.
+          tabs.setChromeHeight(height);
           layout();
         }
         break;
@@ -561,6 +1065,8 @@ async function createBrowserWindow({ show = true, isPrivate = false } = {}) {
     const siteContext = (host) => {
       for (const created of openWindows) {
         for (const tab of created.tabs.tabs) {
+          // A sleeping tab has no page and so nothing blocked on it.
+          if (!tab.view) continue;
           if (hostFromUrl(tab.view.webContents.getURL()) !== host) continue;
           return {
             blockedHosts: [...tab.blockedHosts.entries()]
@@ -580,12 +1086,17 @@ async function createBrowserWindow({ show = true, isPrivate = false } = {}) {
       // A private window lists no add-ons: Chromium cannot load extensions into a
       // throwaway session, so there is nothing truthful to show there.
       addons: isPrivate ? null : getAddonManager(),
+      // The history page can put a closed tab back without the shortcut, in
+      // whichever window closed it.
+      recentlyClosed: () => closedPayload({ isPrivate }),
+      reopenClosed: (id) => reopenClosedTab(id, { isPrivate }),
       favicons,
       version: app.getVersion(),
     });
 
     hardenSession(tabSession, {
       permissionsForSite: (host) => (host ? store.site(host).permissions : null),
+      requestPermission: askPermission,
     });
 
     if (!downloadSessions.has(tabSession)) {
@@ -593,7 +1104,7 @@ async function createBrowserWindow({ show = true, isPrivate = false } = {}) {
       setupDownloads(tabSession, {
         installAddon: isPrivate ? undefined : installAddonFromDownload,
         isPrivate,
-        notify,
+        notify: downloadNotify,
       });
     }
   }
@@ -624,11 +1135,23 @@ async function createBrowserWindow({ show = true, isPrivate = false } = {}) {
   // ---- window lifecycle -----------------------------------------------------
 
   win.on('resize', layout);
+  win.on('close', () => {
+    clearTimeout(sessionTimer);
+    persistSession();
+  });
   win.on('closed', () => {
     ipcMain.removeListener('chrome:command', onCommand);
     unregisterBlockedSink();
+    // Nobody can answer a prompt in a window that is gone: deny them.
+    for (const request of [shownPermission, ...permissionQueue].filter(Boolean)) {
+      clearTimeout(request.timer);
+      request.resolve(false);
+    }
+    shownPermission = null;
+    permissionQueue.length = 0;
     tabs.destroy();
     if (isPrivate) {
+      forgetClosedTabs(windowId);
       tabSession.clearStorageData().catch(() => {});
       tabSession.clearCache().catch(() => {});
     }
@@ -638,21 +1161,54 @@ async function createBrowserWindow({ show = true, isPrivate = false } = {}) {
     layout();
     sendState(tabs.state());
     send('chrome:downloads', listDownloads({ isPrivate }));
+    send('chrome:closed-tabs', closedPayload({ isPrivate }));
     if (process.argv.includes('--dev')) chrome.openDevTools({ mode: 'detach' });
   });
 
   await chrome.loadFile(CHROME_HTML, { query: isPrivate ? { private: '1' } : {} });
-  tabs.add();
-  layout();
-  if (show) win.show();
 
-  return { window: win, chrome, chromeView, tabs, blockerReady, session: tabSession, isPrivate };
+  // A normal window picks up the tabs the last one had open — after a restart or
+  // a crash — once per process. Anything else starts on a new tab page.
+  const savedSession = !isPrivate && wantsRestore ? store.session() : null;
+  if (savedSession) {
+    for (const entry of savedSession.tabs) {
+      tabs.add(entry.url, { activate: false, focusPage: false });
+    }
+    const target = tabs.tabs[Math.min(savedSession.active, tabs.tabs.length - 1)];
+    if (target) tabs.activate(target.id, { focus: false });
+    if (show) {
+      win.show();
+      tabs.contents?.focus();
+    }
+  } else {
+    // The first tab is a new tab page, so the address bar is where typing should
+    // land — the same place it lands after Ctrl+T.
+    tabs.requestAddressFocus();
+    tabs.add(undefined, { focusPage: false });
+    if (show) {
+      win.show();
+      focusAddress();
+    }
+  }
+  layout();
+
+  return {
+    window: win,
+    chrome,
+    chromeView,
+    tabs,
+    blockerReady,
+    session: tabSession,
+    isPrivate,
+    windowId,
+  };
 }
 
 async function openWindow(options = {}) {
   const created = await createBrowserWindow(options);
   openWindows.add(created);
   created.window.on('closed', () => openWindows.delete(created));
+  startSleeper();
   return created;
 }
 
@@ -822,6 +1378,8 @@ module.exports = {
   openWindow,
   refreshTheme,
   setAddonConfirm,
+  setPrintTarget,
+  sweepSleep,
   themePayload,
   windowCount,
 };

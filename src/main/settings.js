@@ -5,11 +5,18 @@
  * file, a hand-edited value) falls back to the default rather than throwing.
  */
 
-const { SEARCH_ENGINES } = require('./policy');
+const { SEARCH_ENGINES, isSearchTemplate } = require('./policy');
+const { SLEEP_MINUTES } = require('./sleep');
 const { ACCENTS, THEMES } = require('./theme');
 
 /** Resolver modes the network module understands. */
 const DNS_MODES = ['secure', 'automatic', 'off'];
+
+/** How much of the window the chrome takes: the two layouts chrome.css ships. */
+const DENSITIES = ['comfortable', 'compact'];
+
+/** Preset engines plus `custom`, whose URL comes from `searchTemplate`. */
+const ENGINE_CHOICES = [...Object.keys(SEARCH_ENGINES), 'custom'];
 
 /**
  * How a plain-http page is opened. `upgrade` rewrites the request to https and
@@ -23,9 +30,17 @@ const DEFAULTS = {
   accent: 'blue',
   /** Used when `accent` is `custom`. Always a lowercase `#rrggbb`. */
   accentCustom: '#4da3ff',
+  density: 'comfortable',
   searchEngine: 'duckduckgo',
+  /** Used when `searchEngine` is `custom`. Empty unless the user set it. */
+  searchTemplate: '',
+  /** What the new tab page shows under the title. */
+  newTabCards: true,
+  newTabTips: true,
   dnsMode: 'secure',
   httpsMode: 'upgrade',
+  /** Minutes a background tab may sit before its renderer is released; 0 = never. */
+  sleepMinutes: 30,
 };
 
 const HEX_COLOUR = /^#[0-9a-f]{6}$/;
@@ -42,11 +57,22 @@ function normalizeSettings(value) {
     accentCustom: HEX_COLOUR.test(String(raw.accentCustom).toLowerCase())
       ? String(raw.accentCustom).toLowerCase()
       : DEFAULTS.accentCustom,
-    searchEngine: Object.hasOwn(SEARCH_ENGINES, String(raw.searchEngine))
-      ? raw.searchEngine
+    density: DENSITIES.includes(raw.density) ? raw.density : DEFAULTS.density,
+    searchEngine: ENGINE_CHOICES.includes(String(raw.searchEngine))
+      ? String(raw.searchEngine)
       : DEFAULTS.searchEngine,
+    searchTemplate: isSearchTemplate(raw.searchTemplate)
+      ? String(raw.searchTemplate).trim()
+      : DEFAULTS.searchTemplate,
+    newTabCards: typeof raw.newTabCards === 'boolean' ? raw.newTabCards : DEFAULTS.newTabCards,
+    newTabTips: typeof raw.newTabTips === 'boolean' ? raw.newTabTips : DEFAULTS.newTabTips,
     dnsMode: DNS_MODES.includes(raw.dnsMode) ? raw.dnsMode : DEFAULTS.dnsMode,
     httpsMode: HTTPS_MODES.includes(raw.httpsMode) ? raw.httpsMode : DEFAULTS.httpsMode,
+    // A query string or a hand-edited file both arrive as text; only the listed
+    // values are accepted, so `sleepMinutes` can never be NaN or `-1`.
+    sleepMinutes: SLEEP_MINUTES.includes(Number(raw.sleepMinutes))
+      ? Number(raw.sleepMinutes)
+      : DEFAULTS.sleepMinutes,
   };
 }
 
@@ -56,10 +82,13 @@ function isSettingName(name) {
 
 module.exports = {
   DEFAULT_DNS_MODE: 'secure',
+  DENSITIES,
   DNS_MODES,
   DEFAULTS,
+  ENGINE_CHOICES,
   HTTPS_MODES,
   SETTING_NAMES,
+  SLEEP_MINUTES,
   isSettingName,
   normalizeSettings,
 };

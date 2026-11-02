@@ -28,8 +28,13 @@ if (!app.requestSingleInstanceLock()) {
     windowCount,
   } = require('./browser');
   const { warmBlocker } = require('./blocker');
-  const { rejectInvalidCertificates } = require('./security');
+  const { warmPhishingList } = require('./phishing');
+  const { disableTelemetryFeatures, rejectInvalidCertificates } = require('./security');
   const { setupUpdater } = require('./updater');
+
+  // Chromium reaches out to Google for autofill, hints and translation unless
+  // those features are switched off. Must happen before the app is ready.
+  disableTelemetryFeatures(app);
 
   // A page with a broken, expired, misissued or self-signed certificate is never
   // rendered, whatever the user clicks.
@@ -44,7 +49,9 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('window-all-closed', () => {
     flushStore();
-    app.quit();
+    // On macOS closing the last window leaves the app running, and `activate`
+    // opens a new one; everywhere else there is nothing left to do.
+    if (process.platform !== 'darwin') app.quit();
   });
 
   app.on('before-quit', () => flushStore());
@@ -67,6 +74,9 @@ if (!app.requestSingleInstanceLock()) {
       applySettings(getStore().settings());
       // Parse the filter lists while the window is being built, not after it.
       warmBlocker(app.getPath('userData'));
+      // Load the cached phishing list; a refresh happens in the background and
+      // never delays a window.
+      warmPhishingList(app.getPath('userData'));
       setupUpdater({ notify: (toast) => broadcast('chrome:toast', toast) });
       await openWindow({ show: true });
     })

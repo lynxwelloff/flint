@@ -11,6 +11,70 @@
 
 const { WebContentsView } = require('electron');
 
+/**
+ * Read by the live renderer just before its tab is destroyed: scroll offset plus
+ * the values of the fields the user had filled in. `pageState` alone does not
+ * survive a restore into a fresh renderer, so this is what makes reopening a tab
+ * land where the user left it.
+ *
+ * Password fields are never read, values are capped, and only fields the user
+ * actually filled are kept.
+ */
+function captureViewState() {
+  const fields = [];
+  for (const node of document.querySelectorAll('input, textarea, select')) {
+    const key = node.id || node.name;
+    if (!key) continue;
+    if (node.tagName === 'SELECT') {
+      if (node.value) fields.push([key, node.value.slice(0, 300)]);
+    } else if (node.tagName === 'TEXTAREA') {
+      if (node.value) fields.push([key, node.value.slice(0, 300)]);
+    } else if (node.type === 'checkbox' || node.type === 'radio') {
+      if (node.checked) fields.push([key, true]);
+    } else if (
+      ['text', 'search', 'email', 'url', 'tel', 'number', 'date', 'datetime-local'].includes(
+        node.type,
+      ) &&
+      node.value
+    ) {
+      fields.push([key, node.value.slice(0, 300)]);
+    }
+  }
+  return {
+    scrollX: Math.round(window.scrollX),
+    scrollY: Math.round(window.scrollY),
+    fields: fields.slice(0, 40),
+  };
+}
+
+/** `state` was produced by captureViewState in another renderer. */
+function applyViewState(state) {
+  if (!state) return;
+
+  const apply = (notify) => {
+    window.scrollTo(
+      Math.max(0, Number(state.scrollX) || 0),
+      Math.max(0, Number(state.scrollY) || 0),
+    );
+    for (const [key, value] of state.fields || []) {
+      const node =
+        document.getElementById(key) ||
+        document.querySelector(`[name="${window.CSS.escape(String(key))}"]`);
+      if (!node) continue;
+      if (node.type === 'checkbox' || node.type === 'radio') node.checked = Boolean(value);
+      else node.value = String(value);
+      if (notify) node.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  };
+
+  // Now, and again once the page has had a chance to lay itself out. A timer as
+  // well as a frame, because a window that is not on screen never paints and so
+  // never runs requestAnimationFrame.
+  apply(true);
+  window.setTimeout(() => apply(false), 60);
+  window.requestAnimationFrame(() => apply(false));
+}
+
 const brand = require('./brand');
 const {
   canLoadInTab,
@@ -26,6 +90,7 @@ const {
 const { isCertificateError, noteHttpsFailure } = require('./https');
 const { setPageHost } = require('./page-registry');
 const { hardenContent, secureWebPreferences } = require('./security');
+const { planSleep } = require('./sleep');
 
 /** Rendered height of the chrome before the UI reports its real size: tab
  * strip (44) + toolbar (50) + bottom border (1). Keep in step with chrome.css. */
@@ -55,6 +120,13 @@ class TabManager {
    *   with the bookmarks page.
    * @param {(host: string, data: string) => void} [options.onFavicon] Hand an icon to
    *   the UI, which keeps its own copy keyed by host.
+   * @param {() => void} [options.onAddressFocus] Put focus back in the address bar,
+   *   for a tab that was opened from there.
+   * @param {(entry: object) => void} [options.onClosed] Hand the address, position
+   *   and trail of a closed tab to the process that keeps the recently-closed list.
+   * @param {(url: string) => string} [options.isPhishing] Returns the phishing-list
+   *   entry for a URL, or ''. A listed page is never loaded: it is replaced by the
+   *   interstitial, which keeps the address and offers a way back.
    */
   constructor({
     window,
@@ -69,6 +141,9 @@ class TabManager {
     onZoom,
     favicons,
     onFavicon,
+    onAddressFocus,
+    onClosed,
+    isPhishing,
   }) {
     this.window = window;
     this.chromeView = chromeView;
@@ -82,6 +157,11 @@ class TabManager {
     this.onZoom = onZoom || (() => {});
     this.favicons = favicons || null;
     this.onFavicon = onFavicon || null;
+    this.onAddressFocus = onAddressFocus || (() => {});
+    this.onClosed = onClosed || (() => {});
+    this.isPhishing = isPhishing || (() => '');
+    /** A tab was opened from the address bar; it should own focus when ready. */
+    this.addressFocusPending = false;
 
     /** @type {Array<{id: number, view: WebContentsView, webContentsId: number, blockedHosts: Map<string, number>, title: string, host: string, failed: null|{url: string, code: number, description: string}}>} */
     this.tabs = [];
@@ -98,34 +178,67 @@ class TabManager {
 
   // ---------------------------------------------------------------- lifecycle
 
-  add(url = defaultUrl(), { activate = true } = {}) {
+  add(
+    url = defaultUrl(),
+    { activate = true, focusPage = true, index = null, history = null, viewState = null } = {},
+  ) {
     const target = canLoadInTab(url) ? url : defaultUrl();
     const id = this.nextId++;
-    // Page content always lives in this window's session (the default session, or
-    // the throwaway partition of a private window).
-    const view = new WebContentsView({
-      webPreferences: secureWebPreferences({ session: this.session }),
-    });
     const tab = {
       id,
-      view,
-      webContentsId: view.webContents.id,
+      /** Null while the tab is asleep: there is no renderer to point at. */
+      view: null,
+      webContentsId: 0,
       blockedHosts: new Map(),
       title: 'New tab',
       host: '',
       /** The address this tab failed to load, while it shows the error page. */
       failed: null,
+      /** The listed address this tab is refusing to load, and its list entry. */
+      phishing: null,
+      /** Set while a release is being prepared, so a click can cancel it. */
+      sleepToken: null,
+      /** What the page was showing, once its renderer has been released. */
+      asleep: null,
+      lastActiveAt: Date.now(),
     };
 
-    this.tabs.push(tab);
-    this.#wire(tab);
-
-    this.window.contentView.addChildView(view);
-    view.setVisible(false);
+    // A reopened tab goes back where it was; a new one goes at the end.
+    const at = Number.isInteger(index)
+      ? Math.max(0, Math.min(index, this.tabs.length))
+      : this.tabs.length;
+    this.tabs.splice(at, 0, tab);
+    const view = this.#openView(tab);
     this.#layout(tab);
-    this.#load(view.webContents, target);
 
-    if (activate) this.activate(id);
+    if (history?.entries?.length) {
+      // Restoring the entries navigates to the active one itself, so there is no
+      // second request for the same page. Only the addresses are kept (no
+      // pageState), so going back or forward later re-requests that page.
+      const activeUrl = history.entries[history.index]?.url ?? history.entries.at(-1).url;
+      if (parseInternalUrl(activeUrl)) this.internalLoads.add(view.webContents.id);
+      view.webContents.navigationHistory
+        .restore({ entries: history.entries, index: history.index })
+        .then(() => {
+          if (!view.webContents.isDestroyed()) {
+            view.webContents
+              .executeJavaScript(`(${applyViewState.toString()})(${JSON.stringify(viewState)})`, true)
+              .catch(() => {});
+          }
+        })
+        .catch(() => {
+          // A rejection usually means the entry failed to load, which the
+          // did-fail-load handler already turns into an error page. Only a tab
+          // that committed nothing at all needs the plain load.
+          if (!view.webContents.isDestroyed() && !view.webContents.getURL()) {
+            this.#load(view.webContents, target);
+          }
+        });
+    } else {
+      this.#load(view.webContents, target);
+    }
+
+    if (activate) this.activate(id, { focus: focusPage });
     else this.emit();
     return id;
   }
@@ -134,35 +247,108 @@ class TabManager {
     const index = this.tabs.findIndex((tab) => tab.id === id);
     if (index === -1) return;
 
-    const [tab] = this.tabs.splice(index, 1);
-    setPageHost(tab.webContentsId, '');
-    try {
-      this.window.contentView.removeChildView(tab.view);
-    } catch {
-      /* already detached */
-    }
-    if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+    // Work out what the tab was before its contents are gone. A tab showing an
+    // error page belongs to the address that failed, not to our own page — and
+    // replaying its error page as history would be nonsense.
+    const closing = this.tabs[index];
+    // A sleeping tab has no renderer, so its address and trail come from the
+    // snapshot taken when it was released.
+    const closingContents = closing.view?.webContents ?? null;
+    const failedUrl = closing.failed?.url;
+    const blockedUrl = closing.phishing?.url;
+    const closedUrl =
+      failedUrl || blockedUrl || closing.asleep?.url || closingContents?.getURL() || '';
+    const record = canLoadInTab(closedUrl)
+      ? {
+          url: closedUrl,
+          title: closing.title,
+          index,
+          at: Date.now(),
+          trail: failedUrl || blockedUrl
+            ? null
+            : closing.asleep?.trail ??
+              (closingContents
+                ? {
+                    entries: closingContents.navigationHistory.getAllEntries(),
+                    index: Math.max(0, closingContents.navigationHistory.getActiveIndex()),
+                  }
+                : null),
+        }
+      : null;
+    if (record && record.trail?.entries.length === 0) record.trail = null;
 
-    if (this.tabs.length === 0) {
-      this.add();
-      return;
+    const [tab] = this.tabs.splice(index, 1);
+    if (tab.view) {
+      setPageHost(tab.webContentsId, '');
+      try {
+        this.window.contentView.removeChildView(tab.view);
+      } catch {
+        /* already detached */
+      }
     }
-    if (this.activeId === id) {
+
+    // The strip has already dropped the tab; the next one takes over now. The
+    // renderer stays alive for a moment longer, because only it knows the scroll
+    // position and what the user typed.
+    if (this.tabs.length === 0) {
+      // The replacement is a new tab page, so the address bar is what should
+      // have focus — there is no page content to type into yet.
+      this.add(undefined, { focusPage: false });
+      this.onAddressFocus();
+    } else if (this.activeId === id) {
       const next = this.tabs[Math.min(index, this.tabs.length - 1)];
       this.activate(next.id);
-      return;
+    } else {
+      this.emit();
     }
-    this.emit();
+
+    this.#recordClosed(tab, record);
   }
 
-  activate(id) {
-    if (!this.tabs.some((tab) => tab.id === id)) return;
+  /**
+   * Capture what the renderer knew, hand the entry over, and only then close it.
+   * Keeping it alive for those few milliseconds is what makes scroll and form
+   * values restorable — they exist nowhere outside the page.
+   */
+  async #recordClosed(tab, record) {
+    const wc = tab.view?.webContents ?? null;
+    // A tab that was asleep kept its scroll position and form values when it
+    // was released; there is no renderer left to ask.
+    let viewState = tab.asleep?.viewState ?? null;
+    if (!viewState && wc && record?.trail && isWebUrl(record.url)) {
+      viewState = await wc
+        .executeJavaScript(`(${captureViewState.toString()})()`, true)
+        .catch(() => null);
+    }
+    if (record) this.onClosed({ ...record, viewState });
+    if (wc && !wc.isDestroyed()) wc.close();
+  }
+
+  activate(id, { focus = true } = {}) {
+    const selected = this.tabs.find((tab) => tab.id === id);
+    if (!selected) return;
+    // A click on a tab outranks a release that is still gathering its snapshot.
+    selected.sleepToken = null;
+    if (selected.asleep) this.#wake(selected);
     this.activeId = id;
+    selected.lastActiveAt = Date.now();
 
     for (const tab of this.tabs) {
+      // A sleeping tab has no view to show or hide; it gets one when selected.
+      if (!tab.view) continue;
       const isActive = tab.id === id;
       tab.view.setVisible(isActive);
       if (isActive) this.#layout(tab);
+    }
+    // The tab you switched to is what you type into next. Without this, focus
+    // stayed on the view that was just hidden (or nowhere at all), so the
+    // keyboard went to a page that was not on screen until you clicked one.
+    const active = this.active;
+    if (focus && active?.view && !active.view.webContents.isDestroyed()) {
+      // A deliberate switch to a page cancels a pending "open from the address
+      // bar" request: the user has just asked for page focus instead.
+      this.addressFocusPending = false;
+      active.view.webContents.focus();
     }
     this.emit();
   }
@@ -184,7 +370,156 @@ class TabManager {
   }
 
   get contents() {
-    return this.active?.view.webContents || null;
+    return this.active?.view?.webContents || null;
+  }
+
+  // ----------------------------------------------------------------- sleeping
+
+  /**
+   * Release one background tab's renderer, keeping what it was showing.
+   *
+   * Scroll offset and form values exist nowhere but inside the page, so they are
+   * captured first and re-applied by `#wake`; the trail comes from the
+   * navigation history. Returns false when the tab cannot be released: it is on
+   * screen, loading, making noise, or the user came back while the snapshot was
+   * being taken.
+   */
+  async sleep(id) {
+    const tab = this.tabs.find((entry) => entry.id === id);
+    if (!tab || tab.asleep || tab.id === this.activeId) return false;
+    const wc = tab.view?.webContents;
+    if (!wc || wc.isDestroyed() || wc.isLoading() || wc.isCurrentlyAudible()) return false;
+    // DevTools is attached to that renderer; releasing it would close them.
+    if (wc.isDevToolsOpened()) return false;
+
+    const failed = tab.failed ?? null;
+    const url = failed?.url || wc.getURL();
+    if (!url || !canLoadInTab(url)) return false;
+
+    const trail = failed
+      ? null
+      : {
+          entries: wc.navigationHistory.getAllEntries(),
+          index: Math.max(0, wc.navigationHistory.getActiveIndex()),
+        };
+
+    const token = Symbol('sleep');
+    tab.sleepToken = token;
+    const viewState = isWebUrl(url)
+      ? await wc.executeJavaScript(`(${captureViewState.toString()})()`, true).catch(() => null)
+      : null;
+
+    if (tab.sleepToken !== token || wc.isDestroyed() || tab.id === this.activeId) {
+      tab.sleepToken = null;
+      return false;
+    }
+    tab.sleepToken = null;
+
+    const view = tab.view;
+    tab.asleep = {
+      url,
+      title: tab.title,
+      host: tab.host,
+      failed,
+      trail: trail?.entries?.length ? trail : null,
+      viewState,
+    };
+    tab.view = null;
+    tab.webContentsId = 0;
+    tab.failed = null;
+    try {
+      this.window.contentView.removeChildView(view);
+    } catch {
+      /* already detached */
+    }
+    wc.close();
+    this.emit();
+    return true;
+  }
+
+  /**
+   * Release the background tabs that have been idle long enough — or, under
+   * memory pressure, the oldest ones that are fair game at all. Oldest first,
+   * so a tab you were just reading is the last to go.
+   */
+  async sleepIdle({ now = Date.now(), timeoutMs = 0, pressure = false, max } = {}) {
+    const live = (wc) => Boolean(wc) && !wc.isDestroyed();
+    const ids = planSleep(
+      this.tabs.map((tab) => ({
+        id: tab.id,
+        active: tab.id === this.activeId,
+        asleep: Boolean(tab.asleep),
+        loading: live(tab.view?.webContents) && tab.view.webContents.isLoading(),
+        audible: live(tab.view?.webContents) && tab.view.webContents.isCurrentlyAudible(),
+        lastActiveAt: tab.lastActiveAt,
+      })),
+      { now, timeoutMs, pressure, max },
+    );
+
+    let slept = 0;
+    for (const id of ids) {
+      if (await this.sleep(id)) slept += 1;
+    }
+    return slept;
+  }
+
+  /**
+   * Rebuild a released tab. The trail is restored rather than replayed, so the
+   * active page loads once, and then its scroll offset and form values are put
+   * back where the user left them.
+   */
+  #wake(tab) {
+    const snapshot = tab.asleep;
+    tab.asleep = null;
+    if (!snapshot) return;
+
+    tab.title = snapshot.title || 'New tab';
+    tab.host = snapshot.host ?? '';
+    tab.failed = snapshot.failed ?? null;
+    this.#openView(tab);
+    const wc = tab.view.webContents;
+
+    const restoreState = () => {
+      if (!snapshot.viewState || wc.isDestroyed()) return;
+      wc.executeJavaScript(
+        `(${applyViewState.toString()})(${JSON.stringify(snapshot.viewState)})`,
+        true,
+      ).catch(() => {});
+    };
+
+    if (snapshot.trail?.entries?.length) {
+      const active = snapshot.trail.entries[snapshot.trail.index]?.url ?? '';
+      if (parseInternalUrl(active)) this.internalLoads.add(wc.id);
+      wc.navigationHistory
+        .restore({ entries: snapshot.trail.entries, index: snapshot.trail.index })
+        .then(restoreState)
+        .catch((error) => {
+          console.warn(`[${brand.slug}] could not restore a woken tab:`, error?.message ?? error);
+          // A failed entry is turned into an error page by did-fail-load; only a
+          // tab that committed nothing at all needs the plain load.
+          if (!wc.isDestroyed() && !wc.getURL()) this.#load(wc, snapshot.url);
+        });
+      return;
+    }
+
+    wc.once('did-finish-load', restoreState);
+    this.#load(wc, snapshot.url);
+  }
+
+  /** Give a tab a renderer: create the view, harden it, put it in the window. */
+  #openView(tab) {
+    // Page content always lives in this window's session (the default session,
+    // or the throwaway partition of a private window).
+    const view = new WebContentsView({
+      webPreferences: secureWebPreferences({ session: this.session }),
+    });
+    tab.view = view;
+    tab.webContentsId = view.webContents.id;
+    tab.blockedHosts = new Map();
+    this.#wire(tab);
+    this.window.contentView.addChildView(view);
+    view.setVisible(false);
+    return view;
   }
 
   // ---------------------------------------------------------------- navigation
@@ -194,7 +529,31 @@ class TabManager {
       this.notify(`Blocked navigation to ${String(url).slice(0, 60)}`);
       return;
     }
+    // The user is driving now; a request to focus the address bar belonged to
+    // the tab that was just opened, not to whatever they are navigating to.
+    this.addressFocusPending = false;
     if (this.contents) this.#load(this.contents, url);
+  }
+
+  /**
+   * What each tab is showing, for the saved session: address and title only.
+   * Pages that are about another address (error, blocked) are the address they
+   * describe, so a restart brings back where the user was trying to go.
+   */
+  sessionTabs() {
+    const entries = [];
+    for (const tab of this.tabs) {
+      const wc = tab.view?.webContents ?? null;
+      const alive = Boolean(wc) && !wc.isDestroyed();
+      const url =
+        tab.failed?.url || tab.phishing?.url || tab.asleep?.url || (alive ? wc.getURL() : '');
+      if (!url || url.startsWith('data:')) continue;
+      const internal = parseInternalUrl(url);
+      if (internal && ['newtab', 'error', 'blocked'].includes(internal.page)) continue;
+      if (!internal && !isWebUrl(url)) continue;
+      entries.push({ url, title: tab.title });
+    }
+    return entries;
   }
 
   /**
@@ -203,16 +562,36 @@ class TabManager {
    * first page from loading with trackers and malware hosts unfiltered.
    */
   async #load(webContents, url) {
-    try {
-      await this.ready();
-    } catch {
-      /* filtering unavailable: policy in security.js still applies */
+    // A listed host is never loaded, however the navigation was started: an
+    // address typed in, a restored history entry, or a link the page followed.
+    const listed = this.isPhishing(url);
+    if (listed) {
+      const tab = this.tabs.find((entry) => entry.view?.webContents === webContents);
+      if (tab) {
+        this.#showBlocked(tab, url, listed);
+        return;
+      }
+    }
+
+    const internal = parseInternalUrl(url);
+
+    // Internal pages are generated by this process and their CSP allows no
+    // network at all, so there is nothing for the filter engine to judge. Making
+    // them wait for it left a cold start looking at a blank window until the
+    // lists finished loading — or until the fetch timed out. Only content that
+    // can actually request something waits.
+    if (!internal) {
+      try {
+        await this.ready();
+      } catch {
+        /* filtering unavailable: policy in security.js still applies */
+      }
     }
     if (webContents.isDestroyed()) return;
 
     // Marks a navigation this process started, so the internal page's own 302
     // back to a clean URL is not mistaken for a page trying to reach flint://.
-    if (parseInternalUrl(url)) this.internalLoads.add(webContents.id);
+    if (internal) this.internalLoads.add(webContents.id);
     else this.internalLoads.delete(webContents.id);
 
     webContents.loadURL(url).catch((error) => {
@@ -221,6 +600,31 @@ class TabManager {
       if (String(error?.message ?? '').includes('ERR_ABORTED')) return;
       console.warn(`[${brand.slug}] navigation failed:`, error?.message ?? error);
     });
+  }
+
+  /**
+   * Replace a listed page with the warning page, keeping the address it stands
+   * for so the bar, the reload button and the closed-tab record stay honest.
+   */
+  #showBlocked(tab, url, entry) {
+    const wc = tab.view?.webContents;
+    if (!wc || wc.isDestroyed()) return;
+    tab.phishing = { url, entry };
+    tab.blockedHosts.clear();
+    tab.failed = null;
+    this.internalLoads.add(wc.id);
+    wc.loadURL(internalUrl('blocked', { url, entry, host: hostFromUrl(url) })).catch(() => {});
+    this.emit();
+  }
+
+  /**
+   * "Continue anyway" is the one navigation out of the warning page that is
+   * allowed to reach a listed host. Nothing else can forge it: a page cannot put
+   * itself on flint://blocked, so being there is proof this process wrote it.
+   */
+  #allowedThrough(tab, wc, url) {
+    if (!tab.phishing || tab.phishing.url !== url) return false;
+    return parseInternalUrl(wc.getURL())?.page === 'blocked';
   }
 
   back() {
@@ -320,6 +724,18 @@ class TabManager {
     this.emit();
   }
 
+  /**
+   * Ask for the address bar to keep focus for the tab that is about to open.
+   *
+   * Chromium gives a newly shown view focus a moment after it becomes visible,
+   * which is after the command that opened the tab has returned. Remembering the
+   * request and answering it from the tab's `did-finish-load` is what stops a new
+   * tab from swallowing the keystroke the user is already typing.
+   */
+  requestAddressFocus() {
+    this.addressFocusPending = true;
+  }
+
   setChromeHeight(height) {
     const clamped = Math.max(40, Math.min(600, Math.round(height)));
     if (clamped === this.chromeHeight) return;
@@ -341,6 +757,8 @@ class TabManager {
 
   /** Block events arrive in bursts; collapse them into one UI update. */
   noteBlocked(webContentsId, host) {
+    // A released tab has no renderer, and 0 is not an id to match against.
+    if (!webContentsId) return;
     const tab = this.tabs.find((entry) => entry.webContentsId === webContentsId);
     if (!tab || !host) return;
     tab.blockedHosts.set(host, (tab.blockedHosts.get(host) ?? 0) + 1);
@@ -359,37 +777,45 @@ class TabManager {
 
   state() {
     const tab = this.active;
-    const wc = tab?.view.webContents;
+    const wc = tab?.view?.webContents ?? null;
     const url = wc && !wc.isDestroyed() ? wc.getURL() : '';
     const internal = parseInternalUrl(url);
-    // On the error page, the address bar and the security indicator describe the
-    // address that failed, not our own page about it.
+    // On the error and warning pages, the address bar and the security indicator
+    // describe the address they are about, not our own page.
     const failed = internal?.page === 'error' ? tab?.failed ?? null : null;
+    const blockedPage = internal?.page === 'blocked' ? tab?.phishing ?? null : null;
+    const shownUrl = blockedPage?.url ?? failed?.url ?? url;
     const site = internal ? '' : hostFromUrl(url);
     const blocked = this.#blockedSummary(tab);
 
     return {
       tabs: this.tabs.map((entry) => {
-        const entryUrl = entry.view.webContents.getURL();
+        const entryContents = entry.view?.webContents ?? null;
+        const alive = Boolean(entryContents) && !entryContents.isDestroyed();
+        const entryUrl = alive ? entryContents.getURL() : entry.asleep?.url ?? '';
         return {
           id: entry.id,
           title: entry.title || 'New tab',
           active: entry.id === this.activeId,
-          loading: entry.view.webContents.isLoading(),
+          loading: alive && entryContents.isLoading(),
           internal: Boolean(parseInternalUrl(entryUrl)),
           host: parseInternalUrl(entryUrl) ? '' : hostFromUrl(entryUrl),
+          /** Released to save memory: clicking it rebuilds the page. */
+          sleeping: Boolean(entry.asleep),
         };
       }),
       active: tab
         ? {
             id: tab.id,
-            url: failed?.url ?? url,
-            displayUrl: displayUrl(failed?.url ?? url),
+            url: shownUrl,
+            displayUrl: displayUrl(shownUrl),
             site,
             hostRisk: hostRisk(site),
             secure: url.startsWith('https://'),
             /** Nothing on an error page is a connection to read a verdict from. */
             failed: Boolean(failed),
+            /** The page was replaced by the phishing warning. */
+            phishing: Boolean(blockedPage),
             internal: internal?.page || null,
             loading: Boolean(wc?.isLoading()),
             canGoBack: Boolean(wc?.navigationHistory.canGoBack()),
@@ -415,6 +841,7 @@ class TabManager {
     clearTimeout(this.toastTimer);
     clearTimeout(this.emitTimer);
     for (const tab of this.tabs) {
+      if (!tab.view) continue; // already released, nothing to detach
       setPageHost(tab.webContentsId, '');
       try {
         this.window.contentView.removeChildView(tab.view);
@@ -430,7 +857,7 @@ class TabManager {
 
   /** Re-apply the remembered zoom for whatever this tab just navigated to. */
   #applyZoom(tab, url) {
-    const wc = tab?.view.webContents;
+    const wc = tab?.view?.webContents;
     if (!wc || wc.isDestroyed()) return;
     const factor = isWebUrl(url) ? clampZoom(this.zoomFor(hostFromUrl(url))) : 1;
     if (Math.abs(wc.getZoomFactor() - factor) > 0.001) wc.setZoomFactor(factor);
@@ -464,13 +891,47 @@ class TabManager {
     });
 
     // Any of these means the marked navigation has resolved one way or another.
-    wc.on('will-navigate', () => this.internalLoads.delete(wc.id));
+    wc.on('will-navigate', (event, url) => {
+      this.internalLoads.delete(wc.id);
+      // A link followed out of the new tab page is the user choosing a page,
+      // not asking for the address bar.
+      this.addressFocusPending = false;
+
+      if (this.#allowedThrough(tab, wc, url)) {
+        tab.phishing = null;
+        return;
+      }
+      const listed = this.isPhishing(url);
+      if (!listed) return;
+      event.preventDefault();
+      this.#showBlocked(tab, url, listed);
+    });
+
+    // A short-link service or an ad redirect is a common way to land on a listed
+    // host without ever typing it: cancel the redirect and show the warning.
+    wc.on('will-redirect', (event, url) => {
+      const listed = this.isPhishing(url);
+      if (!listed) return;
+      event.preventDefault();
+      this.#showBlocked(tab, url, listed);
+    });
     wc.on('did-navigate', (_event, url) => {
       if (!parseInternalUrl(url)) this.internalLoads.delete(wc.id);
     });
 
     wc.on('did-start-loading', () => {
       if (tab.id === this.activeId) this.emit();
+    });
+
+    wc.on('did-finish-load', () => {
+      if (!this.addressFocusPending || tab.id !== this.activeId) return;
+      this.addressFocusPending = false;
+      // The request exists because a new tab page was opened; anything else
+      // that finished loading here is something the user navigated to.
+      if (parseInternalUrl(wc.getURL())?.page !== 'newtab') return;
+      // Only if the page actually took it: re-focusing a bar that already has
+      // focus would select the text again under the user's cursor.
+      if (wc.isFocused()) this.onAddressFocus();
     });
 
     wc.on('did-stop-loading', () => {
@@ -482,8 +943,10 @@ class TabManager {
 
     wc.on('did-navigate', (_event, url) => {
       tab.blockedHosts.clear(); // counters describe the page you are on
-      // Anything that is not the error page is a fresh start for this tab.
-      if (parseInternalUrl(url)?.page !== 'error') tab.failed = null;
+      // Anything that is not the error or warning page is a fresh start for this tab.
+      const page = parseInternalUrl(url)?.page;
+      if (page !== 'error') tab.failed = null;
+      if (page !== 'blocked') tab.phishing = null;
       tab.host = parseInternalUrl(url) ? '' : hostFromUrl(url);
       setPageHost(wc.id, tab.host);
       this.#applyZoom(tab, url);
@@ -559,7 +1022,7 @@ class TabManager {
   }
 
   #layout(tab) {
-    if (!tab || tab.id !== this.activeId) return;
+    if (!tab || !tab.view || tab.id !== this.activeId) return;
     const [width, height] = this.window.getContentSize();
     const top = this.chromeHeight;
     tab.view.setBounds({

@@ -11,15 +11,150 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { hostFromUrl, isWebUrl } = require('./policy');
+const { hostFromUrl, isInternalUrl, isWebUrl } = require('./policy');
 const { isSettingName, normalizeSettings } = require('./settings');
 
 const MAX_HISTORY = 3000;
 const MAX_BOOKMARKS = 2000;
 const MAX_SITES = 500;
+const MAX_DOWNLOADS = 40;
+const MAX_CLOSED_TABS = 25;
+const MAX_TRAIL_ENTRIES = 30;
+const MAX_SESSION_TABS = 30;
 
 function emptyData() {
-  return { version: 1, bookmarks: [], history: [], sites: {}, settings: {} };
+  return {
+    version: 1,
+    bookmarks: [],
+    history: [],
+    sites: {},
+    settings: {},
+    downloads: [],
+    closedTabs: [],
+    session: null,
+  };
+}
+
+/**
+ * The tabs a window had open, as much as is worth keeping in a profile.
+ *
+ * Only addresses and titles: a page restored after a restart is loaded fresh, so
+ * there is nothing else truthful to save. The new-tab, error and blocked pages
+ * are about other addresses rather than pages of their own, so they are dropped.
+ */
+function normalizeSession(session) {
+  if (!session || typeof session !== 'object' || !Array.isArray(session.tabs)) return null;
+  const seen = new Set();
+  const tabs = [];
+
+  for (const entry of session.tabs) {
+    if (!entry || typeof entry.url !== 'string') continue;
+    const url = entry.url;
+    if (!isWebUrl(url) && !isInternalUrl(url)) continue;
+    const internal = isInternalUrl(url)
+      ? String(url).replace(/^[a-z]+:\/\//i, '').split(/[/?#]/, 1)[0].toLowerCase()
+      : '';
+    if (internal === 'newtab' || internal === 'error' || internal === 'blocked') continue;
+    if (seen.has(url)) continue;
+    seen.add(url);
+    tabs.push({ url, title: typeof entry.title === 'string' ? entry.title.slice(0, 300) : '' });
+    if (tabs.length >= MAX_SESSION_TABS) break;
+  }
+
+  if (tabs.length === 0) return null;
+  const active = Number.isInteger(session.active) ? session.active : 0;
+  return {
+    tabs,
+    active: Math.max(0, Math.min(tabs.length - 1, active)),
+    at: Number(session.at) || Date.now(),
+  };
+}
+
+/** A tab's back/forward trail, small enough to keep in the profile. */
+function normalizeTrail(trail) {
+  if (!trail || !Array.isArray(trail.entries)) return null;
+  const all = trail.entries
+    .filter((entry) => entry && typeof entry.url === 'string' && entry.url)
+    .map((entry) => {
+      const normalized = {
+        url: entry.url,
+        title: typeof entry.title === 'string' ? entry.title : '',
+      };
+      if (typeof entry.pageState === 'string' && entry.pageState) {
+        normalized.pageState = entry.pageState;
+      }
+      return normalized;
+    });
+  if (all.length === 0) return null;
+
+  // Only the most recent entries are worth keeping; the active index moves with
+  // them so reopening still lands on the page that was open.
+  const dropped = Math.max(0, all.length - MAX_TRAIL_ENTRIES);
+  const entries = all.slice(dropped);
+  const rawIndex = Number.isInteger(trail.index) ? trail.index : all.length - 1;
+  return {
+    entries,
+    index: Math.max(0, Math.min(entries.length - 1, rawIndex - dropped)),
+  };
+}
+
+/** Scroll offset and filled-in fields captured when a tab was closed. */
+function normalizeViewState(state) {
+  if (!state || typeof state !== 'object') return null;
+  const fields = Array.isArray(state.fields)
+    ? state.fields
+        .filter(
+          (field) =>
+            Array.isArray(field) &&
+            typeof field[0] === 'string' &&
+            (typeof field[1] === 'string' || typeof field[1] === 'boolean'),
+        )
+        .slice(0, 40)
+        .map(([key, value]) => [
+          key.slice(0, 120),
+          typeof value === 'string' ? value.slice(0, 300) : value,
+        ])
+    : [];
+  return {
+    scrollX: Math.max(0, Number(state.scrollX) || 0),
+    scrollY: Math.max(0, Number(state.scrollY) || 0),
+    fields,
+  };
+}
+
+/** One recently closed tab, or null if it could not be reopened safely. */
+function normalizeClosedTab(tab) {
+  if (!tab || typeof tab !== 'object') return null;
+  if (typeof tab.id !== 'string' || !tab.id) return null;
+  if (typeof tab.url !== 'string') return null;
+  if (!isWebUrl(tab.url) && !isInternalUrl(tab.url) && !tab.url.startsWith('data:')) return null;
+  return {
+    id: tab.id,
+    url: tab.url,
+    title: typeof tab.title === 'string' ? tab.title : '',
+    at: Number(tab.at) || Date.now(),
+    index: Number.isInteger(tab.index) ? tab.index : 0,
+    trail: normalizeTrail(tab.trail),
+    state: normalizeViewState(tab.state),
+  };
+}
+
+/** One saved download, with every field the panel reads and nothing private. */
+function normalizeDownload(record) {
+  if (!record || typeof record !== 'object') return null;
+  if (typeof record.id !== 'string' || !record.id) return null;
+  if (typeof record.name !== 'string' || !record.name) return null;
+  return {
+    id: record.id,
+    name: record.name,
+    host: typeof record.host === 'string' ? record.host : '',
+    state: typeof record.state === 'string' ? record.state : 'done',
+    reason: typeof record.reason === 'string' ? record.reason : '',
+    received: Number(record.received) || 0,
+    total: Number(record.total) || 0,
+    savePath: typeof record.savePath === 'string' ? record.savePath : '',
+    startedAt: Number(record.startedAt) || Date.now(),
+  };
 }
 
 class Store {
@@ -39,6 +174,13 @@ class Store {
         history: Array.isArray(parsed.history) ? parsed.history : [],
         sites: parsed.sites && typeof parsed.sites === 'object' ? parsed.sites : {},
         settings: parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {},
+        downloads: Array.isArray(parsed.downloads)
+          ? parsed.downloads.map(normalizeDownload).filter(Boolean).slice(0, MAX_DOWNLOADS)
+          : [],
+        closedTabs: Array.isArray(parsed.closedTabs)
+          ? parsed.closedTabs.map(normalizeClosedTab).filter(Boolean).slice(0, MAX_CLOSED_TABS)
+          : [],
+        session: normalizeSession(parsed.session),
       };
     } catch (error) {
       if (error.code !== 'ENOENT') {
@@ -169,6 +311,90 @@ class Store {
 
   removeBookmark(id) {
     this.data.bookmarks = this.data.bookmarks.filter((bookmark) => bookmark.id !== id);
+    this.scheduleSave();
+  }
+
+  // ---------- downloads ----------
+
+  /**
+   * Finished downloads, newest first. The panel is a history, so it outlives the
+   * process; a download that was still running when the browser quit is not kept,
+   * because its file is incomplete.
+   */
+  listDownloads(limit = MAX_DOWNLOADS) {
+    return this.data.downloads.slice(0, limit).map((record) => ({ ...record }));
+  }
+
+  /** Replace the saved list; `records` are already in the order to show them. */
+  saveDownloads(records) {
+    this.data.downloads = (Array.isArray(records) ? records : [])
+      .map(normalizeDownload)
+      .filter(Boolean)
+      .slice(0, MAX_DOWNLOADS);
+    this.scheduleSave();
+  }
+
+  // ---------- recently closed ----------
+
+  /**
+   * Closed tabs, newest first, with their trail. Only normal windows ever write
+   * here: a private tab's address is browsing data like its history.
+   */
+  listClosedTabs(limit = MAX_CLOSED_TABS) {
+    return this.data.closedTabs.slice(0, limit).map((tab) => ({
+      ...tab,
+      trail: tab.trail
+        ? { entries: tab.trail.entries.map((entry) => ({ ...entry })), index: tab.trail.index }
+        : null,
+      state: tab.state
+        ? { ...tab.state, fields: tab.state.fields.map((field) => [...field]) }
+        : null,
+    }));
+  }
+
+  /** Replace the saved list; `tabs` are already in the order to show them. */
+  saveClosedTabs(tabs) {
+    this.data.closedTabs = (Array.isArray(tabs) ? tabs : [])
+      .map(normalizeClosedTab)
+      .filter(Boolean)
+      .slice(0, MAX_CLOSED_TABS);
+    this.scheduleSave();
+  }
+
+  // ---------- open tabs ----------
+
+  /** What the last window had open, or null when there is nothing worth it. */
+  session() {
+    const session = this.data.session;
+    if (!session) return null;
+    return {
+      tabs: session.tabs.map((tab) => ({ ...tab })),
+      active: session.active,
+      at: session.at,
+    };
+  }
+
+  /**
+   * Remember the open tabs so a restart (or a crash) can pick them up. A window
+   * with nothing but a new tab page clears the list instead of saving it: the
+   * next start should be as clean as this one.
+   */
+  saveSession({ tabs = [], active = 0 } = {}) {
+    const session = normalizeSession({ tabs, active, at: Date.now() });
+    if (!session) {
+      if (this.data.session) {
+        this.data.session = null;
+        this.scheduleSave();
+      }
+      return;
+    }
+    this.data.session = session;
+    this.scheduleSave();
+  }
+
+  clearSession() {
+    if (!this.data.session) return;
+    this.data.session = null;
     this.scheduleSave();
   }
 

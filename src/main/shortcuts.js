@@ -25,16 +25,21 @@ function attachShortcuts(webContents, actions) {
     if (mod && input.shift && lower === 'n') actions.newPrivateWindow();
     else if (mod && input.shift && lower === 'o') actions.bookmarks();
     else if (mod && input.shift && lower === 'delete') actions.history();
+    else if (mod && input.shift && lower === 't') actions.reopenTab?.();
     else if (mod && !input.alt && lower === 't') actions.newTab();
     else if (mod && !input.alt && lower === 'w') actions.closeTab();
     else if (mod && input.shift && key === 'Tab') actions.prevTab();
     else if (mod && key === 'Tab') actions.nextTab();
-    else if (mod && !input.alt && /^[1-9]$/.test(key)) actions.selectIndex(Number(key) - 1);
+    // Ctrl+9 is "last tab" in every Chromium browser, not "the ninth tab".
+    else if (mod && !input.alt && /^[1-9]$/.test(key))
+      actions.selectIndex(key === '9' ? -1 : Number(key) - 1);
     else if (mod && lower === 'l') actions.focusAddress();
     else if (mod && lower === 'f') actions.find();
     else if (mod && (key === '=' || key === '+')) actions.zoomIn?.();
     else if (mod && (key === '-' || key === '_')) actions.zoomOut?.();
     else if (mod && key === '0') actions.zoomReset?.();
+    else if (mod && input.shift && lower === 'p') actions.printToPdf?.();
+    else if (mod && !input.shift && lower === 'p') actions.print?.();
     else if (mod && key === ',') actions.settings?.();
     else if (mod && input.shift && lower === 'a') actions.addons?.();
     else if (mod && lower === 'j') actions.downloads?.();

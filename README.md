@@ -15,12 +15,48 @@ A rendering engine written from scratch cannot be fast *or* secure in practice.
 This is a browser **shell** — the same relationship Chrome has to Blink — and the
 effort went into the policies layered on top of the engine.
 
+## Screenshots
+
+<p align="center">
+  <img src="assets/screenshots/browsing.png" width="49%" alt="Browsing a page with three tabs open and the shield panel listing the hosts it stopped">
+  <img src="assets/screenshots/newtab.png" width="49%" alt="New tab page">
+</p>
+<p align="center">
+  <img src="assets/screenshots/settings.png" width="49%" alt="Settings: theme, accent, search engine and DNS mode">
+  <img src="assets/screenshots/light.png" width="49%" alt="The new tab page in the light theme">
+</p>
+
+## Install and run
+
+Flint runs from source. There is no installer to download yet.
+
+| Requirement | |
+| --- | --- |
+| Node.js 20 or newer | check with `node -v`; `package.json` declares `engines`, so npm warns on older versions |
+| Linux, macOS or Windows | a Linux desktop also needs unprivileged user namespaces so the Chromium sandbox can start (default on Arch and Fedora, restricted on Ubuntu 24.04 and later) |
+| ~400 MB of disk | mostly the Electron download |
+
 ```bash
-npm install
-npm start
+npm ci          # installs the pinned Electron build; nothing is compiled
+npm start       # normal window
+npm run dev     # same window, with DevTools open
 ```
 
-Requires Node 20+. `npm start` opens a real window with a real Chromium engine.
+`npm start` opens a real window with a real Chromium engine. The first launch
+creates a profile at `~/.config/Flint` (or the platform equivalent) and warms the
+filter engine; later launches reuse both.
+
+If `npm start` does nothing useful:
+
+- **`electron: not found`** — dependencies are missing; run `npm ci`.
+- **The process exits with a message about the sandbox or `SUID sandbox helper`** —
+  unprivileged user namespaces are off for this kernel or blocked by AppArmor. Fix
+  that (`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` on Ubuntu
+  24.04+) instead of adding `--no-sandbox`, which disables the sandbox the rest of
+  the design depends on.
+- **Pages do not load at all on an offline or captive network** — encrypted DNS is
+  on by default; `FLINT_DNS_MODE=automatic npm start` falls back to the system
+  resolver.
 
 ## What makes it fast
 
@@ -40,6 +76,14 @@ Requires Node 20+. `npm start` opens a real window with a real Chromium engine.
   updates (start, title, block bursts, stop); the tab strip now updates only what
   changed, at most once per frame — measured in the e2e harness as 2 DOM updates
   for 5 state messages on a tracker-heavy load.
+- **Startup does not wait for work that nothing is blocked on.** Filter parsing
+  and the setup checks run alongside the window, not before it: process start to
+  first painted page is **~125 ms** with a warm profile (33 ms of that is the app
+  becoming ready), measured headlessly on Linux with software rendering. A cold
+  profile pays for the first filter-list cache write on top of that — but the new
+  tab page is generated locally, so it no longer waits for the filter engine at
+  all: with the lists stalled, it paints in **~70 ms** instead of sitting blank
+  until the engine's 8 s timeout.
 
 ## What makes it safe
 
@@ -47,17 +91,17 @@ Requires Node 20+. `npm start` opens a real window with a real Chromium engine.
 | --- | --- |
 | Renderer | `sandbox: true`, `contextIsolation: true`, no Node, no `<webview>`, no WebSQL, no mixed content |
 | Page ↔ browser | Pages get **no preload and no IPC bridge at all**; the UI bridge is a fixed verb list (`preload/chrome.js`) |
-| Permissions | Denied by default; only fullscreen, pointer lock and sanitized clipboard writes are auto-granted. Camera/mic/location/notifications/MIDI can be allowed **per exact host**; screen capture, USB/HID/serial and clipboard reads cannot be enabled at all |
+| Permissions | Denied by default; only fullscreen, pointer lock and sanitized clipboard writes are auto-granted. Camera/mic/location/notifications/MIDI are asked for in a prompt drawn by the chrome (never by the page), with **allow once / allow for this site / block**, and `Esc` as the answer for someone who does not want to answer. Screen capture, USB/HID/serial and clipboard reads cannot be enabled at all |
 | Navigation | Only `http(s)` and internal pages load; `javascript:`, `file:`, `data:` typed into the address bar become searches. Pages cannot navigate to internal pages |
 | Address bar | `192.168.1.1`, `10.0.0.5:8080` and `nas/admin` are addresses to visit, not queries to search for |
 | Windows | `window.open` becomes a managed tab with no attacker-controlled geometry; `did-create-window` children are closed |
 | Certificates | `certificate-error` is always cancelled — expired, misissued and self-signed certs never render |
 | Transport | Every plain-`http` page request is rewritten to `https` before it is sent, so the unencrypted request never leaves the browser. A host with no working TLS falls back to `http` once per hour; a certificate failure is never a reason to fall back |
 | Downloads | Executables, installers and macro-enabled Office documents are cancelled by name; every saved file's first bytes are then checked, so a `.pdf` that is really a PE/ELF/Mach-O binary or a script is deleted on arrival |
-| Phishing | Hosts that mix Latin with a confusable script (`аpple.com`) are flagged in the address bar, and hostnames are always shown in punycode so a spoofed name cannot be read as the real one |
+| Phishing | Hosts that mix Latin with a confusable script (`аpple.com`) are flagged in the address bar, and hostnames are always shown in punycode so a spoofed name cannot be read as the real one. Cited hosts (from a maintained malware/phishing hosts list, refreshed weekly) are never loaded at all: a top-level navigation or a redirect to one is replaced by a full-page warning |
 | DNS | Queries go through DNS-over-HTTPS (`secure` mode, two independent resolvers) instead of the plaintext system resolver |
 | Browsing data | Kept locally as JSON; the UI runs in a separate in-memory session, so page cookies are unreachable from the shell |
-| Privacy | WebRTC ICE restricted to the public interface; private windows use a throwaway in-memory partition and record no history |
+| Privacy | WebRTC ICE restricted to the public interface; private windows use a throwaway in-memory partition and record no history; Chromium's own autofill, optimisation-hint and translation calls to Google are switched off at startup |
 
 The whole policy layer is pure functions in [`src/main/policy.js`](src/main/policy.js)
 so it can be read and tested in one place.
@@ -68,7 +112,10 @@ so it can be read and tested in one place.
   middle-click close.
 - **Omnibox** that resolves bare hosts over HTTPS first, visits bare IP addresses
   and ports (routers, NAS boxes, dev servers) instead of searching for them,
-  honours `localhost:PORT`, and never executes typed script.
+  honours `localhost:PORT`, and never executes typed script. While you type it
+  offers matches from **history and bookmarks** — hostname matches first, a
+  bookmark above a plain visit, arrow keys and `Esc` included — all ranked on this
+  machine with nothing sent anywhere.
 - **Shield panel** listing the exact hosts blocked on the current page, with a
   jump to that site's settings.
 - **Per-site settings** (`flint://site`) for permissions and blocked-host
@@ -79,6 +126,28 @@ so it can be read and tested in one place.
   click-to-reset chip in the toolbar while the page is zoomed.
 - **Bookmarks** (`Ctrl+D`, `flint://bookmarks`) and **history**
   (`Ctrl+H`, `flint://history`) with search, delete and clear-all.
+- **Recently closed tabs**: a toolbar button (and a section on the history page)
+  that reopens a tab with its back/forward trail, scroll position and filled-in
+  form fields. The list is kept in the profile, so `Ctrl+Shift+T` still works
+  after a restart; a private window keeps its own list and never writes it.
+- **Sleeping tabs** that give their memory back: a background tab idle past the
+  configured time — or the longest-idle ones when the machine is short of memory —
+  is released and rebuilt on click with its scroll position, form values and
+  back/forward trail. The tab on screen, tabs that are loading, tabs playing sound
+  and tabs with DevTools open are never released.
+- **Permission prompts** in the chrome: the site name and what it wants come from the
+  main process, so a page cannot draw the prompt or name another origin. Only
+  *allow for this site* is written to the profile, and the sites overview can
+  revoke it.
+- **Print** (`Ctrl+P`) through the system print dialog, and **Save as PDF**
+  (`Ctrl+Shift+P`) to a file you choose. PDFs opened in a tab render in
+  Chromium's sandboxed PDF viewer instead of a blank page.
+- **Phishing warning** instead of the page: a host from the malware/phishing
+  list is never loaded, and a full-page interstitial names the address, the list
+  entry that flagged it, and offers *Back to safety* or a deliberate *Continue to
+  this site anyway*.
+- **Session restore**: the tabs a window had open are saved as you browse and
+  brought back after a restart or a crash, on the tab that was in front.
 - **Find in page** with live `3/17` counts, closeable with `Esc` from inside page content.
 - **Error pages** that keep their context: a failed load opens `flint://error` naming the
   reason, the address bar still shows the address that failed, the connection
@@ -87,7 +156,8 @@ so it can be read and tested in one place.
 - **Private windows** (`Ctrl+Shift+N`): separate non-persistent session, no
   history, storage cleared on close.
 - **Settings** (`Ctrl+,`, `flint://settings`): light/dark/system theme, four
-  preset accents plus any custom colour from a picker, search engine, DNS mode
+  preset accents plus any custom colour from a picker, search engine, how long a
+  background tab may idle before it sleeps, DNS mode
   and whether plain-http pages are upgraded to HTTPS first. Changes apply immediately — the theme follows the OS through
   `prefers-color-scheme`, so an open window restyles without a reload, and accent
   tokens are re-derived for the mode that is on screen.
@@ -100,8 +170,10 @@ so it can be read and tested in one place.
   disabled or removed without restarting. Add-ons do not run in private windows.
 - **Downloads** (`Ctrl+J`): a toolbar button opens the list with live progress,
   size, the site it came from, and a way to reveal the file — plus the ones that
-  were refused, and why. Files save to the system Downloads folder under the
-  safety rules above.
+  were refused, and why. Finished downloads are kept in the profile, so the list
+  is still there after a restart; a download that was still running when the
+  browser quit is not, because its file is incomplete. Files save to the system
+  Downloads folder under the safety rules above.
 - **Site icons** in the tab strip and on bookmarks. Icons are fetched once per
   host through the page's own session (so the connection rules apply), checked
   to be a real image, capped at 64 KB and cached in the profile; a private
@@ -114,6 +186,7 @@ so it can be read and tested in one place.
 | Action | Keys |
 | --- | --- |
 | New tab / close tab | `Ctrl+T` / `Ctrl+W` |
+| Reopen closed tab | `Ctrl+Shift+T` |
 | New private window | `Ctrl+Shift+N` |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | Tab 1–9 / last tab | `Ctrl+1`…`Ctrl+9` / `Ctrl+9` |
@@ -125,6 +198,7 @@ so it can be read and tested in one place.
 | Bookmarks / history | `Ctrl+Shift+O` / `Ctrl+H` |
 | Add-ons | `Ctrl+Shift+A` |
 | Downloads | `Ctrl+J` |
+| Print / save as PDF | `Ctrl+P` / `Ctrl+Shift+P` |
 | Settings | `Ctrl+,` |
 | Zoom in / out / reset | `Ctrl`+`+` / `Ctrl`+`-` / `Ctrl`+`0` |
 | DevTools | `Ctrl+Shift+I`, `F12` |
@@ -135,28 +209,62 @@ On macOS `Cmd` replaces `Ctrl`.
 ## Internal pages
 
 `flint://newtab`, `flint://bookmarks`, `flint://history`, `flint://sites`,
-`flint://addons`, `flint://settings`, `flint://error?url=…` and `flint://site?site=host` are served by the main process over
+`flint://addons`, `flint://settings`, `flint://error?url=…`,
+`flint://blocked?url=…` and `flint://site?site=host` are served by the main process over
 a privileged scheme. They are rendered as inert HTML with a strict response CSP,
 no preload and no bridge: the only script is a per-response nonce'd handler over
 rows that are already on the page (row filtering on the lists, the colour picker
 on settings).
 
+## Memory
+
+Chromium keeps a renderer per tab alive, so cost grows with the number of open
+pages. Tabs that are not on screen are therefore released once they have been idle
+past the setting, and rebuilt when they are selected again.
+
+Measured on Linux under Xvfb with the same 20-tab fixture and the same 15-second
+settle, summing PSS from `/proc/<pid>/smaps_rollup` so shared Chromium libraries
+count once rather than once per process:
+
+| Browser | PSS | processes | renderers |
+| --- | --- | --- | --- |
+| Chromium 155, 20 tabs | 686 MB | 30 | 23 |
+| Flint, 20 tabs | 723–729 MB | 24 | 21 |
+| Flint, 1 tab awake + 19 asleep | 512 MB | 5 | 2 |
+
+Idle CPU is 0.0% in both, measured across three 4-second windows with 20 open
+tabs. The gap to Chromium is the tracker list in Flint and the distribution's
+extensions in Chromium; under Xvfb both GPU processes use software rendering,
+which inflates them about equally and is not representative of real hardware.
+
 ## Verification
 
 ```bash
-npm test          # 81 unit tests: policy, settings, https, add-ons, zoom, downloads, icons, store
-npm run test:e2e  # 148 checks against the real browser (needs Xvfb/Linux)
+npm test          # 125 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, suggestions, phishing list
+npm run test:e2e  # 235 checks against the real browser (needs Xvfb/Linux)
 ```
 
 The unit suite covers URL resolution, permission decisions, settings and accent
-validation, the zoom step sequence, download-name handling and content sniffing,
-homograph detection, the add-on installer (ZIP parsing, manifest translation,
+validation, the shortcut map (including `Ctrl+9` as the last tab,
+`Ctrl+Shift+T` reopening rather than opening, and `Ctrl+P` printing while
+`Ctrl+Shift+P` saves), the zoom step
+sequence, download-name handling and content sniffing, the recently closed
+store (validating addresses, trails and view state, and rejecting malformed
+entries), the tab-sleeping policy (which tabs are eligible, oldest first, the
+one-minute floor under memory pressure, the per-sweep cap, and that a timeout of
+never means never), homograph detection, the add-on installer (ZIP parsing, manifest translation,
 the `addons.mozilla.org` allowlist, registry persistence, enable/disable/remove),
 the favicon cache (image sniffing, size cap, bounding, persistence, no writes
 from a private window), the HTTPS upgrade (which requests qualify, the hosts it
 exempts, the retry-after-failure and downgrade-only-after-upgrade rules, and the
 certificate-error boundary), the download-name sanitiser (path, control and bidi
-characters), the add-on source allowlist, and the bookmarks/history/exception store.
+characters), the add-on source allowlist, the bookmarks/history/exception store,
+the suggestion ranker (host beats title, a bookmark above a visit, one row per
+page, no internal or `data:` pages, the cap) and the phishing list (hosts-file,
+adblock and bare-domain formats, subdomain matching without matching the parent,
+case and trailing dots, the cached list used without a network call, a stale
+cache refreshed and rewritten, a failed refresh keeping what was there, and an
+injected list never replaced by a download).
 
 The e2e harness boots the actual window, serves a local page and asserts, among
 other things: sandbox and missing `require`/`process`/bridge inside pages,
@@ -166,9 +274,21 @@ exceptions taking effect on a real reload, `window.open` → managed tab, refuse
 match counts, bookmarks/history round-trips through `flint://` pages,
 private-session isolation with no history recorded, the first page load being
 filtered, a homograph host being flagged and shown in punycode, a disguised
-executable being deleted after download while a genuine text file survives, the
-tab strip's DOM cost per load, themes and accents (including a custom colour)
-reaching both the chrome and the internal pages, settings surviving a redirect
+executable being deleted after download while a genuine text file survives,
+the tab strip's DOM cost per load, a new tab starting with the cursor in the
+address bar, `Ctrl+9` reaching the last tab, a closed tab reopening on
+`Ctrl+Shift+T` with its back/forward trail, scroll position and form values, the
+toolbar's recently closed panel reopening a tab by click, that list surviving a
+browser restart but not carrying tabs closed in a private window, an idle
+background tab being released and its renderer process leaving, the strip marking
+it, a click waking it with scroll position, form values and trail intact, low
+memory releasing tabs with the timeout switched off, the timeout being chosen and
+marked on the settings page, and a released tab still closing cleanly, the history
+page listing and reopening a recently closed tab, a finished download being kept in the profile,
+a private download being saved and listed in its own window without ever
+reaching the profile, a private window not seeing tabs closed in normal
+windows, themes and accents (including a custom colour) reaching
+both the chrome and the internal pages, settings surviving a redirect
 back to a clean URL, the sites overview listing and revoking an exception, zoom
 being remembered per site and reset by `Ctrl+0`, a Firefox add-on package
 installing with its content script actually running, the add-ons page listing,
@@ -179,8 +299,20 @@ plain-http host being requested over https first and reaching the page over http
 only after that fails (proved by counting the failed loads), the setting opening
 `http` as written instead, a bad certificate never being answered with plain
 `http`, a failed load keeping its address and retrying it on reload once the
-server is back, `Esc` closing the find bar from inside page content, and DNS
-resolving through the encrypted resolver.
+server is back, `Esc` closing the find bar from inside page content, an open
+panel pushing page content down instead of covering its top, and DNS resolving
+through the encrypted resolver, a page's permission request opening a prompt that
+names the site and the device, `Esc` denying it without writing an exception, an
+allowed-once request actually reaching the page while the site is left without a
+rule, a reloaded page asking again and *allow for this site* being written to the
+profile, `Ctrl+Shift+P` producing a file that starts with `%PDF-` and is named
+after the page title, an inline PDF opening in the viewer instead of a blank
+tab, typing into the address bar listing the matching bookmarked page with a star,
+arrow keys highlighting it and `Enter` opening it, `Esc` closing the list while
+keeping what was typed, a listed host (and its subdomain) being replaced by the
+warning page with the blocked address left in the address bar while an unlisted
+page still loads, and a second window opened after a "restart" bringing back the
+saved tabs, one for one, on the tab that was in front.
 
 ## Packaging and releases
 
@@ -215,8 +347,23 @@ corporate networks); `FLINT_DNS_MODE=off` disables it entirely.
 ## Honest limits
 
 - No profiles, sync, password manager or reading list.
-- The downloads list is per session: files stay on disk, but the list is not
-  restored after a restart.
+- Suggestions come only from this machine's history and bookmarks: no Google
+  Suggest, no popularity ranking, and no search-engine completions. A page is
+  suggested once, matched on host, title and path, not fuzzy-matched on typos.
+- The phishing list is a hosts list of known-bad domains, not a verdict about a
+  site. It is downloaded (about 78,000 hosts, 2–3 MB) and cached for a week, so a
+  brand-new phishing domain is not on it until the next refresh, and with no
+  network the list is whatever was last cached — or empty. It also contains ad
+  and tracker domains, so opening one directly shows the warning.
+- Session restore covers one window: the window that saved last is the one that
+  comes back, on the same machine, and each restored tab is loaded fresh rather
+  than replayed (no back/forward trail or scroll position unless the tab was
+  saved asleep).
+- Chromium's location provider needs a Google API key at build time, so a page
+  that asks for `navigator.geolocation` gets no answer at all rather than a
+  permission prompt. Camera, microphone and notification prompts work.
+- Printing goes through the system print dialog; with no printer installed the
+  browser says so instead of failing silently, but it does not offer a preview.
 - Icons are cached per host, so two sites on one host (shared hosting, `localhost`
   ports) can show the same icon.
 - Add-on packages are only downloaded from `addons.mozilla.org` itself (not any
@@ -229,8 +376,26 @@ corporate networks); `FLINT_DNS_MODE=off` disables it entirely.
   no compatibility shim and no AMO catalogue browsing inside the browser.
 - Zoom is remembered per site rather than per tab, so two tabs on the same host
   share a level.
-- No tab groups, tab restore, or session restore beyond the initial new tab.
-- One process per tab costs more memory than a shared-site process model.
+- No tab groups or whole-window session restore. Closed tabs can be brought
+  back one at a time (`Ctrl+Shift+T`, the toolbar's *Recently closed* panel, or
+  the history page) with their back/forward trail, scroll position and filled-in
+  form fields. Password fields are never read, and moving within a restored
+  trail re-requests those pages rather than replaying them from cache.
+- The recently closed list keeps the last 25 closed tabs (with normal and
+  private entries counted separately), and each restored trail its last 30
+  pages. The saved copy drops a page's view state if the profile would grow past
+  1 MB.
+- One process per tab costs more memory than a shared-site process model;
+  sleeping idle tabs is what makes that affordable in practice (see
+  [Memory](#memory)).
+- A sleeping tab reloads when you return to it. Scroll offset, plain
+  `input`/`textarea`/`select` values and the back/forward trail survive; page
+  script state does not, so a half-written draft in a rich editor, a paused
+  video's position or an open dialog are lost. Audio keeps a tab awake, so
+  leaving music playing is safe.
+- Sleeping is incremental: one sweep a minute, at most four tabs each, so twenty
+  idle tabs take about five minutes to all go — and a tab must have been in the
+  background for a minute before it can be released even when memory is tight.
 - Unsigned builds unless the signing secrets above are configured.
 - Linux AppImage needs unprivileged user namespaces (default on Arch/Fedora;
   `--no-sandbox` would defeat the sandbox).

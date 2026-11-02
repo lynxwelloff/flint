@@ -63,6 +63,10 @@
             spellcheck="false"
             autocomplete="off"
             autocapitalize="off"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-controls="suggestions"
+            aria-expanded="false"
             placeholder="Search DuckDuckGo or type a URL"
             aria-label="Address and search bar"
           />
@@ -118,6 +122,20 @@
           <span id="downloads-dot" class="downloads-dot" aria-hidden="true" hidden></span>
         </button>
 
+        <button
+          id="closed"
+          type="button"
+          class="nav"
+          title="Recently closed tabs (Ctrl+Shift+T)"
+          aria-label="Recently closed tabs"
+          aria-expanded="false"
+          hidden
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1" /><path d="M3.5 4.5V9h4.5" /><path d="M12 8v4.5l3 1.8" />
+          </svg>
+        </button>
+
         <button id="addons" type="button" class="nav" title="Add-ons (Ctrl+Shift+A)" aria-label="Add-ons">
           <svg viewBox="0 0 24 24" aria-hidden="true">
             <path d="M9.5 4.2a2.3 2.3 0 0 1 4.6 0c0 .6-.2 1-.5 1.4-.3.4-.2 1 .4 1h2.7A1.3 1.3 0 0 1 18 7.9v2.5c0 .6.5.8.9.5.4-.3.9-.5 1.5-.5a2.3 2.3 0 1 1 0 4.6c-.6 0-1.1-.2-1.5-.5-.4-.3-.9-.1-.9.5v2.7a1.3 1.3 0 0 1-1.3 1.3h-3.2c-.6 0-.8-.5-.5-.9.3-.4.5-.9.5-1.5a2.3 2.3 0 1 0-4.6 0c0 .6.2 1.1.5 1.5.3.4.1.9-.5.9H7.9a1.3 1.3 0 0 1-1.3-1.3v-3.2c0-.6-.5-.8-.9-.5-.4.3-.9.5-1.5.5a2.3 2.3 0 1 1 0-4.6c.6 0 1.1.2 1.5.5.4.3.9.1.9-.5V7.9a1.3 1.3 0 0 1 1.3-1.3h2.7c.6 0 .7-.6.4-1a2.4 2.4 0 0 1-.5-1.4Z" />
@@ -135,11 +153,52 @@
       </div>
 
       <!--
+        Matches from history and bookmarks for what is being typed. It sits in the
+        chrome's own flow rather than floating over the page: the chrome view is
+        sized to its content, so a dropdown hanging below it would be clipped.
+      -->
+      <ul
+        id="suggestions"
+        class="suggestions"
+        role="listbox"
+        aria-label="Address bar suggestions"
+        hidden
+      ></ul>
+
+      <!--
         Messages sit in their own row instead of inside the toolbar: a toast that
         appears inline shrinks the address bar every time a download finishes.
       -->
       <div id="statusbar" class="statusbar" hidden>
         <output id="toast" role="status" aria-live="polite"></output>
+      </div>
+
+      <!--
+        A page's permission question. It renders here, in the chrome, from data
+        the main process collected: the page can neither draw it nor name an
+        origin other than its own.
+      -->
+      <div
+        id="permissionbar"
+        class="permissionbar"
+        role="dialog"
+        aria-labelledby="permission-text"
+        hidden
+      >
+        <svg class="permission-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 2 4 5v7c0 5 3.4 8.6 8 10 4.6-1.4 8-5 8-10V5l-8-3Z" />
+          <path d="M12 9v4" /><path d="M12 16.2v.2" />
+        </svg>
+        <p id="permission-text" class="permission-text">
+          <strong id="permission-host"></strong><span id="permission-want"></span>
+        </p>
+        <div class="permission-actions">
+          <button id="permission-block" type="button" class="permission-button">Block</button>
+          <button id="permission-once" type="button" class="permission-button">Allow once</button>
+          <button id="permission-site" type="button" class="permission-button allow">
+            Allow for this site
+          </button>
+        </div>
       </div>
 
       <div id="findbar" class="findbar" hidden>
@@ -193,6 +252,22 @@
         <p class="panel-note">
           Saved to your Downloads folder.
           <button id="downloads-clear" type="button" class="link">Clear list</button>
+        </p>
+      </section>
+
+      <section id="closed-panel" class="panel closed-panel" hidden aria-label="Recently closed tabs">
+        <div class="panel-head">
+          <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="M3.5 12a8.5 8.5 0 1 0 2.6-6.1" /><path d="M3.5 4.5V9h4.5" /><path d="M12 8v4.5l3 1.8" />
+          </svg>
+          <strong>Recently closed</strong>
+          <span id="closed-total" class="panel-total"></span>
+          <button id="closed-close" type="button" class="mini" title="Close" aria-label="Close recently closed">×</button>
+        </div>
+        <ul id="closed-list" class="panel-list closed-list"></ul>
+        <p class="panel-note">
+          Click a page to reopen it, with its back/forward trail. Private windows keep a list of
+          their own.
         </p>
       </section>
     </header>
