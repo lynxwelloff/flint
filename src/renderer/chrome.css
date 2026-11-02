@@ -150,13 +150,18 @@ button:focus-visible {
   padding: 6px 8px 0;
 }
 
+/* The tab list takes only the width its tabs need, so the new-tab button sits
+   against the last tab the way Firefox puts it against the last tab's close
+   button. With many tabs it shrinks and scrolls instead of pushing the button
+   off the strip. */
 #tabs {
   display: flex;
-  flex: 1;
+  flex: 0 1 auto;
   gap: 4px;
   min-width: 0;
   overflow-x: auto;
   scrollbar-width: none;
+  scroll-behavior: smooth;
 }
 
 #tabs::-webkit-scrollbar {
@@ -291,6 +296,7 @@ button:focus-visible {
 #new-tab {
   display: grid;
   flex: none;
+  margin-left: 1px;
   width: 28px;
   height: 28px;
   margin-bottom: 4px;
@@ -719,7 +725,7 @@ button:focus-visible {
 .private-badge {
   flex: none;
   align-self: center;
-  margin: 0 4px 6px;
+  margin: 0 4px 6px auto;
   padding: 2px 10px;
   border: 1px solid var(--violet-border);
   border-radius: 999px;

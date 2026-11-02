@@ -241,8 +241,13 @@ which inflates them about equally and is not representative of real hardware.
 
 ```bash
 npm test          # 125 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, suggestions, phishing list
-npm run test:e2e  # 235 checks against the real browser (needs Xvfb/Linux)
+npm run test:e2e  # 238 checks against the real browser (needs Xvfb/Linux)
 ```
+
+Both suites run in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on every
+push to `main` and every pull request, with Xvfb for the end-to-end half. The
+release workflow calls that same file, so a tag is gated on exactly what a pull
+request is.
 
 The unit suite covers URL resolution, permission decisions, settings and accent
 validation, the shortcut map (including `Ctrl+9` as the last tab,
@@ -275,8 +280,9 @@ match counts, bookmarks/history round-trips through `flint://` pages,
 private-session isolation with no history recorded, the first page load being
 filtered, a homograph host being flagged and shown in punycode, a disguised
 executable being deleted after download while a genuine text file survives,
-the tab strip's DOM cost per load, a new tab starting with the cursor in the
-address bar, `Ctrl+9` reaching the last tab, a closed tab reopening on
+the tab strip's DOM cost per load, the new-tab button sitting against the last
+tab right after its close button rather than at the far end of the strip, a new
+tab starting with the cursor in the address bar, `Ctrl+9` reaching the last tab, a closed tab reopening on
 `Ctrl+Shift+T` with its back/forward trail, scroll position and form values, the
 toolbar's recently closed panel reopening a tab by click, that list surviving a
 browser restart but not carrying tabs closed in a private window, an idle

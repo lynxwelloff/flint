@@ -188,6 +188,20 @@ function renderTabs() {
     node.remove();
     tabNodes.delete(id);
   }
+
+  // The strip scrolls once the tabs no longer fit, and the new-tab button now
+  // sits against the last tab instead of the far edge: activating a tab that is
+  // scrolled out of sight would hide the very tab the button sits next to, so
+  // bring it back into view. Only when it is actually outside, so a click on a
+  // visible tab never nudges the strip.
+  const activeNode = state.active ? tabNodes.get(state.active.id) : null;
+  if (activeNode) {
+    const nodeRect = activeNode.getBoundingClientRect();
+    const listRect = tabsEl.getBoundingClientRect();
+    if (nodeRect.left < listRect.left - 1 || nodeRect.right > listRect.right + 1) {
+      activeNode.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+    }
+  }
 }
 
 // ---------- toolbar ----------
