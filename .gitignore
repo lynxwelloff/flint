@@ -2,5 +2,8 @@ node_modules/
 dist/
 out/
 repo/
+packaging/arch/pkg/
+packaging/arch/src/
+packaging/arch/*.pkg.tar.*
 *.log
 .DS_Store

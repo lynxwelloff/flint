@@ -1,0 +1,60 @@
+# Maintainer: lynxwelloff <344101452+lynxwelloff@users.noreply.github.com>
+
+# Builds a pacman package from the checkout this directory lives in. It is not
+# an AUR recipe: an AUR package needs a downloadable source with a checksum, and
+# the release AppImage does not exist until the tag is published.
+
+pkgname=flint
+pkgver=1.0.0
+pkgrel=1
+pkgdesc='Fast, security-hardened web browser'
+arch=('x86_64')
+url='https://github.com/lynxwelloff/flint'
+license=('MIT')
+depends=(
+  'gtk3'
+  'nss'
+  'libxss'
+  'libxtst'
+  'at-spi2-core'
+  'libsecret'
+  'libnotify'
+  'libcups'
+  'alsa-lib'
+  'xdg-utils'
+)
+makedepends=('nodejs' 'npm')
+options=('!strip' '!debug')
+source=()
+sha256sums=()
+
+build() {
+  cd "$startdir/../.."
+  npm ci
+  npx electron-builder --linux dir
+}
+
+package() {
+  cd "$startdir/../.."
+
+  install -d "$pkgdir/opt/flint"
+  cp -a dist/linux-unpacked/. "$pkgdir/opt/flint/"
+
+  # electron-builder leaves some files world-writable in the unpacked tree.
+  # Keep the executable bits, but let only the owner write.
+  find "$pkgdir/opt/flint" -type d -exec chmod 755 {} +
+  find "$pkgdir/opt/flint" -type f -exec chmod go-w {} +
+  chmod 755 "$pkgdir/opt/flint/chrome-sandbox"
+
+  # pacman owns this tree; the AppImage updater must not try to replace it.
+  rm -f "$pkgdir/opt/flint/resources/app-update.yml"
+
+  install -Dm644 build/icon.png \
+    "$pkgdir/usr/share/icons/hicolor/1024x1024/apps/flint.png"
+  install -Dm644 "$startdir/flint.desktop" \
+    "$pkgdir/usr/share/applications/flint.desktop"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+
+  install -d "$pkgdir/usr/bin"
+  ln -s /opt/flint/flint "$pkgdir/usr/bin/flint"
+}

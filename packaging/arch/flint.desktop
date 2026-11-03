@@ -1,0 +1,13 @@
+[Desktop Entry]
+Type=Application
+Version=1.0
+Name=Flint
+GenericName=Web Browser
+Comment=Fast by default. Locked down by default.
+Exec=/opt/flint/flint %U
+Icon=flint
+Terminal=false
+Categories=Network;WebBrowser;
+MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;
+StartupWMClass=Flint
+Keywords=Internet;WWW;Browser;Web;Explorer;

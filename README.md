@@ -71,10 +71,11 @@ it. Running the AppImage without the flag still works and writes nothing.
 
 ### Arch Linux and Arch-based distributions
 
-Flint has no pacman package and no AUR recipe yet. The AppImage is the supported
-install on Arch Linux and the distributions built on it — Omarchy, EndeavourOS,
-CachyOS, Manjaro, Garuda Linux and the rest. It is the same x86_64 build as the
-other Linux downloads and needs no compilation.
+Flint has no official pacman package and no AUR recipe yet. The AppImage is the
+simplest install on Arch Linux and the distributions built on it — Omarchy,
+EndeavourOS, CachyOS, Manjaro, Garuda Linux and the rest. It is the same x86_64
+build as the other Linux downloads and needs no compilation. A source PKGBUILD
+is included for a native local package.
 
 #### Install the AppImage
 
@@ -141,9 +142,25 @@ npm start
 npx electron-builder --linux AppImage
 ```
 
+#### Native pacman package
+
+To build and install Flint as a pacman package from this checkout:
+
+```bash
+cd packaging/arch
+makepkg -si
+```
+
+That installs the app under `/opt/flint`, links `/usr/bin/flint`, and adds
+`flint.desktop` and its icon. It builds the checkout, not a release asset, and
+is not an AUR recipe; the updater feed is removed from the packaged tree because
+pacman owns those files. Removing it with `sudo pacman -R flint` leaves the
+profile in `~/.config/Flint` alone.
+
 There is no official `flint` package in the Arch repositories or the AUR as of
 this writing, and converting the `.deb` with `debtap` is not a supported
-install. A local PKGBUILD is the route to a `pacman`-managed Flint.
+install. An AUR `flint-bin` package would additionally need the published
+AppImage and its checksum.
 
 **macOS** — open the dmg and drag Flint into Applications. The dmg is arm64
 only, so an Intel Mac has no build here.
