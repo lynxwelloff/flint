@@ -24,6 +24,7 @@ if (!app.requestSingleInstanceLock()) {
     flushStore,
     focusExistingWindow,
     getStore,
+    openFromCommandLine,
     openWindow,
     windowCount,
   } = require('./browser');
@@ -45,7 +46,12 @@ if (!app.requestSingleInstanceLock()) {
     webContents.on('will-attach-webview', (event) => event.preventDefault());
   });
 
-  app.on('second-instance', () => focusExistingWindow());
+  // A link opened while Flint is running arrives as a second launch: bring the
+  // window forward and open the address it carried.
+  app.on('second-instance', (_event, argv) => {
+    focusExistingWindow();
+    openFromCommandLine(argv);
+  });
 
   app.on('window-all-closed', () => {
     flushStore();
@@ -79,6 +85,9 @@ if (!app.requestSingleInstanceLock()) {
       warmPhishingList(app.getPath('userData'));
       setupUpdater({ notify: (toast) => broadcast('chrome:toast', toast) });
       await openWindow({ show: true });
+      // A desktop entry passes the link as `%U`; that URL is the reason the
+      // browser started, so it is what the window should show.
+      openFromCommandLine(process.argv.slice(1));
     })
     .catch((error) => {
       console.error(`[${brand.slug}] failed to start:`, error);

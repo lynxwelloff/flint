@@ -24,7 +24,9 @@ function attachShortcuts(webContents, actions) {
 
     if (mod && input.shift && lower === 'n') actions.newPrivateWindow();
     else if (mod && input.shift && lower === 'o') actions.bookmarks();
-    else if (mod && input.shift && lower === 'delete') actions.history();
+    // Ctrl+Shift+Del is "clear browsing data" everywhere else, and the site
+    // actions that can wipe cookies are on the settings page it opens.
+    else if (mod && input.shift && lower === 'delete') actions.clearData?.();
     else if (mod && input.shift && lower === 't') actions.reopenTab?.();
     else if (mod && !input.alt && lower === 't') actions.newTab();
     else if (mod && !input.alt && lower === 'w') actions.closeTab();
@@ -48,6 +50,7 @@ function attachShortcuts(webContents, actions) {
     else if (mod && lower === 'r') actions.reload({ hard: input.shift });
     else if (key === 'F5') actions.reload({ hard: input.control || input.shift });
     else if (mod && input.shift && lower === 'i') actions.devTools();
+    else if (key === 'F11') actions.fullscreen?.();
     else if (key === 'F12') actions.devTools();
     else if (key === 'F6' || (input.alt && lower === 'd')) actions.focusAddress();
     else if (input.alt && key === 'ArrowLeft') actions.back();

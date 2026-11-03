@@ -201,6 +201,51 @@
         </div>
       </div>
 
+      <!--
+        HTTP authentication. Chromium cancels a request that nothing answers,
+        so this is the only place a router, NAS or intranet password can be
+        typed: the chrome draws the prompt, and the page neither sees it nor the
+        password that comes back.
+      -->
+      <div
+        id="authbar"
+        class="permissionbar authbar"
+        role="dialog"
+        aria-labelledby="auth-text"
+        hidden
+      >
+        <svg class="permission-icon auth-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <circle cx="8" cy="12" r="3.4" /><path d="M11.4 12H21" /><path d="M17.4 12v3" />
+          <path d="M20.4 12v2.4" />
+        </svg>
+        <p id="auth-text" class="permission-text auth-text">
+          <strong id="auth-host"></strong><span id="auth-note"></span>
+        </p>
+        <form id="auth-form" class="auth-form" autocomplete="off">
+          <input
+            id="auth-user"
+            class="auth-field"
+            type="text"
+            name="username"
+            placeholder="Username"
+            aria-label="Username"
+            autocomplete="username"
+            spellcheck="false"
+          />
+          <input
+            id="auth-pass"
+            class="auth-field"
+            type="password"
+            name="password"
+            placeholder="Password"
+            aria-label="Password"
+            autocomplete="current-password"
+          />
+          <button id="auth-submit" type="submit" class="permission-button allow">Sign in</button>
+          <button id="auth-cancel" type="button" class="permission-button">Cancel</button>
+        </form>
+      </div>
+
       <div id="findbar" class="findbar" hidden>
         <svg class="find-icon" viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" />

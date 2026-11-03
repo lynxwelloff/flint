@@ -9,7 +9,7 @@
  * reach the browser UI or the filesystem.
  */
 
-const { WebContentsView } = require('electron');
+const { Menu, WebContentsView, clipboard } = require('electron');
 
 /**
  * Read by the live renderer just before its tab is destroyed: scroll offset plus
@@ -88,6 +88,7 @@ const {
   stepZoom,
 } = require('./policy');
 const { isCertificateError, noteHttpsFailure } = require('./https');
+const { contextMenuItems } = require('./menu');
 const { setPageHost } = require('./page-registry');
 const { hardenContent, secureWebPreferences } = require('./security');
 const { planSleep } = require('./sleep');
@@ -127,6 +128,8 @@ class TabManager {
    * @param {(url: string) => string} [options.isPhishing] Returns the phishing-list
    *   entry for a URL, or ''. A listed page is never loaded: it is replaced by the
    *   interstitial, which keeps the address and offers a way back.
+   * @param {(text: string) => string} [options.onSearchSelection] Turns selected
+   *   page text into the search URL the context menu opens.
    */
   constructor({
     window,
@@ -144,6 +147,7 @@ class TabManager {
     onAddressFocus,
     onClosed,
     isPhishing,
+    onSearchSelection,
   }) {
     this.window = window;
     this.chromeView = chromeView;
@@ -160,10 +164,11 @@ class TabManager {
     this.onAddressFocus = onAddressFocus || (() => {});
     this.onClosed = onClosed || (() => {});
     this.isPhishing = isPhishing || (() => '');
+    this.onSearchSelection = onSearchSelection || (() => '');
     /** A tab was opened from the address bar; it should own focus when ready. */
     this.addressFocusPending = false;
 
-    /** @type {Array<{id: number, view: WebContentsView, webContentsId: number, blockedHosts: Map<string, number>, title: string, host: string, failed: null|{url: string, code: number, description: string}}>} */
+    /** @type {Array<{id: number, view: WebContentsView, webContentsId: number, blockedHosts: Map<string, number>, title: string, host: string, failed: null|{url: string, code: number, description: string, crashed?: boolean}}>} */
     this.tabs = [];
     this.activeId = null;
     this.nextId = 1;
@@ -671,6 +676,20 @@ class TabManager {
     this.contents?.stop();
   }
 
+  /**
+   * Mute or unmute one tab. The flag lives on that tab's WebContents, so it
+   * follows the page across navigations and is what every later play obeys.
+   * Returns the new state, or null when there is no live page to mute.
+   */
+  toggleMute(id) {
+    const tab = this.tabs.find((entry) => entry.id === id);
+    const wc = tab?.view?.webContents;
+    if (!wc || wc.isDestroyed()) return null;
+    wc.setAudioMuted(!wc.isAudioMuted());
+    this.emit();
+    return wc.isAudioMuted();
+  }
+
   // ------------------------------------------------------------------- zoom
 
   /**
@@ -806,6 +825,9 @@ class TabManager {
           host: parseInternalUrl(entryUrl) ? '' : hostFromUrl(entryUrl),
           /** Released to save memory: clicking it rebuilds the page. */
           sleeping: Boolean(entry.asleep),
+          /** Playing sound right now, and whether that sound is silenced. */
+          audible: alive && entryContents.isCurrentlyAudible(),
+          muted: alive && entryContents.isAudioMuted(),
         };
       }),
       active: tab
@@ -859,6 +881,74 @@ class TabManager {
 
   // ---------------------------------------------------------------- internals
 
+  /**
+   * Run one item from the context menu.
+   *
+   * `params` is Chromium's report of what was under the pointer, so a link or an
+   * image address is checked again by menu.js before it is offered and arrives
+   * here only when it is a real http(s) URL.
+   */
+  #contextAction(tab, wc, id, params) {
+    if (!wc || wc.isDestroyed() || tab.id !== this.activeId) return;
+
+    switch (id) {
+      case 'back':
+        if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
+        break;
+      case 'forward':
+        if (wc.navigationHistory.canGoForward()) wc.navigationHistory.goForward();
+        break;
+      case 'reload':
+        this.reload();
+        break;
+      case 'open-link-tab':
+        // A background tab, like every browser's "open in new tab": the page
+        // the user was reading stays in front.
+        this.add(params.linkURL, { activate: false, focusPage: false });
+        break;
+      case 'copy-link':
+        clipboard.writeText(params.linkURL);
+        break;
+      case 'open-image-tab':
+        this.add(params.srcURL, { activate: false, focusPage: false });
+        break;
+      case 'copy-image':
+        wc.copyImageAt(params.x, params.y);
+        break;
+      case 'copy-image-address':
+        clipboard.writeText(params.srcURL);
+        break;
+      case 'undo':
+        wc.undo();
+        break;
+      case 'redo':
+        wc.redo();
+        break;
+      case 'cut':
+        wc.cut();
+        break;
+      case 'copy':
+        wc.copy();
+        break;
+      case 'paste':
+        wc.paste();
+        break;
+      case 'select-all':
+        wc.selectAll();
+        break;
+      case 'search-selection': {
+        const url = this.onSearchSelection(String(params.selectionText ?? ''));
+        if (url) this.add(url);
+        break;
+      }
+      case 'inspect':
+        wc.inspectElement(params.x, params.y);
+        break;
+      default:
+        break;
+    }
+  }
+
   /** Re-apply the remembered zoom for whatever this tab just navigated to. */
   #applyZoom(tab, url) {
     const wc = tab?.view?.webContents;
@@ -892,6 +982,29 @@ class TabManager {
     hardenContent(wc, {
       openInNewTab: (url, { background } = {}) => this.add(url, { activate: !background }),
       isTrustedInternalNavigation: () => this.internalLoads.has(wc.id),
+    });
+
+    // A right-click menu is the one browser surface the chrome cannot draw, so
+    // it is built here from a description the unit suite can read. Every action
+    // runs in this process: the page contributes coordinates and a link, never
+    // code.
+    wc.on('context-menu', (_event, params) => {
+      const items = contextMenuItems(params, {
+        canGoBack: wc.navigationHistory.canGoBack(),
+        canGoForward: wc.navigationHistory.canGoForward(),
+      });
+      const template = items.map((item) =>
+        item.separator
+          ? { type: 'separator' }
+          : {
+              label: item.label,
+              enabled: item.enabled !== false,
+              click: () => this.#contextAction(tab, wc, item.id, params),
+            },
+      );
+      // The frame lets macOS attach its own services (Look Up, Writing Tools)
+      // to the menu; everywhere else it is ignored.
+      Menu.buildFromTemplate(template).popup({ window: this.window, frame: params.frame });
     });
 
     // Any of these means the marked navigation has resolved one way or another.
@@ -1009,9 +1122,44 @@ class TabManager {
       this.#load(wc, internalUrl('error', { url: validatedUrl, code, description }));
     });
 
+    /**
+     * The renderer behind this tab is gone.
+     *
+     * The WebContents survives a crash — the next load starts a new process — so
+     * the tab is not dead, it just has nothing in it. A crashed web page becomes
+     * the error page for the address it was showing, which says what happened and
+     * offers the reload; our own pages are reloaded directly, because they are
+     * local and the error page about a `flint://` address would help nobody.
+     */
     wc.on('render-process-gone', (_event, details) => {
-      this.notify(`Tab crashed (${details.reason}) — press Ctrl+R to reload`);
+      // Closing a tab, or releasing a sleeping one, ends its process on purpose.
+      if (details.reason === 'clean-exit' || wc.isDestroyed()) return;
+      const url = wc.getURL();
+      if (!url) return;
+
+      // Chromium is still tearing the dead renderer down while this event runs,
+      // and a load started from inside it is swallowed — the tab then sits at
+      // "loading" forever, because the navigation never begins. The replacement
+      // page is loaded on the next turn of the loop, once that teardown is done.
+      const replaceWith = (target) =>
+        setTimeout(() => {
+          if (!wc.isDestroyed()) this.#load(wc, target);
+        }, 0);
+
+      if (parseInternalUrl(url)) {
+        replaceWith(url);
+        this.notify('That page stopped and was reloaded');
+        return;
+      }
+
+      tab.failed = { url, code: 0, description: details.reason, crashed: true };
+      replaceWith(internalUrl('error', { url, crashed: '1' }));
+      this.notify('This page stopped working');
     });
+
+    // Playing or pausing sound is the only signal that the tab strip's speaker
+    // needs; the state itself is read from the WebContents on every render.
+    wc.on('audio-state-changed', () => this.emit());
 
     wc.on('found-in-page', (_event, result) => {
       this.findState = {

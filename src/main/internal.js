@@ -321,6 +321,9 @@ const STYLE = `
   .swatch.custom input:focus-visible { opacity: 0; }
   .accent-hex { color: var(--faint); font: 11.5px/1 ui-monospace, "SF Mono", Menlo, monospace; }
 
+  .data-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
+  .data-actions .action { padding: 5px 13px; font-size: 12px; cursor: pointer; }
+
   .addon-head { display: flex; align-items: baseline; gap: 8px; }
   .addon-name { font-size: 14px; font-weight: 600; color: var(--text); }
   .addon-version { color: var(--faint); font-size: 11.5px; font-variant-numeric: tabular-nums; }
@@ -472,6 +475,13 @@ const FILTER_SCRIPT = `
  */
 const SETTINGS_SCRIPT = `
 (function () {
+  // Ctrl+Shift+Del opens this page for its browsing-data card, so bring that
+  // card into view rather than leaving the user to scroll to it.
+  if (/[?&](data|cleared)=/.test(location.search)) {
+    var data = document.getElementById('browsing-data');
+    if (data) data.scrollIntoView({ block: 'start' });
+  }
+
   var colour = document.getElementById('accent-custom');
   if (!colour || !colour.form) return;
   colour.addEventListener('change', function () {
@@ -923,7 +933,16 @@ const SLEEP_COPY = {
   60: { label: 'After 1 hour', hint: 'Gentle' },
 };
 
-function settingsPage({ store, accent, version, nonce, badTemplate = false }) {
+/** What the browsing-data card says after an action, keyed by the action. */
+const CLEARED_COPY = {
+  storage: 'Cookies and site data cleared.',
+  cache: 'Cache cleared.',
+  history: 'History cleared.',
+  all: 'Cookies, site data, cache and history cleared.',
+  failed: 'That could not be cleared completely.',
+};
+
+function settingsPage({ store, accent, version, nonce, badTemplate = false, cleared = '' }) {
   const settings = store.settings();
 
   const choice = (fields, { label, hint }, selected) =>
@@ -1095,6 +1114,34 @@ function settingsPage({ store, accent, version, nonce, badTemplate = false }) {
       </p>
     </div>
 
+    <div class="card" id="browsing-data" tabindex="-1">
+      <h2>Browsing data</h2>
+      <p class="footnote">
+        Kept in this profile until you clear it. A private window keeps none of it.
+      </p>
+      ${
+        typeof cleared === 'string' && Object.hasOwn(CLEARED_COPY, cleared)
+          ? `<p class="footnote" role="status" style="margin-top:12px">${escapeHtml(
+              CLEARED_COPY[cleared],
+            )}</p>`
+          : ''
+      }
+      <div class="data-actions">
+        ${actionForm('settings', { clear: 'storage' }, 'Clear cookies and site data', {
+          className: 'action deny',
+        })}
+        ${actionForm('settings', { clear: 'cache' }, 'Clear cache', { className: 'action deny' })}
+        ${actionForm('settings', { clear: 'history' }, 'Clear history', { className: 'action deny' })}
+        ${actionForm('settings', { clear: 'all' }, 'Clear everything', { className: 'action deny' })}
+      </div>
+      <p class="footnote" style="margin-top:12px">
+        Site data is cookies, local storage, IndexedDB and service workers — and the storage
+        installed add-ons keep, because Chromium clears both together. Cache is the copies of
+        page assets; history is the list of pages visited. Bookmarks and downloaded files are
+        not touched.
+      </p>
+    </div>
+
     <div class="card">
       <h2>Connection</h2>
       <div class="choices">${httpsChoices}</div>
@@ -1135,14 +1182,23 @@ function errorPage(message, accent) {
  * `code` is Chromium's net error (< 0) or its HTTP status (> 0); the two mean
  * different things, so they get different sentences and different advice.
  */
-function loadErrorPage({ url, code, description, accent, engine, template = '' }) {
-  const failed = Number(code) || 0;
+function loadErrorPage({ url, code, description, accent, engine, template = '', crashed = false }) {
+  const failed = crashed ? 0 : Number(code) || 0;
   // Only a real web address may become a link: `flint://error?url=javascript:…`
   // typed into the address bar must not turn into a clickable script URL.
   const retryable = isWebUrl(url);
-  const searchable = retryable && (failed === 0 || failed < 0);
-  const title = failed > 0 ? `The site answered ${failed}` : 'This site can’t be reached';
+  const searchable = !crashed && retryable && (failed === 0 || failed < 0);
+  const title = crashed
+    ? 'This page stopped working'
+    : failed > 0
+      ? `The site answered ${failed}`
+      : 'This site can’t be reached';
   const detail = (() => {
+    // A crashed renderer is not a network failure: the address is fine, the
+    // process that was showing it is not, and reloading starts a new one.
+    if (crashed) {
+      return 'The part of Flint that was showing this page stopped. Reloading starts it again; anything typed into the page is gone.';
+    }
     if (failed > 0) return 'The page exists, but the server refused to serve it.';
     switch (failed) {
       case -105: // ERR_NAME_NOT_RESOLVED
@@ -1166,7 +1222,11 @@ function loadErrorPage({ url, code, description, accent, engine, template = '' }
     <p class="sub">${escapeHtml(detail)}</p>
     <p class="failed-url"><code>${escapeHtml(url || '')}</code></p>
     <p class="footnote">
-      ${retryable ? `<a class="action" href="${escapeHtml(url)}">Try again</a>` : ''}
+      ${
+        retryable
+          ? `<a class="action" href="${escapeHtml(url)}">${crashed ? 'Reload the page' : 'Try again'}</a>`
+          : ''
+      }
       ${
         searchable
           ? `<a class="action" href="${escapeHtml(searchUrl(url, engine, template))}">Search for this address</a>`
@@ -1174,7 +1234,11 @@ function loadErrorPage({ url, code, description, accent, engine, template = '' }
       }
       <a class="action" href="${escapeHtml(internalUrl('newtab'))}">Open a new tab</a>
     </p>
-    <p class="footnote">${escapeHtml(brand.name)} refused to display this page. Nothing was executed.</p>`;
+    <p class="footnote">${
+      crashed
+        ? 'The page is not running, so it was replaced with this one instead of left blank.'
+        : `${escapeHtml(brand.name)} refused to display this page. Nothing was executed.`
+    }</p>`;
 
   return layout({ title: `${brand.name} — ${title}`, body, accent });
 }
@@ -1373,6 +1437,27 @@ function registerInternalPages(
           return redirect(internalUrl('settings'));
         }
 
+        // Clearing browsing data is an action, and the page that comes back is the
+        // clean one. Chromium keeps cookies, site storage, the asset cache and
+        // HTTP-auth credentials in one session, so the four buttons map onto the
+        // session's own clear calls; history lives in the profile and is cleared
+        // through the store. None of this is reachable from a query string.
+        const clear = form.get('clear');
+        if (['storage', 'cache', 'history', 'all'].includes(clear)) {
+          try {
+            if (clear === 'storage' || clear === 'all') {
+              await ses.clearStorageData();
+              await ses.clearAuthCache();
+            }
+            if (clear === 'cache' || clear === 'all') await ses.clearCache();
+            if (clear === 'history' || clear === 'all') store.clearHistory();
+          } catch (error) {
+            console.error(`[${brand.slug}] could not clear browsing data:`, error);
+            return redirect(internalUrl('settings', { cleared: 'failed' }));
+          }
+          return redirect(internalUrl('settings', { cleared: clear }));
+        }
+
         const nonce = newNonce();
         return htmlResponse(
           settingsPage({
@@ -1381,6 +1466,7 @@ function registerInternalPages(
             version,
             nonce,
             badTemplate: params.get('bad') === 'template',
+            cleared: params.get('cleared') ?? '',
           }),
           nonce,
         );
@@ -1415,6 +1501,7 @@ function registerInternalPages(
             accent,
             engine: settings.searchEngine,
             template: settings.searchTemplate,
+            crashed: params.get('crashed') === '1',
           }),
         );
       }

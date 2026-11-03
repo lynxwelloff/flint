@@ -51,6 +51,14 @@ contextBridge.exposeInMainWorld('flint', {
   printToPdf: () => send('print-pdf'),
   answerPermission: (id, answer) =>
     send('permission-answer', { id: String(id ?? ''), answer: String(answer ?? '') }),
+  answerAuth: (id, answer = {}) =>
+    send('auth-answer', {
+      id: String(id ?? ''),
+      username: String(answer.username ?? ''),
+      password: String(answer.password ?? ''),
+      cancel: answer.cancel === true,
+    }),
+  toggleMute: (id) => send('toggle-mute', { id: Number(id) }),
   setChromeHeight: (height) => send('chrome-height', { height: Number(height) }),
   showDownload: (id) => send('show-download', { id: String(id ?? '') }),
   clearDownloads: () => send('clear-downloads'),
@@ -64,6 +72,7 @@ contextBridge.exposeInMainWorld('flint', {
   onFocusAddress: (callback) => subscribe('chrome:focus-address', callback),
   onFindOpen: (callback) => subscribe('chrome:find-open', callback),
   onPermission: (callback) => subscribe('chrome:permission', callback),
+  onAuth: (callback) => subscribe('chrome:auth', callback),
   onSuggestions: (callback) => subscribe('chrome:suggestions', callback),
   onToast: (callback) => subscribe('chrome:toast', callback),
 });

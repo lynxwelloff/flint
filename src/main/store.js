@@ -28,6 +28,10 @@ const MAX_DOWNLOADS = 40;
 const MAX_CLOSED_TABS = 25;
 const MAX_TRAIL_ENTRIES = 30;
 const MAX_SESSION_TABS = 30;
+const MIN_WINDOW_WIDTH = 720;
+const MIN_WINDOW_HEIGHT = 480;
+const MAX_WINDOW_SPAN = 10000;
+const MAX_WINDOW_OFFSET = 32767;
 
 /**
  * Where history goes, derived from the data file so the two stay together: a
@@ -81,6 +85,35 @@ function normalizeSession(session) {
     tabs,
     active: Math.max(0, Math.min(tabs.length - 1, active)),
     at: Number(session.at) || Date.now(),
+  };
+}
+
+/**
+ * The last window's place on the desktop, or null when it is not usable.
+ *
+ * A saved rectangle is only a hint: a monitor can be gone, a scale factor can
+ * change, a hand-edited file can say anything. Sizes below the window minimum
+ * are refused rather than clamped, because a file claiming a 40px window is
+ * broken, not asking for a small one.
+ */
+function normalizeWindowBounds(bounds) {
+  if (!bounds || typeof bounds !== 'object') return null;
+  const round = (value) => (Number.isFinite(Number(value)) ? Math.round(Number(value)) : null);
+  const x = round(bounds.x);
+  const y = round(bounds.y);
+  const width = round(bounds.width);
+  const height = round(bounds.height);
+  if (x === null || y === null || width === null || height === null) return null;
+  if (width < MIN_WINDOW_WIDTH || height < MIN_WINDOW_HEIGHT) return null;
+  if (Math.abs(x) > MAX_WINDOW_OFFSET || Math.abs(y) > MAX_WINDOW_OFFSET) return null;
+  return {
+    x,
+    y,
+    width: Math.min(width, MAX_WINDOW_SPAN),
+    height: Math.min(height, MAX_WINDOW_SPAN),
+    // A window that was left maximized opens maximized again; the rectangle is
+    // still kept, so leaving that state gives back the size it had before.
+    maximized: bounds.maximized === true,
   };
 }
 
@@ -325,6 +358,7 @@ class Store {
         ? parsed.closedTabs.map(normalizeClosedTab).filter(Boolean).slice(0, MAX_CLOSED_TABS)
         : [],
       session: normalizeSession(parsed.session),
+      window: normalizeWindowBounds(parsed.window),
     };
     return {
       data,
@@ -671,6 +705,36 @@ class Store {
   clearSession() {
     if (!this.data.session) return;
     this.data.session = null;
+    this.scheduleSave();
+  }
+
+  // ---------- window placement ----------
+
+  /** Where the last window was, or null when nothing usable was saved. */
+  windowBounds() {
+    const bounds = this.data.window;
+    return bounds ? { ...bounds } : null;
+  }
+
+  /**
+   * Remember where the main window was left. Called while the user drags, so a
+   * value equal to the saved one is not a change and does not schedule a write.
+   */
+  saveWindowBounds(bounds) {
+    const next = normalizeWindowBounds(bounds);
+    if (!next) return;
+    const current = this.data.window;
+    if (
+      current &&
+      current.x === next.x &&
+      current.y === next.y &&
+      current.width === next.width &&
+      current.height === next.height &&
+      current.maximized === next.maximized
+    ) {
+      return;
+    }
+    this.data.window = next;
     this.scheduleSave();
   }
 

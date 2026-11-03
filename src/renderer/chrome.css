@@ -261,6 +261,54 @@ button:focus-visible {
   opacity: 0.5;
 }
 
+/* A tab making sound, or one that has been silenced. It is not hover-only: the
+   speaker is how you find the tab that is playing something in a strip of
+   twenty, so it stays visible on any tab that is audible. */
+.tab-audio {
+  display: none;
+  flex: none;
+  place-items: center;
+  width: 19px;
+  height: 19px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: inherit;
+  opacity: 0.7;
+}
+
+.tab-audio.on {
+  display: grid;
+}
+
+.tab-audio:hover {
+  background: var(--line-strong);
+  color: var(--text);
+  opacity: 1;
+}
+
+.tab-audio svg {
+  width: 13px;
+  height: 13px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.7;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+.tab-audio .tab-audio-body {
+  fill: currentColor;
+  stroke: none;
+}
+
+/* One glyph, two states: the waves mean sound, the cross means silenced. */
+.tab-audio.muted .tab-audio-wave,
+.tab-audio:not(.muted) .tab-audio-cross {
+  display: none;
+}
+
 .tab-close {
   flex: none;
   width: 19px;
@@ -897,6 +945,50 @@ button:focus-visible {
 .permission-button.allow:hover {
   background: var(--accent-soft);
   border-color: var(--accent);
+}
+
+/* ---------- sign-in prompt ---------- */
+
+.authbar {
+  flex-wrap: wrap;
+}
+
+.auth-icon {
+  color: var(--accent);
+}
+
+.auth-text {
+  flex: 1 1 auto;
+}
+
+.auth-form {
+  display: flex;
+  flex: 1 1 460px;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.auth-field {
+  width: 148px;
+  min-width: 96px;
+  height: 27px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--raised);
+  color: var(--text);
+  font: inherit;
+  font-size: 12px;
+}
+
+.auth-field::placeholder {
+  color: var(--faint);
+}
+
+.auth-field:focus-visible {
+  border-color: var(--accent-border);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
 /* ---------- blocked requests panel ---------- */

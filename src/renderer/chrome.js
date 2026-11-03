@@ -50,6 +50,13 @@ const permissionWant = document.getElementById('permission-want');
 const permissionBlock = document.getElementById('permission-block');
 const permissionOnce = document.getElementById('permission-once');
 const permissionSite = document.getElementById('permission-site');
+const authbar = document.getElementById('authbar');
+const authHost = document.getElementById('auth-host');
+const authNote = document.getElementById('auth-note');
+const authForm = document.getElementById('auth-form');
+const authUser = document.getElementById('auth-user');
+const authPass = document.getElementById('auth-pass');
+const authCancel = document.getElementById('auth-cancel');
 
 const isPrivate = new URLSearchParams(window.location.search).get('private') === '1';
 
@@ -98,6 +105,44 @@ function element(tag, className, text) {
 
 // ---------- tabs ----------
 
+const SVG_NS = 'http://www.w3.org/2000/svg';
+
+/** A small line icon: one filled body, then outline strokes. */
+function svgIcon(className, paths) {
+  const svg = document.createElementNS(SVG_NS, 'svg');
+  svg.setAttribute('viewBox', '0 0 24 24');
+  svg.setAttribute('aria-hidden', 'true');
+  for (const [d, pathClass] of paths) {
+    const path = document.createElementNS(SVG_NS, 'path');
+    path.setAttribute('d', d);
+    if (pathClass) path.setAttribute('class', pathClass);
+    svg.append(path);
+  }
+  svg.setAttribute('class', className);
+  return svg;
+}
+
+/**
+ * The speaker on a tab that is making noise — or was silenced.
+ *
+ * A muted tab keeps the button even when it is quiet, so the state is visible
+ * and undoable before the page plays anything again.
+ */
+function audioButton() {
+  const button = element('button', 'tab-audio');
+  button.type = 'button';
+  button.append(
+    svgIcon('tab-audio-speaker', [
+      ['M4 9.5h3.2L12 6v12l-4.8-3.5H4Z', 'tab-audio-body'],
+      ['M15.5 9.2a4 4 0 0 1 0 5.6', 'tab-audio-wave'],
+      ['M18 7a7.5 7.5 0 0 1 0 10', 'tab-audio-wave'],
+      ['M16 9.5l4.5 5', 'tab-audio-cross'],
+      ['M20.5 9.5l-4.5 5', 'tab-audio-cross'],
+    ]),
+  );
+  return button;
+}
+
 /**
  * Tabs are reconciled, not rebuilt. A page load pushes half a dozen state
  * updates (start, title, each block-event burst, stop); replacing the whole tab
@@ -117,6 +162,15 @@ function createTabNode(tab) {
   icon.decoding = 'async';
   icon.draggable = false;
   node.append(icon, element('span', 'tab-title', tab.title || 'New tab'));
+
+  const audio = audioButton();
+  audio.addEventListener('click', (event) => {
+    // Muting is not selecting: the page you are reading stays in front. The
+    // button's own appearance comes from the next state message, not from here.
+    event.stopPropagation();
+    api.toggleMute(Number(node.dataset.id));
+  });
+  node.append(audio);
 
   const close = element('button', 'tab-close', '\u00d7');
   close.type = 'button';
@@ -162,7 +216,15 @@ function updateTabNode(node, tab) {
   node.classList.toggle('sleeping', Boolean(tab.sleeping));
   node.setAttribute('aria-selected', tab.active ? 'true' : 'false');
 
-  const close = node.lastElementChild;
+  const audio = node.querySelector('.tab-audio');
+  const muted = Boolean(tab.muted);
+  audio.classList.toggle('on', Boolean(tab.audible) || muted);
+  audio.classList.toggle('muted', muted);
+  audio.setAttribute('aria-pressed', muted ? 'true' : 'false');
+  audio.title = muted ? 'Unmute tab' : 'Mute tab';
+  audio.setAttribute('aria-label', `${muted ? 'Unmute' : 'Mute'} ${label}`);
+
+  const close = node.querySelector('.tab-close');
   const closeLabel = `Close ${label}`;
   if (close.getAttribute('aria-label') !== closeLabel) close.setAttribute('aria-label', closeLabel);
 }
@@ -764,6 +826,67 @@ api.onPermission((prompt) => {
     typeof prompt.label === 'string';
   permissionPrompt = valid ? prompt : null;
   renderPermission();
+});
+
+// ---------- sign-in prompt ----------
+
+let authPrompt = null;
+
+function renderAuth() {
+  if (!authPrompt) {
+    authbar.hidden = true;
+    delete authbar.dataset.id;
+    return;
+  }
+
+  authHost.textContent = authPrompt.host;
+  // The realm is the server's own name for the area being protected, so it is
+  // shown as it arrived (textContent, never markup). The unencrypted warning is
+  // this process's own wording, and only appears when the URL really is http.
+  authNote.textContent = authPrompt.insecure
+    ? ' wants you to sign in. This connection is not encrypted.'
+    : ` wants you to sign in${authPrompt.realm ? ` (${authPrompt.realm})` : ''}.`;
+  authbar.hidden = false;
+  authbar.dataset.id = authPrompt.id;
+
+  // Nothing here is a destructive answer, and the user started the navigation,
+  // so the first field to fill takes focus rather than the cancel button.
+  authUser.value = '';
+  authPass.value = '';
+  authUser.focus();
+}
+
+function answerAuth(answer) {
+  const prompt = authPrompt;
+  if (!prompt) return;
+  // Clear first, like the permission prompt: the main process may hand over the
+  // next question before this answer has finished crossing the bridge.
+  authPrompt = null;
+  renderAuth();
+  api.answerAuth(prompt.id, answer);
+  api.focusPage();
+}
+
+authForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  answerAuth({ username: authUser.value, password: authPass.value });
+});
+
+authCancel.addEventListener('click', () => answerAuth({ cancel: true }));
+
+authbar.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  event.preventDefault();
+  answerAuth({ cancel: true });
+});
+
+api.onAuth((prompt) => {
+  const valid =
+    prompt &&
+    typeof prompt.id === 'string' &&
+    typeof prompt.host === 'string';
+  authPrompt = valid ? prompt : null;
+  renderAuth();
 });
 
 // ---------- render ----------

@@ -99,6 +99,7 @@ If `npm start` does nothing useful:
 | Renderer | `sandbox: true`, `contextIsolation: true`, no Node, no `<webview>`, no WebSQL, no mixed content |
 | Page ↔ browser | Pages get **no preload and no IPC bridge at all**; the UI bridge is a fixed verb list (`preload/chrome.js`) |
 | Permissions | Denied by default; only fullscreen, pointer lock and sanitized clipboard writes are auto-granted. Camera/mic/location/notifications/MIDI are asked for in a prompt drawn by the chrome (never by the page), with **allow once / allow for this site / block**, and `Esc` as the answer for someone who does not want to answer. Screen capture, USB/HID/serial and clipboard reads cannot be enabled at all |
+| Sign-in | A page's HTTP 401 is answered by a prompt the chrome draws, naming the host that asked; a proxy challenge is refused rather than guessed at, and page script never sees the password |
 | Navigation | Only `http(s)` and internal pages load; `javascript:`, `file:`, `data:` typed into the address bar become searches. Pages cannot navigate to internal pages |
 | Address bar | `192.168.1.1`, `10.0.0.5:8080` and `nas/admin` are addresses to visit, not queries to search for |
 | Windows | `window.open` becomes a managed tab with no attacker-controlled geometry; `did-create-window` children are closed |
@@ -142,10 +143,26 @@ so it can be read and tested in one place.
   is released and rebuilt on click with its scroll position, form values and
   back/forward trail. The tab on screen, tabs that are loading, tabs playing sound
   and tabs with DevTools open are never released.
+- **A speaker on tabs that are playing sound**, so the tab making noise in a
+  crowded strip is findable; clicking it mutes that tab, and the crossed speaker
+  stays as the way back. The flag lives on the tab, so it survives navigation.
 - **Permission prompts** in the chrome: the site name and what it wants come from the
   main process, so a page cannot draw the prompt or name another origin. Only
   *allow for this site* is written to the profile, and the sites overview can
   revoke it.
+- **Sign-in prompts** for HTTP authentication: a 401 from a router, NAS or
+  intranet site opens a username/password bar drawn by the chrome, naming the
+  host that asked (and saying so when the login is over plain `http`), with
+  `Esc` to cancel. A proxy challenge is refused instead of guessed at, a wrong
+  password asks again, and nothing is saved — there is no password manager.
+- **Right-click menu** on pages: open a link or an image in a new tab, copy the
+  link or image address, copy an image, copy the selection or search the web
+  for it, cut/copy/paste in a field, and inspect an element. A link that is not
+  an `http(s)` address gets no entry at all.
+- **Clear browsing data** (`Ctrl+Shift+Del`): a card on the settings page with
+  separate actions for cookies and site data, the cache, history, or all of
+  them. They are POSTs like every other internal action, so a link cannot erase
+  anything; the shortcut only opens the page.
 - **Print** (`Ctrl+P`) through the system print dialog, and **Save as PDF**
   (`Ctrl+Shift+P`) to a file you choose. PDFs opened in a tab render in
   Chromium's sandboxed PDF viewer instead of a blank page.
@@ -154,12 +171,18 @@ so it can be read and tested in one place.
   entry that flagged it, and offers *Back to safety* or a deliberate *Continue to
   this site anyway*.
 - **Session restore**: the tabs a window had open are saved as you browse and
-  brought back after a restart or a crash, on the tab that was in front.
+  brought back after a restart or a crash, on the tab that was in front. The
+  main window also reopens at the size and place it was left — unless that place
+  is no longer on a display, in which case only the size is kept.
+- **Fullscreen** (`F11`; `Esc` leaves it), since there is no menu bar to reach it
+  through.
 - **Find in page** with live `3/17` counts, closeable with `Esc` from inside page content.
 - **Error pages** that keep their context: a failed load opens `flint://error` naming the
   reason, the address bar still shows the address that failed, the connection
   indicator makes no claim, and reload (or a revived network) retries that
-  address instead of the error page.
+  address instead of the error page. A renderer that dies becomes the same kind
+  of page — saying the page stopped rather than that the network failed — where
+  the reload link restarts it, instead of a blank tab that asks for `Ctrl+R`.
 - **Private windows** (`Ctrl+Shift+N`): separate non-persistent session, no
   history, storage cleared on close.
 - **Settings** (`Ctrl+,`, `flint://settings`): light/dark/system theme, four
@@ -203,14 +226,16 @@ so it can be read and tested in one place.
 | Find in page | `Ctrl+F` |
 | Bookmark this page | `Ctrl+D` |
 | Bookmarks | `Ctrl+Shift+O` |
-| History | `Ctrl+H`, `Ctrl+Shift+Del` |
+| History | `Ctrl+H` |
+| Clear browsing data | `Ctrl+Shift+Del` |
 | Add-ons | `Ctrl+Shift+A` |
 | Downloads | `Ctrl+J` |
 | Print / save as PDF | `Ctrl+P` / `Ctrl+Shift+P` |
+| Fullscreen | `F11` |
 | Settings | `Ctrl+,` |
 | Zoom in / out / reset | `Ctrl`+`+` / `Ctrl`+`-` / `Ctrl`+`0` |
 | DevTools | `Ctrl+Shift+I`, `F12` |
-| Stop loading / close find | `Esc` |
+| Stop loading / close find / leave fullscreen | `Esc` |
 
 On macOS `Cmd` replaces `Ctrl`.
 
@@ -225,9 +250,10 @@ rows that are already on the page (row filtering on the lists, the colour picker
 on settings).
 
 An action on one of those pages is a **form, and a POST** (`flint://history`
-with `clear=1`, `flint://sites` with `clear=all`, `flint://addons` with
-`install=…`). A GET only renders a page, so no URL — a bookmark, a link, a typed
-address, a redirect — can change a setting or erase history.
+with `clear=1`, `flint://sites` with `clear=all`, `flint://settings` with
+`clear=storage|cache|history|all`, `flint://addons` with `install=…`). A GET only
+renders a page, so no URL — a bookmark, a link, a typed address, a redirect —
+can change a setting, erase history or clear cookies.
 
 That split does two things. It is what lets the scheme work without a bridge:
 the form body is the message, so nothing in the page needs to reach the main
@@ -270,8 +296,8 @@ which inflates them about equally and is not representative of real hardware.
 
 ```bash
 npm run lint      # every source and test file parses
-npm test          # 135 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, suggestions, phishing list, source rules
-npm run test:e2e  # 246 checks against the real browser (needs Xvfb/Linux)
+npm test          # 159 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, source rules
+npm run test:e2e  # 275 checks against the real browser (needs Xvfb/Linux)
 ```
 
 All three run in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on every
@@ -282,9 +308,14 @@ gated on exactly what a pull request is.
 
 The unit suite covers URL resolution, permission decisions, settings and accent
 validation, the shortcut map (including `Ctrl+9` as the last tab,
-`Ctrl+Shift+T` reopening rather than opening, and `Ctrl+P` printing while
-`Ctrl+Shift+P` saves), the zoom step
-sequence, download-name handling and content sniffing, the recently closed
+`Ctrl+Shift+T` reopening rather than opening, `Ctrl+P` printing while
+`Ctrl+Shift+P` saves, and `Ctrl+Shift+Del` opening the data card), the sign-in
+prompt (the host it names, what a proxy challenge and an empty answer do, the
+caps on typed values), the context-menu description (what a link, an image,
+a field and a selection get, and that a `javascript:` link gets nothing) and the
+window rectangle kept in the profile (a value below the minimum, a hand-edited
+fraction or an absurd offset is refused rather than restored), the
+zoom step sequence, download-name handling and content sniffing, the recently closed
 store (validating addresses, trails and view state, and rejecting malformed
 entries), the tab-sleeping policy (which tabs are eligible, oldest first, the
 one-minute floor under memory pressure, the per-sweep cap, and that a timeout of
@@ -322,11 +353,16 @@ tab right after its close button rather than at the far end of the strip, a new
 tab starting with the cursor in the address bar, `Ctrl+9` reaching the last tab, a closed tab reopening on
 `Ctrl+Shift+T` with its back/forward trail, scroll position and form values, the
 toolbar's recently closed panel reopening a tab by click, that list surviving a
-browser restart but not carrying tabs closed in a private window, an idle
+browser restart but not carrying tabs closed in a private window, a 401 opening a sign-in prompt that names the host, re-asks after a wrong
+password and loads the page with the right one, the browsing-data card clearing
+cookies and history only when its own form is posted, an idle
 background tab being released and its renderer process leaving, the strip marking
 it, a click waking it with scroll position, form values and trail intact, low
 memory releasing tabs with the timeout switched off, the timeout being chosen and
-marked on the settings page, and a released tab still closing cleanly, the history
+marked on the settings page, and a released tab still closing cleanly, a tab's
+speaker muting and unmuting that tab, `F11` filling the screen and `Esc` leaving
+it, the window rectangle being written to the profile, a deliberately crashed
+renderer becoming an error page that reloads its address, the history
 page listing and reopening a recently closed tab, a finished download being kept in the profile,
 a private download being saved and listed in its own window without ever
 reaching the profile, a private window not seeing tabs closed in normal
@@ -370,7 +406,18 @@ icons generated from [`assets/flint.svg`](assets/flint.svg).
 
 The packaged `.desktop` entry keeps the Chromium sandbox: `linux.executableArgs`
 is empty, because electron-builder otherwise injects `--no-sandbox`, which would
-silently disable the renderer sandbox in the shipped build.
+silently disable the renderer sandbox in the shipped build. It also claims
+`x-scheme-handler/http`, `x-scheme-handler/https` and `text/html`, so a desktop
+can offer Flint for a link instead of only launching it by name — and that link
+is opened by the first normal window, including when Flint is already running.
+
+The packaged binary has Electron's fuses set (`build.electronFuses`):
+`ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` and `--inspect` are all refused, the
+cookie store is encrypted with the OS keychain, and the app loads only from an
+`app.asar` whose integrity Electron checks on macOS and Windows. Cookie
+encryption is one-way — a build with the fuse off cannot read a profile the
+fused build wrote — which is why it is set in the packaged configuration and
+not toggled per release.
 
 Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml),
 which builds all three platforms and publishes to GitHub Releases — that release is
@@ -417,6 +464,9 @@ corporate networks); `FLINT_DNS_MODE=off` disables it entirely.
   `*.mozilla.org` host), and their signature is **not** verified: the package is
   trusted on the strength of where it came from or of the confirm dialog for a
   file you chose. Treat an `.xpi` from anywhere else like an executable.
+- Clearing cookies and site data also clears the storage installed add-ons
+  keep, because Chromium clears both in one call. Bookmarks, downloads and the
+  saved session are untouched; history has an action of its own.
 - Add-ons are Firefox packages running on Chromium, not Firefox itself. An add-on
   that depends on `browser.*`-only APIs can install, load and then fail at
   runtime; the add-ons page says so and lists what had to be rewritten. There is

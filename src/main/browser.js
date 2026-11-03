@@ -20,12 +20,14 @@ const {
   dialog,
   ipcMain,
   nativeTheme,
+  screen,
   session,
   shell,
 } = require('electron');
 
 const brand = require('./brand');
 const { AddonManager, isAddonPackageUrl } = require('./addons');
+const { credentialsFrom, describeAuth } = require('./auth');
 const { installBlocker, registerBlockedSink } = require('./blocker');
 const { removeIfExecutable } = require('./downloads');
 const { FaviconCache } = require('./favicons');
@@ -44,6 +46,8 @@ const {
   isWebUrl,
   normalizeDownloadName,
   resolveAddressInput,
+  searchUrl,
+  urlFromArgs,
 } = require('./policy');
 const { hardenSession, secureWebPreferences } = require('./security');
 const { attachShortcuts } = require('./shortcuts');
@@ -525,6 +529,27 @@ function changeSetting(name, value) {
 
 nativeTheme.on('updated', () => refreshTheme());
 
+/**
+ * Where the last window was, if that place is still on a screen.
+ *
+ * Restoring an exact rectangle after a monitor was unplugged would put the
+ * window where nobody can click it, so the position is kept only when a display
+ * still overlaps it enough to take hold of the title bar; otherwise just the
+ * size is restored and the platform picks a place.
+ */
+function rememberedPlacement(bounds) {
+  if (!bounds) return {};
+  const onScreen = screen.getAllDisplays().some(({ workArea }) => {
+    const overlapX =
+      Math.min(bounds.x + bounds.width, workArea.x + workArea.width) - Math.max(bounds.x, workArea.x);
+    const overlapY =
+      Math.min(bounds.y + bounds.height, workArea.y + workArea.height) - Math.max(bounds.y, workArea.y);
+    return overlapX >= 160 && overlapY >= 80;
+  });
+  const size = { width: bounds.width, height: bounds.height };
+  return onScreen ? { x: bounds.x, y: bounds.y, ...size } : size;
+}
+
 async function createBrowserWindow({ show = true, isPrivate = false, restore = null } = {}) {
   const store = getStore();
   // Only the first normal window is offered the saved session; a second window
@@ -548,9 +573,15 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
   // Nothing about a private window's icons is written to the profile.
   const favicons = isPrivate ? new FaviconCache() : getFavicons();
 
+  // The window that picks up the last session also picks up where it was left.
+  // A second window is placed by the platform, not on top of the first one.
+  const remembered = wantsRestore && !isPrivate ? store.windowBounds() : null;
+  const placement = rememberedPlacement(remembered);
+
   const win = new BaseWindow({
     width: 1280,
     height: 860,
+    ...placement,
     minWidth: 720,
     minHeight: 480,
     show: false,
@@ -731,6 +762,61 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     else if (!win.isDestroyed()) send('chrome:permission', null);
   }
 
+  // ------------------------------------------------------------ HTTP auth
+
+  /** The one sign-in prompt this window may be showing. */
+  let shownAuthPrompt = null;
+  let authSeq = 0;
+
+  /**
+   * Ask for a login, in the chrome.
+   *
+   * Chromium delivers a 401 here and waits: the answer decides whether the
+   * request is retried with credentials or cancelled. The page never sees the
+   * prompt, and its script never sees the password. A second 401 arriving while
+   * the bar is up is the same page being told "not yet" — it is cancelled rather
+   * than stacking a second question on top of the first.
+   */
+  const askCredentials = ({ webContents, details, authInfo }) =>
+    new Promise((resolve) => {
+      const url = details?.url || webContents?.getURL?.() || '';
+      const prompt = describeAuth({ url, authInfo });
+      if (!prompt || shownAuthPrompt || win.isDestroyed() || webContents?.isDestroyed?.()) {
+        resolve(null);
+        return;
+      }
+
+      const request = { id: `a${++authSeq}`, webContents, resolve };
+      // The tab can be closed while the question is on screen: nobody is left
+      // to answer it, so it resolves as a cancel instead of leaking a promise
+      // and leaving the bar up for a page that no longer exists.
+      const giveUp = () => answerAuth(request.id, { cancel: true });
+      webContents.once('destroyed', giveUp);
+      request.detach = () => webContents.removeListener('destroyed', giveUp);
+
+      shownAuthPrompt = request;
+      send('chrome:auth', { id: request.id, ...prompt });
+      win.focus();
+      chrome.focus();
+    });
+
+  /** Settle the prompt: `payload` is the typed pair, or `{ cancel: true }`. */
+  function answerAuth(id, payload) {
+    const request = shownAuthPrompt;
+    if (!request || request.id !== id) return;
+    shownAuthPrompt = null;
+    request.detach();
+    send('chrome:auth', null);
+
+    const credentials = credentialsFrom(payload);
+    const alive = request.webContents && !request.webContents.isDestroyed();
+    request.resolve(credentials && alive ? credentials : null);
+
+    // The question was asked about a page the user was looking at, so typing
+    // belongs back in that page — unless they moved to another tab meanwhile.
+    if (alive && tabs.contents === request.webContents) request.webContents.focus();
+  }
+
   const printPage = () => {
     const wc = tabs.contents;
     if (!wc || wc.isDestroyed()) return;
@@ -800,17 +886,28 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
      * the keystroke when focus is inside page content.
      */
     dismiss: () => {
-      // Escape answers an open permission prompt first: it is a question, and
-      // "no" is the safe answer to a question you dismiss.
+      // Escape answers an open prompt first: it is a question, and "no" is the
+      // safe answer to a question you dismiss. That has to include the sign-in
+      // bar, which may be on screen with focus in the page rather than in it.
       if (shownPermission) answerPermission(shownPermission.id, 'block');
+      else if (shownAuthPrompt) answerAuth(shownAuthPrompt.id, { cancel: true });
       else if (tabs.findState.open) tabs.stopFind();
+      // Fullscreen is a place you can get stuck in without a menu bar, so Escape
+      // leaves it once there is no prompt or bar left to answer.
+      else if (win.isFullScreen()) win.setFullScreen(false);
       else tabs.stop();
     },
     zoomIn: () => tabs.zoomBy(1),
     zoomOut: () => tabs.zoomBy(-1),
     zoomReset: () => tabs.resetZoom(),
+    fullscreen: () => {
+      if (!win.isDestroyed()) win.setFullScreen(!win.isFullScreen());
+    },
     bookmark: toggleBookmark,
     history: () => openInternal('history'),
+    // The clearing itself is a form on the settings page, so this only takes the
+    // user to the right card; no keystroke can wipe cookies on its own.
+    clearData: () => openInternal('settings', { data: '1' }),
     bookmarks: () => openInternal('bookmarks'),
     addons: () => openInternal('addons'),
     downloads: () => send('chrome:toggle-downloads'),
@@ -885,6 +982,10 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     onAddressFocus: focusAddress,
     onClosed: (entry) => recordClosedTab(entry, { isPrivate, windowId }),
     isPhishing: (url) => phishingEntryFor(url),
+    onSearchSelection: (text) => {
+      const chosen = store.settings();
+      return searchUrl(text.slice(0, 200), chosen.searchEngine, chosen.searchTemplate);
+    },
   });
 
   attachShortcuts(chrome, actions);
@@ -996,6 +1097,18 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
           ['allow-once', 'allow-site', 'block'].includes(payload.answer)
         ) {
           answerPermission(payload.id, payload.answer);
+        }
+        break;
+      case 'toggle-mute':
+        if (Number.isInteger(payload.id)) tabs.toggleMute(payload.id);
+        break;
+      case 'auth-answer':
+        if (typeof payload.id === 'string' && payload.id) {
+          answerAuth(payload.id, {
+            username: payload.username,
+            password: payload.password,
+            cancel: payload.cancel,
+          });
         }
         break;
       case 'reopen-closed':
@@ -1134,9 +1247,43 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
 
   // ---- window lifecycle -----------------------------------------------------
 
-  win.on('resize', layout);
+  // Dragging a window fires `resize` and `move` continuously, so the write is
+  // debounced and only happens when the rectangle really changed. A private
+  // window leaves no trace, and a fullscreen one says nothing about the window
+  // someone chose, so it is left alone.
+  let geometryTimer = 0;
+  const saveGeometry = () => {
+    if (isPrivate || win.isDestroyed() || win.isFullScreen()) return;
+    // `getNormalBounds` is the rectangle the window would return to, so a
+    // maximized window still contributes a useful size, and the flag says to
+    // open it maximized again.
+    store.saveWindowBounds({ ...win.getNormalBounds(), maximized: win.isMaximized() });
+  };
+  const rememberGeometry = () => {
+    geometryTimer = 0;
+    saveGeometry();
+  };
+  const scheduleGeometry = () => {
+    if (isPrivate) return;
+    clearTimeout(geometryTimer);
+    geometryTimer = setTimeout(rememberGeometry, 400);
+    geometryTimer.unref?.();
+  };
+
+  win.on('resize', () => {
+    layout();
+    scheduleGeometry();
+  });
+  win.on('move', scheduleGeometry);
+  // Leaving fullscreen changes the content size on platforms that do not report
+  // it as a resize.
+  win.on('enter-full-screen', layout);
+  win.on('leave-full-screen', layout);
   win.on('close', () => {
     clearTimeout(sessionTimer);
+    clearTimeout(geometryTimer);
+    // Read the rectangle now: once `closed` fires there is nothing to ask.
+    saveGeometry();
     persistSession();
   });
   win.on('closed', () => {
@@ -1149,6 +1296,12 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     }
     shownPermission = null;
     permissionQueue.length = 0;
+    // Same for a login: a window that is gone can neither show nor answer it.
+    if (shownAuthPrompt) {
+      shownAuthPrompt.detach();
+      shownAuthPrompt.resolve(null);
+      shownAuthPrompt = null;
+    }
     tabs.destroy();
     if (isPrivate) {
       forgetClosedTabs(windowId);
@@ -1191,6 +1344,9 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     }
   }
   layout();
+  // Maximized is a state the window has to be asked for; the rectangle alone
+  // would only make it look like a maximized window without being one.
+  if (remembered?.maximized) win.maximize();
 
   return {
     window: win,
@@ -1201,6 +1357,11 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     session: tabSession,
     isPrivate,
     windowId,
+    /** True when this window's tabs own that WebContents. */
+    ownsContents: (contents) =>
+      Boolean(contents) && tabs.tabs.some((tab) => tab.view?.webContents === contents),
+    /** The sign-in prompt for one of this window's pages. */
+    askCredentials,
   };
 }
 
@@ -1210,6 +1371,31 @@ async function openWindow(options = {}) {
   created.window.on('closed', () => openWindows.delete(created));
   startSleeper();
   return created;
+}
+
+/**
+ * Open the address the binary was launched with.
+ *
+ * The desktop entry passes a link as `%U`, and a running browser is handed one
+ * through `second-instance`; both arrive here. Nothing else on the command line
+ * is a candidate (see policy.urlFromArgs), so `--dev` and the app path are not
+ * mistaken for a page. A normal window is preferred over a private one, because
+ * a link opened from another application is not a request for a private window.
+ */
+function openFromCommandLine(argv = []) {
+  const url = urlFromArgs(argv);
+  if (!url) return false;
+
+  const windows = [...openWindows];
+  const target = windows.find((created) => !created.isPrivate) ?? windows[0];
+  if (!target) return false;
+
+  target.tabs.navigate(url);
+  if (!target.window.isDestroyed()) {
+    if (target.window.isMinimized()) target.window.restore();
+    target.window.focus();
+  }
+  return true;
 }
 
 /** "Page — Flint", without repeating the brand on our own pages. */
@@ -1228,6 +1414,36 @@ function broadcast(channel, payload) {
 
 function windowCount() {
   return BaseWindow.getAllWindows().length;
+}
+
+/**
+ * A page wants HTTP credentials.
+ *
+ * Electron cancels every authentication nothing answers, so an unhandled 401 is
+ * a router, NAS or intranet site that can be reached but never logged into. The
+ * default is stopped unconditionally and the window that owns the page asks;
+ * answering `callback()` with nothing is the cancel path.
+ */
+async function handleAuthentication(event, webContents, details, authInfo, callback) {
+  event.preventDefault();
+
+  for (const created of openWindows) {
+    if (!created.ownsContents?.(webContents)) continue;
+
+    let credentials = null;
+    try {
+      credentials = await created.askCredentials({ webContents, details, authInfo });
+    } catch (error) {
+      console.warn(`[${brand.slug}] sign-in prompt failed:`, error);
+    }
+
+    if (credentials) callback(credentials.username, credentials.password);
+    else callback();
+    return;
+  }
+
+  // Nothing in this process is showing that page, so there is nothing to ask.
+  callback();
 }
 
 function focusExistingWindow() {
@@ -1366,6 +1582,10 @@ function uniquePath(directory, name) {
   return candidate;
 }
 
+// Registered here, not in index.js, so the e2e harness — which boots this module
+// without the entry point — goes through the same handler the app does.
+app.on('login', handleAuthentication);
+
 module.exports = {
   applySettings,
   broadcast,
@@ -1375,6 +1595,8 @@ module.exports = {
   focusExistingWindow,
   getAddonManager,
   getStore,
+  handleAuthentication,
+  openFromCommandLine,
   openWindow,
   refreshTheme,
   setAddonConfirm,

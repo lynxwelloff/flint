@@ -353,6 +353,25 @@ function resolveAddressInput(raw, { engine = DEFAULT_SEARCH_ENGINE, template = '
   return search(input);
 }
 
+/**
+ * The address in a command line, if there is one.
+ *
+ * A desktop entry for a browser is launched with the link as an argument, so
+ * `flint https://example.com/` and a click on "open with Flint" have to land on
+ * that page. Only an http(s) address or an internal page qualifies: the app
+ * path, `--dev` and the switches a launcher may add are ignored rather than
+ * navigated to.
+ */
+function urlFromArgs(args = []) {
+  for (const arg of args) {
+    const value = String(arg ?? '').trim();
+    if (!value || value.startsWith('-')) continue;
+    if (isWebUrl(value)) return value;
+    if (parseInternalUrl(value)) return value;
+  }
+  return '';
+}
+
 /** Compact form for the address bar. */
 function displayUrl(value) {
   if (!value || typeof value !== 'string') return '';
@@ -475,4 +494,5 @@ module.exports = {
   isSearchTemplate,
   searchUrl,
   stepZoom,
+  urlFromArgs,
 };

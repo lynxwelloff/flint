@@ -32,6 +32,14 @@
     "productName": "Flint",
     "artifactName": "Flint-${version}-${os}-${arch}.${ext}",
     "asar": true,
+    "electronFuses": {
+      "runAsNode": false,
+      "enableCookieEncryption": true,
+      "enableNodeOptionsEnvironmentVariable": false,
+      "enableNodeCliInspectArguments": false,
+      "enableEmbeddedAsarIntegrityValidation": true,
+      "onlyLoadAppFromAsar": true
+    },
     "directories": {
       "output": "dist",
       "buildResources": "build"
@@ -48,6 +56,11 @@
       ],
       "category": "Network",
       "icon": "build/icon.png",
+      "mimeTypes": [
+        "x-scheme-handler/http",
+        "x-scheme-handler/https",
+        "text/html"
+      ],
       "executableArgs": [],
       "syncDesktopName": true,
       "synopsis": "Fast, security-hardened web browser"
