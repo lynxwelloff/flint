@@ -69,6 +69,93 @@ apps and can be made the default browser. The entry starts the file by its
 absolute path, so run `--install` again from the new place if you move or rename
 it. Running the AppImage without the flag still works and writes nothing.
 
+### Arch Linux and Arch-based distributions
+
+Flint has no pacman package and no AUR recipe yet. The AppImage is the supported
+install on Arch Linux and the distributions built on it — Omarchy, EndeavourOS,
+CachyOS, Manjaro, Garuda Linux and the rest. It is the same x86_64 build as the
+other Linux downloads and needs no compilation.
+
+#### Install the AppImage
+
+Download `Flint-<version>-linux-x86_64.AppImage` from the
+[releases page](https://github.com/lynxwelloff/flint/releases), then:
+
+```bash
+sudo pacman -S --needed fuse2 gtk3 xdg-utils
+mkdir -p ~/Applications
+mv Flint-<version>-linux-x86_64.AppImage ~/Applications/  # from the download directory
+chmod +x ~/Applications/Flint-<version>-linux-x86_64.AppImage
+~/Applications/Flint-<version>-linux-x86_64.AppImage --install
+```
+
+The `--install` step writes `flint.desktop` and its icon into `~/.local/share/`,
+so Flint appears in the Omarchy launcher and can be made the default browser.
+Launch it from the menu, or with:
+
+```bash
+gtk-launch flint
+```
+
+The entry points at the file's absolute path, so run `--install` again if you
+move or rename the AppImage. Arch enables unprivileged user namespaces, so the
+sandbox works without `--no-sandbox`.
+
+To remove the integration and the file:
+
+```bash
+rm -f ~/.local/share/applications/flint.desktop \
+      ~/.local/share/icons/hicolor/512x512/apps/flint.png \
+      ~/Applications/Flint-<version>-linux-x86_64.AppImage
+update-desktop-database ~/.local/share/applications 2>/dev/null || true
+```
+
+Your profile at `~/.config/Flint` is not touched; delete it separately if you
+want a clean start. The AppImage does not self-update until a published release
+feed exists, and it is not updated by `pacman -Syu`.
+
+`fuse2`, not `fuse3`, is what the AppImage runtime needs. If it reports that
+`libfuse.so.2` is missing, install `fuse2` rather than running the browser as
+root. Omarchy ships it already.
+
+#### Build from source
+
+Install Node and the Electron runtime libraries:
+
+```bash
+sudo pacman -S --needed nodejs npm gtk3 nss libxss libxtst at-spi2-core \
+  libsecret libnotify libcups alsa-lib xdg-utils
+```
+
+Then, from a checkout of this repository:
+
+```bash
+npm ci
+npm start
+```
+
+`npm run dist` builds the Linux packages, but the rpm target additionally needs
+`rpm-tools`; naming only the AppImage avoids that:
+
+```bash
+npx electron-builder --linux AppImage
+```
+
+There is no official `flint` package in the Arch repositories or the AUR as of
+this writing, and converting the `.deb` with `debtap` is not a supported
+install. A local PKGBUILD is the route to a `pacman`-managed Flint.
+
+**macOS** — open the dmg and drag Flint into Applications. The dmg is arm64
+only, so an Intel Mac has no build here.
+
+**Windows** — run the installer. It installs for the current user and lets you
+choose the folder rather than requiring an administrator.
+
+If a build is unsigned, macOS Gatekeeper and Windows SmartScreen will warn on
+first launch. The release notes say which builds are affected and the exact
+click-through to use; everything else on this page assumes the warning has been
+handled the way your platform documents it.
+
 ### From source
 
 | Requirement | |
@@ -368,7 +455,7 @@ which inflates them about equally and is not representative of real hardware.
 
 ```bash
 npm run lint      # every source and test file parses
-npm test          # 182 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, source rules
+npm test          # 200 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository, source rules
 npm run test:e2e  # 310 checks against the real browser (needs Xvfb/Linux)
 ```
 
@@ -416,7 +503,10 @@ welcome page happen once) and the visit journal (an append that leaves the list
 alone, replay order across a restart, a line cut short by a crash costing only
 its own visit, a removed page staying removed, and the fold that keeps the
 journal bounded), the suggestion ranker (host beats title, a bookmark above a
-visit, one row per page, no internal or `data:` pages, the cap) and the phishing
+visit, one row per page, no internal or `data:` pages, the cap), the package
+repository builder (ar/tar parsing in gzip, xz and zstd, per-architecture
+indexes, a `Release` whose checksums match the pool, an unsigned tree said to be
+unsigned, and the gpg calls that sign one) and the phishing
 list (hosts-file, adblock and bare-domain formats, subdomain matching without
 matching the parent, case and trailing dots, the cached list used without a
 network call, a stale cache refreshed and rewritten, a failed refresh keeping
@@ -525,6 +615,25 @@ cookie store is encrypted with the OS keychain, and the app loads only from an
 encryption is one-way — a build with the fuse off cannot read a profile the
 fused build wrote — which is why it is set in the packaged configuration and
 not toggled per release.
+
+`npm run repo` turns a directory of built packages into the static apt and dnf
+repositories a package manager can point at:
+
+```bash
+npm run repo -- --artifacts dist --out repo --url https://example.com/flint
+```
+
+It writes `repo/apt/dists/stable/…` with one `Packages` index per architecture
+and `repo/rpm/repodata/…` beside a copy of each rpm, plus `flint.asc` when
+`FLINT_REPO_KEY` holds an armored private key (and `FLINT_REPO_PASSPHRASE` its
+passphrase). Without a key the tree is built unsigned and the log says so. The
+output is plain files: publish `repo/` anywhere static, then use
+`deb [signed-by=…] <url>/apt stable main` and `baseurl=<url>/rpm/`.
+`createrepo_c` builds the rpm metadata and `xz` unpacks the `.deb` control
+archives electron-builder writes. The tag workflow runs the same script over the
+release's own packages and deploys the tree to GitHub Pages when
+`FLINT_REPO_KEY` is set; with no key it publishes no repository rather than an
+unsigned one.
 
 Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml),
 which builds all three platforms and publishes to GitHub Releases — that release is

@@ -1,7 +1,7 @@
 {
   "name": "flint",
   "productName": "Flint",
-  "version": "0.4.0",
+  "version": "1.0.0",
   "description": "A fast, security-hardened web browser.",
   "license": "MIT",
   "author": {
@@ -21,7 +21,8 @@
     "test": "node --test test/unit/*.test.cjs",
     "test:e2e": "xvfb-run -a electron test/e2e.cjs",
     "dist": "electron-builder --linux",
-    "dist:dir": "electron-builder --dir"
+    "dist:dir": "electron-builder --dir",
+    "repo": "node scripts/build-repo.cjs"
   },
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.20.3",
