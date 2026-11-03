@@ -11,8 +11,35 @@ app.enableSandbox();
 // Do not leak local/private IP addresses through WebRTC ICE candidates.
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'default_public_interface_only');
 
+/**
+ * `--install` is the AppImage's missing install step: write the desktop entry
+ * and icon the format does not add, then exit without a window. It runs before
+ * the single-instance lock so it also works while Flint is already open.
+ */
+function installDesktopEntry() {
+  app.whenReady().then(() => {
+    const { installAppImage } = require('./desktop-entry');
+    const written = installAppImage({
+      appImagePath: process.env.APPIMAGE ?? '',
+      appDir: process.env.APPDIR ?? '',
+    });
+    if (!written) {
+      console.error(
+        `[${brand.slug}] --install is for the AppImage only; a .deb or .rpm already adds this entry.`,
+      );
+      app.exit(1);
+      return;
+    }
+    console.log(`[${brand.slug}] wrote ${written.entryPath}`);
+    console.log(`[${brand.slug}] run it again if the AppImage moves; make it the default from the menu.`);
+    app.exit(0);
+  });
+}
+
 // Flint is a single-instance application; new windows are created in-process.
-if (!app.requestSingleInstanceLock()) {
+if (process.argv.includes('--install')) {
+  installDesktopEntry();
+} else if (!app.requestSingleInstanceLock()) {
   app.quit();
 } else {
   // The internal page scheme must be registered before `ready`.

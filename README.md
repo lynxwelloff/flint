@@ -58,8 +58,16 @@ replaces in place.
 
 ```bash
 chmod +x Flint-<version>-linux-x86_64.AppImage
+./Flint-<version>-linux-x86_64.AppImage --install  # menu entry, links, default browser
 ./Flint-<version>-linux-x86_64.AppImage
 ```
+
+`--install` is the step the format does not do for you: it writes `flint.desktop`
+and its icon into `~/.local/share/` (no root, and no copy of the browser), so the
+AppImage appears in the applications menu, receives http/https links from other
+apps and can be made the default browser. The entry starts the file by its
+absolute path, so run `--install` again from the new place if you move or rename
+it. Running the AppImage without the flag still works and writes nothing.
 
 ### From source
 
@@ -360,7 +368,7 @@ which inflates them about equally and is not representative of real hardware.
 
 ```bash
 npm run lint      # every source and test file parses
-npm test          # 175 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, source rules
+npm test          # 182 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, source rules
 npm run test:e2e  # 310 checks against the real browser (needs Xvfb/Linux)
 ```
 
@@ -386,7 +394,11 @@ store's own cap), the default-browser check (which desktop entry counts as Flint
 what a `xdg-settings` answer means, the mime-handler fallback, a desktop that
 refuses the change reported as a refusal, an unpackaged build refusing to name an
 entry it does not install, and macOS/Windows reading Electron's handler
-registration), the
+registration), the AppImage desktop entry (an `Exec` line that quotes spaces and
+quotes, the icon written beside it, a second install replacing the first rather
+than adding one, a missing icon still leaving a usable entry, a desktop without
+`update-desktop-database` not failing the install, and a non-AppImage writing
+nothing at all), the
 zoom step sequence, download-name handling and content sniffing, the recently closed
 store (validating addresses, trails and view state, and rejecting malformed
 entries), the tab-sleeping policy (which tabs are eligible, oldest first, the
