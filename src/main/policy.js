@@ -32,6 +32,9 @@ const INTERNAL_PAGES = new Set([
   // address bar keeps the address, so the user can see what they were about to
   // open and still choose to go there.
   'blocked',
+  // The first run's page: the two questions worth asking once — the bookmarks
+  // kept elsewhere, and whether links from other apps should come here.
+  'welcome',
 ]);
 
 /**

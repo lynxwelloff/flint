@@ -35,6 +35,7 @@ function attachShortcuts(webContents, actions) {
     // Ctrl+9 is "last tab" in every Chromium browser, not "the ninth tab".
     else if (mod && !input.alt && /^[1-9]$/.test(key))
       actions.selectIndex(key === '9' ? -1 : Number(key) - 1);
+    else if (input.alt && lower === 'e') actions.menu?.();
     else if (mod && lower === 'l') actions.focusAddress();
     else if (mod && lower === 'f') actions.find();
     else if (mod && (key === '=' || key === '+')) actions.zoomIn?.();

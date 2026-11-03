@@ -39,6 +39,13 @@ const downloadsDot = document.getElementById('downloads-dot');
 const downloadsPanel = document.getElementById('downloads-panel');
 const downloadsList = document.getElementById('downloads-list');
 const downloadsTotal = document.getElementById('downloads-total');
+const menuButton = document.getElementById('menu');
+const menuPanel = document.getElementById('menu-panel');
+const menuZoomValue = document.getElementById('menu-zoom-value');
+const defaultbar = document.getElementById('defaultbar');
+const defaultQuestion = document.getElementById('default-question');
+const defaultNotNow = document.getElementById('default-not-now');
+const defaultSet = document.getElementById('default-set');
 const closedButton = document.getElementById('closed');
 const closedPanel = document.getElementById('closed-panel');
 const closedList = document.getElementById('closed-list');
@@ -66,6 +73,7 @@ let toastTimeout = null;
 let panelOpen = false;
 let downloadsOpen = false;
 let closedOpen = false;
+let menuOpen = false;
 let findOpen = false;
 let downloads = [];
 let closedTabs = [];
@@ -338,6 +346,10 @@ function renderToolbar() {
   renderDownloadsButton();
   renderClosedButton();
 
+  // The menu carries the zoom controls, so it shows the same number the chip
+  // does — one setting, two places to see it.
+  if (menuZoomValue) menuZoomValue.textContent = `${Math.round(zoom * 100)}%`;
+
   const blocked = active?.blocked ?? 0;
   shieldButton.hidden = blocked === 0 && !panelOpen;
   shieldCount.textContent = String(blocked);
@@ -407,6 +419,107 @@ document.addEventListener('click', (event) => {
   if (closedOpen && !closedPanel.contains(event.target) && !closedButton.contains(event.target)) {
     setClosedOpen(false);
   }
+  if (menuOpen && !menuPanel.contains(event.target) && !menuButton.contains(event.target)) {
+    setMenuOpen(false);
+  }
+});
+
+// ---------- browser menu ----------
+
+/**
+ * One place to reach everything, so nothing depends on knowing a keystroke.
+ *
+ * The rows are described in index.html and dispatched here by name: no command
+ * travels as a string into the bridge, and the bridge still only knows the
+ * fixed verbs in preload/chrome.js.
+ */
+const MENU_COMMANDS = {
+  'new-tab': () => api.newTab(),
+  'new-private-window': () => api.newPrivateWindow(),
+  history: () => api.openHistory(),
+  bookmarks: () => api.openBookmarks(),
+  downloads: () => api.toggleDownloads(),
+  find: () => api.openFind(),
+  'zoom-in': () => api.zoomIn(),
+  'zoom-out': () => api.zoomOut(),
+  'zoom-reset': () => api.zoomReset(),
+  fullscreen: () => api.fullscreen(),
+  print: () => api.print(),
+  'print-pdf': () => api.printToPdf(),
+  'clear-data': () => api.openClearData(),
+  'set-default': () => api.setDefaultBrowser(),
+  addons: () => api.openAddons(),
+  settings: () => api.openSettings(),
+};
+
+function setMenuOpen(open) {
+  menuOpen = open;
+  menuPanel.hidden = !open;
+  menuButton.setAttribute('aria-expanded', String(open));
+  menuButton.classList.toggle('open', open);
+  // The main process arbitrates Escape, so it has to know an overlay is up.
+  api.setMenuState(open);
+  if (open) {
+    if (panelOpen) setPanelOpen(false);
+    if (downloadsOpen) setDownloadsOpen(false);
+    if (closedOpen) setClosedOpen(false);
+    renderToolbar();
+  }
+}
+
+menuButton.addEventListener('click', (event) => {
+  event.stopPropagation();
+  setMenuOpen(!menuOpen);
+});
+
+menuPanel.addEventListener('click', (event) => {
+  const row = event.target.closest?.('button[data-cmd]');
+  if (!row) return;
+  const run = MENU_COMMANDS[row.dataset.cmd];
+  // Zoom rows stay open: adjusting the zoom twice is the normal case, and the
+  // panel closes itself when the user is done with it.
+  if (!row.dataset.cmd.startsWith('zoom-')) setMenuOpen(false);
+  run?.();
+});
+
+// Escape reaches this document as well as the main process, so the menu closes
+// here too: whichever arrives first, the panel is down and focus is back on the
+// button that opened it.
+document.addEventListener('keydown', (event) => {
+  if (!menuOpen || event.key !== 'Escape') return;
+  event.preventDefault();
+  setMenuOpen(false);
+  menuButton.focus();
+});
+
+api.onToggleMenu(() => setMenuOpen(!menuOpen));
+api.onCloseMenu(() => setMenuOpen(false));
+
+// ---------- default browser ----------
+
+/**
+ * The one-time "make Flint your default browser" bar.
+ *
+ * Either answer hides it immediately and tells the main process, which writes
+ * the answer into the profile so the question is not asked again.
+ */
+api.onDefaultPrompt((payload) => {
+  const asking = Boolean(payload);
+  if (asking && typeof payload.name === 'string') {
+    defaultQuestion.textContent = `Make ${payload.name} your default browser?`;
+  }
+  defaultbar.hidden = !asking;
+});
+
+defaultNotNow.addEventListener('click', () => {
+  defaultbar.hidden = true;
+  api.dismissDefaultPrompt();
+});
+
+defaultSet.addEventListener('click', () => {
+  // Immediate feedback: the platform's answer arrives as a toast.
+  defaultbar.hidden = true;
+  api.setDefaultBrowser();
 });
 
 // ---------- downloads ----------

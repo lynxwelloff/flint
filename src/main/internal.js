@@ -20,8 +20,10 @@
  */
 
 const crypto = require('node:crypto');
+const fs = require('node:fs');
 const { dialog, protocol } = require('electron');
 
+const { parseBookmarksHtml } = require('./bookmarks');
 const brand = require('./brand');
 const { DENSITIES, DNS_MODES, HTTPS_MODES, SLEEP_MINUTES } = require('./settings');
 const { ACCENTS, accentHue, accentTokens, SURFACES } = require('./theme');
@@ -379,6 +381,12 @@ const STYLE = `
   .cards a:hover { border-color: var(--accent-border); transform: translateY(-1px); }
   .cards strong { display: block; font-size: 13.5px; margin-bottom: 3px; }
   .cards span { color: var(--muted); font-size: 12px; }
+  /* A welcome card: the surface of the cards grid, with room for an action
+     rather than being one big link. */
+  .cards > .card { margin: 0; padding: 16px; }
+  .cards .card p { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
+  .cards .card .notice { margin: 0 0 12px; }
+  .cards .card .pick-hint { margin: 10px 0 0; }
 
   kbd, code {
     padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px;
@@ -490,7 +498,7 @@ const SETTINGS_SCRIPT = `
 })();
 `;
 
-function newTabPage({ accent, settings }) {
+function newTabPage({ accent, settings, bookmarkCount = 0 }) {
   const showCards = settings?.newTabCards !== false;
   const showTips = settings?.newTabTips !== false;
   const cards = showCards
@@ -501,6 +509,17 @@ function newTabPage({ accent, settings }) {
       <a href="${escapeHtml(internalUrl('settings'))}"><strong>Settings</strong><span>Theme, accent, search engine and DNS</span></a>
     </div>`
     : '';
+  // A browser with nothing in it is a browser people try once, so the empty
+  // state says where the bookmarks can come from and opens the picker in one
+  // click. It goes away as soon as there is something kept.
+  const importNote =
+    bookmarkCount === 0
+      ? `<p class="footnote">Coming from another browser? ${actionForm(
+          'bookmarks',
+          { import: '1' },
+          'Import your bookmarks',
+        )}</p>`
+      : '';
   const tips = showTips
     ? `<p class="footnote">
       Type a URL or a search above, or press <kbd>Ctrl</kbd>+<kbd>L</kbd> to jump to the address bar.
@@ -516,14 +535,110 @@ function newTabPage({ accent, settings }) {
       <h1>${escapeHtml(brand.name)}</h1>
       <p>${escapeHtml(brand.tagline)}</p>
     </div>
-    ${cards}${tips}`;
+    ${cards}${importNote}${tips}`;
   return layout({ title: brand.name, body, section: 'newtab', accent });
+}
+
+/**
+ * The two things a first run is actually about: the pages kept elsewhere, and
+ * whether links from other apps should come here.
+ *
+ * It is a page rather than a wizard because both answers are optional and can be
+ * had later from the menu or Settings; `Start browsing` is a plain link, so the
+ * welcome costs nobody a click it did not offer.
+ */
+function welcomePage({ store, params, accent, defaultStatus }) {
+  const bookmarks = store.listBookmarks('').length;
+  const imported = params.get('imported');
+  const skipped = Number(params.get('skipped')) || 0;
+  const asked = params.get('default');
+
+  const bookmarkNotice =
+    params.get('error') === '1'
+      ? '<p class="notice error" role="status">That file could not be read as a bookmarks export.</p>'
+      : imported !== null
+        ? `<p class="notice ok" role="status">Imported ${escapeHtml(imported)} bookmark${
+            imported === '1' ? '' : 's'
+          }${skipped > 0 ? `, skipped ${escapeHtml(String(skipped))} already kept` : ''}.</p>`
+        : '';
+
+  const defaultNotice =
+    asked === 'ok'
+      ? `<p class="notice ok" role="status">${escapeHtml(
+          brand.name,
+        )} is now your default browser.</p>`
+      : asked === 'refused'
+        ? '<p class="notice error" role="status">Your system did not take the change — pick Flint as the default browser in its settings.</p>'
+        : '';
+
+  const defaultCard = defaultStatus?.isDefault
+    ? `<strong>Default browser</strong>
+       <p>Links from other apps already open in ${escapeHtml(brand.name)}.</p>
+       <span class="pill">Default</span>`
+    : defaultStatus?.canSet
+      ? `<strong>Default browser</strong>
+         <p>Open links from mail, chat and the rest of your desktop here.</p>
+         ${defaultNotice}
+         ${actionForm('welcome', { default: '1' }, `Make ${brand.name} the default`)}`
+      : `<strong>Default browser</strong>
+         <p>Only an installed copy of ${escapeHtml(
+           brand.name,
+         )} can be the default browser; this build cannot change that.</p>`;
+
+  const body = `
+    <div class="hero">
+      ${markMarkup('welcome')}
+      <h1>Welcome to ${escapeHtml(brand.name)}</h1>
+      <p>${escapeHtml(brand.tagline)} History, bookmarks and settings stay in one
+      file on this machine, and pages get no way to reach any of them.</p>
+    </div>
+    <div class="cards">
+      <div class="card">
+        <strong>Bookmarks</strong>
+        <p>${
+          bookmarks > 0
+            ? `${bookmarks} kept on this machine.`
+            : 'Bring over the pages you kept in another browser.'
+        }</p>
+        ${bookmarkNotice}
+        ${actionForm('welcome', { import: '1' }, 'Import bookmarks…')}
+        <p class="pick-hint">Takes the <code>bookmarks.html</code> other browsers export.</p>
+      </div>
+      <div class="card">
+        ${defaultCard}
+      </div>
+    </div>
+    <p class="footnote">
+      Every setting is in <a class="action" href="${escapeHtml(
+        internalUrl('settings'),
+      )}">Settings</a>, and everything the browser can do is in the menu at the
+      right of the toolbar. <kbd>Ctrl</kbd>+<kbd>,</kbd> opens settings,
+      <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Del</kbd> clears browsing data.
+    </p>
+    <p class="footnote">
+      <a class="action" href="${escapeHtml(internalUrl('newtab'))}">Start browsing</a>
+    </p>`;
+
+  return layout({ title: `${brand.name} — Welcome`, body, section: 'welcome', accent });
 }
 
 function bookmarksPage({ store, params, nonce, accent, favicons }) {
   const query = params.get('q') ?? '';
   const bookmarks = store.listBookmarks(query);
   const total = store.listBookmarks('').length;
+
+  // An import reports what it did, in the same words the file's owner would use:
+  // how many pages arrived, and how many were already kept.
+  const imported = params.get('imported');
+  const skipped = Number(params.get('skipped')) || 0;
+  const notice =
+    params.get('error') === '1'
+      ? '<p class="notice error">That file could not be read as a bookmarks export.</p>'
+      : imported !== null
+        ? `<p class="notice ok">Imported ${escapeHtml(imported)} bookmark${
+            imported === '1' ? '' : 's'
+          }${skipped > 0 ? `, skipped ${escapeHtml(String(skipped))} already kept` : ''}.</p>`
+        : '';
 
   const rows = bookmarks
     .map((bookmark) => {
@@ -550,6 +665,11 @@ function bookmarksPage({ store, params, nonce, accent, favicons }) {
   const body = `
     <h1>Bookmarks</h1>
     <p class="sub">${total} saved on this machine. Nothing is synced anywhere.</p>
+    ${notice}
+    <div class="pick">
+      ${actionForm('bookmarks', { import: '1' }, 'Import from another browser…')}
+      <span class="pick-hint">Takes the <code>bookmarks.html</code> that Chrome, Firefox, Edge and Safari export.</span>
+    </div>
     <form class="search" method="get" action="${escapeHtml(internalUrl('bookmarks'))}">
       <input id="q" name="q" type="search" placeholder="Filter bookmarks" value="${escapeHtml(query)}" aria-label="Filter bookmarks">
     </form>
@@ -942,8 +1062,54 @@ const CLEARED_COPY = {
   failed: 'That could not be cleared completely.',
 };
 
-function settingsPage({ store, accent, version, nonce, badTemplate = false, cleared = '' }) {
+function settingsPage({
+  store,
+  accent,
+  version,
+  nonce,
+  params = new URLSearchParams(),
+  badTemplate = false,
+  cleared = '',
+  defaultStatus = null,
+}) {
   const settings = store.settings();
+  const bookmarks = store.listBookmarks('').length;
+
+  const imported = params.get('imported');
+  const skipped = Number(params.get('skipped')) || 0;
+  const asked = params.get('default');
+  const browserNotice =
+    params.get('error') === '1'
+      ? '<p class="notice error" role="status">That file could not be read as a bookmarks export.</p>'
+      : imported !== null
+        ? `<p class="notice ok" role="status">Imported ${escapeHtml(imported)} bookmark${
+            imported === '1' ? '' : 's'
+          }${skipped > 0 ? `, skipped ${escapeHtml(String(skipped))} already kept` : ''}.</p>`
+        : asked === 'ok'
+          ? `<p class="notice ok" role="status">${escapeHtml(
+              brand.name,
+            )} is now your default browser.</p>`
+          : asked === 'refused'
+            ? '<p class="notice error" role="status">Your system did not take the change — pick Flint as the default browser in its settings.</p>'
+            : '';
+
+  // What the platform says, said plainly: a build that cannot change it, a
+  // browser that already is it, and the one case with a button.
+  const defaultRow = defaultStatus?.isDefault
+    ? `<div class="kv">
+        <span class="name">Default browser<br><span class="note">Links from other apps open here</span></span>
+        <span class="pill">Default</span>
+      </div>`
+    : defaultStatus?.canSet
+      ? `<div class="kv">
+          <span class="name">Default browser<br><span class="note">Links from other apps open in your current browser</span></span>
+          ${actionForm('settings', { default: '1' }, `Make ${brand.name} the default`)}
+        </div>`
+      : `<div class="kv">
+          <span class="name">Default browser<br><span class="note">Only an installed ${
+            escapeHtml(brand.name)
+          } can be the default browser</span></span>
+        </div>`;
 
   const choice = (fields, { label, hint }, selected) =>
     actionForm(
@@ -1111,6 +1277,20 @@ function settingsPage({ store, accent, version, nonce, badTemplate = false, clea
         Tracker, ad and malware-host blocking is always on — requests are stopped before they
         leave the browser.
         <a class="action" href="${escapeHtml(internalUrl('sites'))}">Site exceptions</a>
+      </p>
+    </div>
+
+    <div class="card" id="browser">
+      <h2>Browser</h2>
+      ${defaultRow}
+      <div class="kv">
+        <span class="name">Bookmarks<br><span class="note">${bookmarks} kept on this machine</span></span>
+        ${actionForm('settings', { import: '1' }, 'Import from a file…')}
+      </div>
+      ${browserNotice}
+      <p class="footnote" style="margin-top:12px">
+        Importing takes the <code>bookmarks.html</code> that Chrome, Firefox, Edge and
+        Safari export. Pages already kept are left alone.
       </p>
     </div>
 
@@ -1326,6 +1506,45 @@ async function chooseAddonFile() {
   return chosen.canceled ? '' : ((chosen.filePaths ?? [])[0] ?? '');
 }
 
+/**
+ * Overridable native file picker for a bookmarks export — the same arrangement
+ * as the add-on picker, for the same reason.
+ */
+let bookmarksFilePicker = null;
+
+function setBookmarksFilePicker(fn) {
+  bookmarksFilePicker = fn;
+}
+
+/** Ask for an exported bookmarks file. Returns '' when the user cancels. */
+async function chooseBookmarksFile() {
+  if (bookmarksFilePicker) return (await bookmarksFilePicker()) || '';
+  const chosen = await dialog.showOpenDialog({
+    title: 'Import bookmarks',
+    buttonLabel: 'Import',
+    properties: ['openFile'],
+    filters: [{ name: 'Bookmarks', extensions: ['html', 'htm'] }],
+  });
+  return chosen.canceled ? '' : ((chosen.filePaths ?? [])[0] ?? '');
+}
+
+/** How large a file may be before it is not a bookmarks export. */
+const BOOKMARKS_FILE_LIMIT = 8 * 1024 * 1024;
+
+/**
+ * Read the chosen file, refusing one too large to be an export.
+ *
+ * A picker can be pointed at anything, and the whole file is read into memory
+ * before it is parsed, so the size is checked first rather than after.
+ */
+function readBookmarksFile(file) {
+  const { size } = fs.statSync(file);
+  if (!Number.isFinite(size) || size > BOOKMARKS_FILE_LIMIT) {
+    throw new Error('that file is too large to be a bookmarks export');
+  }
+  return fs.readFileSync(file, 'utf8');
+}
+
 /** 302 back to a clean URL after an action, so the omnibox does not keep `?theme=…`. */
 function redirect(location) {
   return new Response(null, { status: 302, headers: { location } });
@@ -1363,6 +1582,7 @@ function registerInternalPages(
     version = '',
     recentlyClosed = () => [],
     reopenClosed = () => false,
+    defaultBrowser = null,
   },
 ) {
   ses.protocol.handle(brand.scheme, async (request) => {
@@ -1384,8 +1604,66 @@ function registerInternalPages(
     const settings = store.settings();
     const accent = accentHue(settings.accent, settings.accentCustom);
 
+    /** What the platform says about being the default browser, or null. */
+    const readDefaultBrowser = async () => {
+      if (!defaultBrowser) return null;
+      try {
+        return await defaultBrowser.status();
+      } catch {
+        return null;
+      }
+    };
+
+    /** Ask the platform to make this the default browser, and say whether it did. */
+    const makeDefault = async () => {
+      if (!defaultBrowser) return false;
+      try {
+        return Boolean(await defaultBrowser.makeDefault());
+      } catch {
+        return false;
+      }
+    };
+
+    /**
+     * Import an exported bookmarks file and say what happened.
+     *
+     * `null` is a cancelled picker, which is not an error and should put no
+     * message on the page; `{ error: true }` is a file that could not be read as
+     * one. Both pages that offer an import answer with the same query string.
+     */
+    const importBookmarks = async () => {
+      const file = await chooseBookmarksFile();
+      if (!file) return null;
+      try {
+        return store.addBookmarks(parseBookmarksHtml(readBookmarksFile(file)));
+      } catch (error) {
+        console.error(`[${brand.slug}] bookmark import failed:`, error.message);
+        return { error: true };
+      }
+    };
+
+    /** The query string that reports an import back to the page that offered it. */
+    const importParams = (result) => {
+      if (!result) return {};
+      if (result.error) return { error: '1' };
+      return {
+        imported: String(result.added),
+        ...(result.skipped > 0 ? { skipped: String(result.skipped) } : {}),
+      };
+    };
+
     try {
       if (page === 'settings') {
+        // Two actions that are about the browser rather than about a setting, but
+        // belong on this page because this is where they are looked for.
+        if (form.get('default')) {
+          const done = await makeDefault();
+          return redirect(internalUrl('settings', { default: done ? 'ok' : 'refused' }));
+        }
+        if (form.get('import')) {
+          return redirect(internalUrl('settings', importParams(await importBookmarks())));
+        }
+
         const preset = form.get('accent');
         const hex = form.get('hex');
         if (preset === 'custom' || hex) {
@@ -1465,8 +1743,10 @@ function registerInternalPages(
             accent,
             version,
             nonce,
+            params,
             badTemplate: params.get('bad') === 'template',
             cleared: params.get('cleared') ?? '',
+            defaultStatus: await readDefaultBrowser(),
           }),
           nonce,
         );
@@ -1487,7 +1767,29 @@ function registerInternalPages(
         return htmlResponse(sitesPage({ store, accent }));
       }
 
-      if (page === 'newtab') return htmlResponse(newTabPage({ accent, settings }));
+      if (page === 'welcome') {
+        if (form.get('default')) {
+          const done = await makeDefault();
+          return redirect(internalUrl('welcome', { default: done ? 'ok' : 'refused' }));
+        }
+        if (form.get('import')) {
+          return redirect(internalUrl('welcome', importParams(await importBookmarks())));
+        }
+        return htmlResponse(
+          welcomePage({
+            store,
+            params,
+            accent,
+            defaultStatus: await readDefaultBrowser(),
+          }),
+        );
+      }
+
+      if (page === 'newtab') {
+        return htmlResponse(
+          newTabPage({ accent, settings, bookmarkCount: store.listBookmarks('').length }),
+        );
+      }
 
       // Rendered for a failed load. The parameters come from the tab manager, so
       // nothing here is trusted: every value is escaped, and the only links are
@@ -1518,6 +1820,18 @@ function registerInternalPages(
         );
       }
       if (page === 'bookmarks') {
+        // Importing is an action like any other: the picker is native and modal,
+        // so the file that reaches the parser is one the user chose themselves.
+        if (form.get('import')) {
+          const kept = (form.get('q') ?? '').trim();
+          return redirect(
+            internalUrl('bookmarks', {
+              ...importParams(await importBookmarks()),
+              ...(kept ? { q: kept } : {}),
+            }),
+          );
+        }
+
         const remove = form.get('remove');
         if (remove) {
           store.removeBookmark(remove);
@@ -1623,4 +1937,5 @@ module.exports = {
   registerInternalPages,
   registerInternalScheme,
   setAddonFilePicker,
+  setBookmarksFilePicker,
 };

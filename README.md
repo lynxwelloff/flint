@@ -77,7 +77,12 @@ npm run dev     # same window, with DevTools open
 
 `npm start` opens a real window with a real Chromium engine. The first launch
 creates a profile at `~/.config/Flint` (or the platform equivalent) and warms the
-filter engine; later launches reuse both.
+filter engine; later launches reuse both. It also opens a welcome page — once,
+not on every empty profile — that offers to import bookmarks and to become your
+default browser. Both answers are optional and live in the menu and Settings
+afterwards. A package install is the only build that can take the default-browser
+offer — an unpackaged checkout has no desktop entry to point your system at, so
+the welcome page says so instead of offering a button that cannot work.
 
 If `npm start` does nothing useful:
 
@@ -149,6 +154,11 @@ so it can be read and tested in one place.
 
 ## Features
 
+- **A menu** (`Alt+E`, the button at the right of the toolbar) for everything the
+  browser can do — new tab and private window, history, bookmarks, downloads,
+  find, zoom, print, fullscreen, clearing browsing data, making Flint the default
+  browser and settings — so none of it depends on knowing a keystroke. The
+  keyboard shortcuts are still there, and the menu shows them.
 - **Tabs** with per-tab blocking counters, drag-free reordering shortcuts and
   middle-click close.
 - **Omnibox** that resolves bare hosts over HTTPS first, visits bare IP addresses
@@ -167,6 +177,26 @@ so it can be read and tested in one place.
   click-to-reset chip in the toolbar while the page is zoomed.
 - **Bookmarks** (`Ctrl+D`, `flint://bookmarks`) and **history**
   (`Ctrl+H`, `flint://history`) with search, delete and clear-all.
+- **First run** opens `flint://welcome`: the two questions worth asking once —
+  the bookmarks you already have, and whether links from other apps should come
+  here — each with a button, and `Start browsing` as a plain link. It is shown
+  once per profile, recorded beside the profile's data, and never for a private
+  window.
+- **Bookmark import** from another browser: `flint://welcome`,
+  `flint://bookmarks`, the new-tab page while it is still empty, and Settings all
+  open a file picker for a `bookmarks.html` — the export Chrome, Firefox, Edge,
+  Safari and Opera all write. Folders are flattened
+  into one list, `&amp;` and other entities are decoded, and an address already
+  kept is skipped, so importing the same file twice adds nothing. Bookmarklets
+  and Firefox's `place:` smart folders are not imported: neither is a page a tab
+  may open.
+- **The default browser** is offered once on the welcome page and in a bar under
+  the toolbar rather than as a modal, and can be asked for again from the menu or
+  from Settings. It is the real setting on
+  each platform — `xdg-settings` with the `flint.desktop` entry on Linux, the
+  registered `http`/`https` handlers on macOS and Windows — and the answer is
+  reported honestly: where the system keeps the choice for itself (Windows,
+  usually) the browser says to pick Flint there instead of claiming success.
 - **Recently closed tabs**: a toolbar button (and a section on the history page)
   that reopens a tab with its back/forward trail, scroll position and filled-in
   form fields. The list is kept in the profile, so `Ctrl+Shift+T` still works
@@ -254,6 +284,7 @@ so it can be read and tested in one place.
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | Tab 1–9 / last tab | `Ctrl+1`…`Ctrl+9` / `Ctrl+9` |
 | Focus address bar | `Ctrl+L`, `F6`, `Alt+D` |
+| Menu | `Alt+E` |
 | Back / forward | `Alt+←` / `Alt+→` |
 | Reload / hard reload | `Ctrl+R` / `Ctrl+Shift+R`, `F5` |
 | Find in page | `Ctrl+F` |
@@ -274,8 +305,8 @@ On macOS `Cmd` replaces `Ctrl`.
 
 ## Internal pages
 
-`flint://newtab`, `flint://bookmarks`, `flint://history`, `flint://sites`,
-`flint://addons`, `flint://settings`, `flint://error?url=…`,
+`flint://welcome`, `flint://newtab`, `flint://bookmarks`, `flint://history`,
+`flint://sites`, `flint://addons`, `flint://settings`, `flint://error?url=…`,
 `flint://blocked?url=…` and `flint://site?site=host` are served by the main process over
 a privileged scheme. They are rendered as inert HTML with a strict response CSP,
 no preload and no bridge: the only script is a per-response nonce'd handler over
@@ -329,8 +360,8 @@ which inflates them about equally and is not representative of real hardware.
 
 ```bash
 npm run lint      # every source and test file parses
-npm test          # 159 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, source rules
-npm run test:e2e  # 275 checks against the real browser (needs Xvfb/Linux)
+npm test          # 175 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, source rules
+npm run test:e2e  # 310 checks against the real browser (needs Xvfb/Linux)
 ```
 
 All three run in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on every
@@ -347,7 +378,15 @@ prompt (the host it names, what a proxy challenge and an empty answer do, the
 caps on typed values), the context-menu description (what a link, an image,
 a field and a selection get, and that a `javascript:` link gets nothing) and the
 window rectangle kept in the profile (a value below the minimum, a hand-edited
-fraction or an absurd offset is refused rather than restored), the
+fraction or an absurd offset is refused rather than restored), the bookmark
+export parser (folders flattened, entities decoded, a `javascript:` bookmarklet
+and a Firefox `place:` smart folder refused, duplicates collapsed, the title
+cleaned and capped, a truncated link skipped and a file of 2250 links held to the
+store's own cap), the default-browser check (which desktop entry counts as Flint,
+what a `xdg-settings` answer means, the mime-handler fallback, a desktop that
+refuses the change reported as a refusal, an unpackaged build refusing to name an
+entry it does not install, and macOS/Windows reading Electron's handler
+registration), the
 zoom step sequence, download-name handling and content sniffing, the recently closed
 store (validating addresses, trails and view state, and rejecting malformed
 entries), the tab-sleeping policy (which tabs are eligible, oldest first, the
@@ -360,7 +399,8 @@ exempts, the retry-after-failure and downgrade-only-after-upgrade rules, and the
 certificate-error boundary), the download-name sanitiser (path, control and bidi
 characters), the add-on source allowlist, the bookmarks/history/exception store
 (including a hand-edited profile full of nonsense, which is validated on load
-rather than trusted) and the visit journal (an append that leaves the list
+rather than trusted, and the two first-run flags that make a question and the
+welcome page happen once) and the visit journal (an append that leaves the list
 alone, replay order across a restart, a line cut short by a crash costing only
 its own visit, a removed page staying removed, and the fold that keeps the
 journal bounded), the suggestion ranker (host beats title, a bookmark above a
@@ -424,7 +464,19 @@ arrow keys highlighting it and `Enter` opening it, `Esc` closing the list while
 keeping what was typed, a listed host (and its subdomain) being replaced by the
 warning page with the blocked address left in the address bar while an unlisted
 page still loads, a second window opened after a "restart" bringing back the
-saved tabs, one for one, on the tab that was in front, and no unhandled rejection
+saved tabs, one for one, on the tab that was in front, the menu opening from its
+button and from `Alt+E` in page content, listing every page and control and
+closing with `Esc` in the middle of a load without stopping that load, a zoom
+taken from the menu showing in it and going back to 100%, a bookmarks export imported through the page's own form with its addresses
+decoded and its bookmarklet left behind, the same file imported twice adding
+nothing and saying so, the new-tab page offering the import while empty and
+stopping once something is kept, a first run opening the welcome page instead of
+a blank tab and recording that it did (so it is not shown again, and is not
+history itself), that page refusing to offer a default-browser button the build
+cannot honour, the same page and Settings offering it once a working platform
+answer exists and reporting the outcome, the first run's bar offering to become
+the default browser, the bar coming down when answered, the answer written into
+the profile and the outcome reported in the chrome, and no unhandled rejection
 reaching the main process.
 
 ## Packaging and releases

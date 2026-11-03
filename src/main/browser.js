@@ -29,6 +29,7 @@ const brand = require('./brand');
 const { AddonManager, isAddonPackageUrl } = require('./addons');
 const { credentialsFrom, describeAuth } = require('./auth');
 const { installBlocker, registerBlockedSink } = require('./blocker');
+const { createDefaultBrowser } = require('./default-browser');
 const { removeIfExecutable } = require('./downloads');
 const { FaviconCache } = require('./favicons');
 const { shouldUpgradeRequest } = require('./https');
@@ -70,6 +71,13 @@ let sessionRestored = false;
 let storeInstance = null;
 let addonManagerInstance = null;
 let faviconCacheInstance = null;
+let defaultBrowserInstance = null;
+
+/**
+ * True once one window has offered to become the default browser. The answer is
+ * kept in the profile; this only stops a second window asking in the same run.
+ */
+let defaultPromptShown = false;
 
 /**
  * Overridable consent prompt for add-on installs. The real one is a native modal;
@@ -122,6 +130,51 @@ function getStore() {
     storeInstance = new Store(path.join(app.getPath('userData'), brand.dataFile));
   }
   return storeInstance;
+}
+
+/** One answer for the process: the platform does not change under us. */
+function getDefaultBrowser() {
+  if (!defaultBrowserInstance) {
+    defaultBrowserInstance = createDefaultBrowser({ app, isPackaged: app.isPackaged });
+  }
+  return defaultBrowserInstance;
+}
+
+/**
+ * Replace the platform's answer to "is Flint the default browser". The real one
+ * runs `xdg-settings` or asks Electron; the e2e harness has neither installed
+ * and swaps in a fake, the same way it swaps in the add-on prompt.
+ */
+function setDefaultBrowserManager(manager) {
+  defaultBrowserInstance = manager;
+}
+
+/**
+ * Ask the platform to make this the default browser, once, for any surface that
+ * offers it — the chrome's bar, the menu, the welcome page and Settings.
+ *
+ * The answer is written down whatever it was: a refusal is still an answer, and
+ * the question should not be asked again on the next start. Returns whether the
+ * change actually took effect.
+ */
+async function setDefaultBrowserOnce() {
+  getStore().markDefaultAsked();
+  const manager = getDefaultBrowser();
+  if (!manager.canSet) return false;
+  try {
+    return Boolean(await manager.setDefault());
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * A profile with nothing in it yet is a first run — including one that predates
+ * the welcome page, as long as it has not collected anything.
+ */
+function isFirstRun(store) {
+  if (store.setup().welcomed) return false;
+  return store.listBookmarks('').length === 0 && store.searchHistory('', 1).length === 0;
 }
 
 /**
@@ -817,6 +870,65 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     if (alive && tabs.contents === request.webContents) request.webContents.focus();
   }
 
+  /**
+   * Offer to become the default browser, once per profile.
+   *
+   * The question is asked in the chrome rather than as a native dialog: it can be
+   * ignored, answered, or found again in the menu, and it never blocks a page
+   * from loading. Either answer is written down, because a browser that asked on
+   * every start until it was told yes would be worse than one that never asked.
+   */
+  const maybeAskDefaultBrowser = async () => {
+    if (isPrivate || win.isDestroyed() || defaultPromptShown) return;
+    if (store.setup().defaultAsked) return;
+    // The welcome page asks the same question in its own words, with room to
+    // explain it; a bar on top of that would be the same offer twice.
+    if (welcomeShowing()) return;
+    const manager = getDefaultBrowser();
+    // An unpackaged build has no desktop entry to point the system at, so there
+    // is nothing honest to ask for yet.
+    if (!manager.canSet) return;
+    if (await manager.isDefault()) {
+      store.markDefaultAsked();
+      return;
+    }
+    if (win.isDestroyed()) return;
+    defaultPromptShown = true;
+    send('chrome:default-prompt', { name: brand.name });
+  };
+
+  /**
+   * The menu's "Make Flint the default browser", and the prompt's button.
+   *
+   * Whatever the platform says, the bar comes down and the outcome is reported:
+   * a refusal is the normal case on Windows, where the change is offered in
+   * Settings rather than made for the user.
+   */
+  const makeDefaultBrowser = async () => {
+    const manager = getDefaultBrowser();
+    send('chrome:default-prompt', null);
+
+    if (!manager.canSet) {
+      store.markDefaultAsked();
+      notify({
+        kind: 'warn',
+        message: `Only an installed ${brand.name} can be the default browser`,
+      });
+      return;
+    }
+
+    const done = await setDefaultBrowserOnce();
+    if (win.isDestroyed()) return;
+    notify(
+      done
+        ? { kind: 'ok', message: `${brand.name} is now your default browser` }
+        : {
+            kind: 'warn',
+            message: `Could not change the default browser — choose ${brand.name} in your system settings`,
+          },
+    );
+  };
+
   const printPage = () => {
     const wc = tabs.contents;
     if (!wc || wc.isDestroyed()) return;
@@ -852,6 +964,11 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
       tabs.notify(`Could not save the PDF: ${error.message}`);
     }
   };
+
+  // Whether the chrome's menu is down. Escape is arbitrated here because the
+  // keystroke is answered before the UI sees it, so this process has to know an
+  // overlay is up — otherwise Escape would close the menu *and* stop the load.
+  let menuOpen = false;
 
   const actions = {
     // A new tab starts with the address bar focused, so the first thing typed
@@ -891,6 +1008,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
       // bar, which may be on screen with focus in the page rather than in it.
       if (shownPermission) answerPermission(shownPermission.id, 'block');
       else if (shownAuthPrompt) answerAuth(shownAuthPrompt.id, { cancel: true });
+      else if (menuOpen) send('chrome:close-menu');
       else if (tabs.findState.open) tabs.stopFind();
       // Fullscreen is a place you can get stuck in without a menu bar, so Escape
       // leaves it once there is no prompt or bar left to answer.
@@ -918,6 +1036,14 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
       if (!wc || wc.isDestroyed()) return;
       if (wc.isDevToolsOpened()) wc.closeDevTools();
       else wc.openDevTools({ mode: 'detach' });
+    },
+    // Alt+E is the menu key everywhere else; the chrome owns the panel, so this
+    // only asks it to toggle.
+    menu: () => {
+      if (win.isDestroyed()) return;
+      win.focus();
+      chrome.focus();
+      send('chrome:toggle-menu');
     },
   };
 
@@ -959,11 +1085,28 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     sessionTimer.unref?.();
   };
 
+  /**
+   * Whether the page in front already asks this question, or no page is up yet.
+   *
+   * The chrome finishes loading before the first tab is added, so "no tab" is a
+   * moment to wait rather than a moment to ask: the first tab is either the
+   * welcome page, which asks, or an ordinary page, which does not.
+   */
+  const welcomeShowing = () => {
+    if (!tabs || tabs.tabs.length === 0) return true;
+    const active = tabs.tabs.find((tab) => tab.id === tabs.activeId);
+    const url = active?.view?.webContents.getURL?.() ?? '';
+    return typeof url === 'string' && url.startsWith(internalUrl('welcome'));
+  };
+
   const sendState = (state) => {
     send('chrome:state', { ...state, theme: themePayload(store.settings()) });
     if (win.isDestroyed()) return;
     win.setTitle(windowTitle(state.tabs.find((tab) => tab.active)?.title, isPrivate));
     persistSessionSoon();
+    // Leaving the welcome page without answering is the moment the bar is the
+    // only offer left, so it is asked then rather than at startup.
+    maybeAskDefaultBrowser().catch(() => {});
   };
 
   tabs = new TabManager({
@@ -1085,6 +1228,32 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
       case 'open-addons':
         openInternal('addons');
         break;
+      case 'open-find':
+        openFind();
+        break;
+      case 'toggle-downloads':
+        send('chrome:toggle-downloads');
+        break;
+      case 'open-clear-data':
+        // The clearing itself is a form; this only opens the card it lives on.
+        openInternal('settings', { data: '1' });
+        break;
+      case 'fullscreen':
+        if (!win.isDestroyed()) win.setFullScreen(!win.isFullScreen());
+        break;
+      case 'set-default-browser':
+        makeDefaultBrowser();
+        break;
+      case 'toggle-menu':
+        send('chrome:toggle-menu');
+        break;
+      case 'menu-state':
+        menuOpen = payload.open === true;
+        break;
+      case 'default-prompt-dismissed':
+        if (!isPrivate) store.markDefaultAsked();
+        send('chrome:default-prompt', null);
+        break;
       case 'print':
         printPage();
         break;
@@ -1205,6 +1374,21 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
       reopenClosed: (id) => reopenClosedTab(id, { isPrivate }),
       favicons,
       version: app.getVersion(),
+      // The page cannot call the platform itself; it asks for the same action the
+      // menu offers, and gets the answer back in the URL it lands on.
+      defaultBrowser: {
+        status: async () => {
+          const manager = getDefaultBrowser();
+          let isDefault = false;
+          try {
+            isDefault = Boolean(await manager.isDefault());
+          } catch {
+            isDefault = false;
+          }
+          return { isDefault, canSet: Boolean(manager.canSet) };
+        },
+        makeDefault: () => setDefaultBrowserOnce(),
+      },
     });
 
     hardenSession(tabSession, {
@@ -1315,6 +1499,12 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     sendState(tabs.state());
     send('chrome:downloads', listDownloads({ isPrivate }));
     send('chrome:closed-tabs', closedPayload({ isPrivate }));
+    // A reloaded chrome draws its bar hidden again, so an offer it was already
+    // given is re-sent rather than asked for a second time.
+    if (defaultPromptShown) send('chrome:default-prompt', { name: brand.name });
+    // Asked once the chrome can draw it, so a slow start is not spent looking at
+    // a question that arrived before the window could show it.
+    maybeAskDefaultBrowser().catch(() => {});
     if (process.argv.includes('--dev')) chrome.openDevTools({ mode: 'detach' });
   });
 
@@ -1323,7 +1513,16 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
   // A normal window picks up the tabs the last one had open — after a restart or
   // a crash — once per process. Anything else starts on a new tab page.
   const savedSession = !isPrivate && wantsRestore ? store.session() : null;
-  if (savedSession) {
+  // A first run is offered the welcome page rather than a blank tab: it is where
+  // the two questions worth asking — the pages you already have, and whether
+  // links should come here — are asked once and then left alone.
+  const firstRun = !savedSession && wantsRestore && !isPrivate && isFirstRun(store);
+
+  if (firstRun) {
+    store.markWelcomed();
+    tabs.add(internalUrl('welcome'), { focusPage: false });
+    if (show) win.show();
+  } else if (savedSession) {
     for (const entry of savedSession.tabs) {
       tabs.add(entry.url, { activate: false, focusPage: false });
     }
@@ -1600,6 +1799,7 @@ module.exports = {
   openWindow,
   refreshTheme,
   setAddonConfirm,
+  setDefaultBrowserManager,
   setPrintTarget,
   sweepSleep,
   themePayload,

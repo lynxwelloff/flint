@@ -72,7 +72,9 @@ function normalizeSession(session) {
     const internal = isInternalUrl(url)
       ? String(url).replace(/^[a-z]+:\/\//i, '').split(/[/?#]/, 1)[0].toLowerCase()
       : '';
-    if (internal === 'newtab' || internal === 'error' || internal === 'blocked') continue;
+    // Pages that are about another address, and the welcome page, which is not a
+    // place to return to: a restored session opens pages, not a first run.
+    if (['newtab', 'error', 'blocked', 'welcome'].includes(internal)) continue;
     if (seen.has(url)) continue;
     seen.add(url);
     tabs.push({ url, title: typeof entry.title === 'string' ? entry.title.slice(0, 300) : '' });
@@ -114,6 +116,22 @@ function normalizeWindowBounds(bounds) {
     // A window that was left maximized opens maximized again; the rectangle is
     // still kept, so leaving that state gives back the size it had before.
     maximized: bounds.maximized === true,
+  };
+}
+
+/**
+ * The questions the first run asked, so they are asked once and not again.
+ *
+ * Kept beside the browsing data rather than as a setting: it records what the
+ * profile has been told, not a preference anyone would want to find in Settings.
+ */
+function normalizeSetup(value) {
+  const raw = value && typeof value === 'object' ? value : {};
+  return {
+    defaultAsked: raw.defaultAsked === true,
+    // Set when the first window has been shown the welcome page, so it is shown
+    // once rather than every time the profile is empty.
+    welcomed: raw.welcomed === true,
   };
 }
 
@@ -359,6 +377,7 @@ class Store {
         : [],
       session: normalizeSession(parsed.session),
       window: normalizeWindowBounds(parsed.window),
+      setup: normalizeSetup(parsed.setup),
     };
     return {
       data,
@@ -624,6 +643,47 @@ class Store {
     this.scheduleSave();
   }
 
+  /**
+   * Add links that came from another browser's export.
+   *
+   * An address already kept is skipped, so importing the same file twice changes
+   * nothing the second time, and the list stays bounded by the same cap a
+   * bookmark made in the browser obeys. Returns what happened, because "added
+   * 0" and "added 12" are different messages to the person who asked.
+   */
+  addBookmarks(entries) {
+    const incoming = Array.isArray(entries) ? entries : [];
+    const seen = new Set(this.data.bookmarks.map((bookmark) => bookmark.url));
+    const added = [];
+    let skipped = 0;
+
+    for (const [index, entry] of incoming.entries()) {
+      const url = typeof entry?.url === 'string' ? entry.url : '';
+      if (!isWebUrl(url) || seen.has(url)) {
+        skipped += 1;
+        continue;
+      }
+      if (this.data.bookmarks.length + added.length >= MAX_BOOKMARKS) {
+        // The rest of the file cannot fit: say so rather than reading on.
+        skipped += incoming.length - index;
+        break;
+      }
+      seen.add(url);
+      added.push({
+        id: crypto.randomUUID().slice(0, 8),
+        url,
+        title: String(entry.title ?? '').slice(0, 300) || hostFromUrl(url),
+        addedAt: Date.now(),
+      });
+    }
+
+    if (added.length === 0) return { added: 0, skipped };
+    // Newest first, like a bookmark made just now, but in the file's own order.
+    this.data.bookmarks = [...added, ...this.data.bookmarks].slice(0, MAX_BOOKMARKS);
+    this.scheduleSave();
+    return { added: added.length, skipped };
+  }
+
   // ---------- downloads ----------
 
   /**
@@ -705,6 +765,27 @@ class Store {
   clearSession() {
     if (!this.data.session) return;
     this.data.session = null;
+    this.scheduleSave();
+  }
+
+  // ---------- first run ----------
+
+  /** What the first run has already asked, so a prompt is not a nag. */
+  setup() {
+    return { ...this.data.setup };
+  }
+
+  /** Record that the default-browser question has been answered either way. */
+  markDefaultAsked() {
+    if (this.data.setup.defaultAsked) return;
+    this.data.setup.defaultAsked = true;
+    this.scheduleSave();
+  }
+
+  /** Record that the first window has been offered the welcome page. */
+  markWelcomed() {
+    if (this.data.setup.welcomed) return;
+    this.data.setup.welcomed = true;
     this.scheduleSave();
   }
 

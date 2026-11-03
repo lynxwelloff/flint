@@ -411,10 +411,16 @@ button:focus-visible {
 
 #settings svg,
 #addons svg,
-#downloads svg {
+#downloads svg,
+#menu svg {
   width: 17px;
   height: 17px;
   stroke-width: 1.7;
+}
+
+#menu.open {
+  background: var(--tab-active);
+  color: var(--text);
 }
 
 #downloads {
@@ -1093,6 +1099,106 @@ button:focus-visible {
 .link:hover {
   background: var(--accent-soft);
   color: var(--text);
+}
+
+/* ---------- browser menu ---------- */
+
+/* A card hung off the right edge of the chrome rather than a full-width panel:
+   it is a list of things to do, not a view of the page. */
+/* The chrome view is sized to its content, so `vh` here would mean the chrome's
+   own height, not the window's. A fixed cap is what keeps the menu — and with it
+   the page below — inside a small window; the rest scrolls. */
+.menu-panel {
+  width: min(340px, 100%);
+  max-height: 320px;
+  margin-left: auto;
+  padding: 6px;
+  overflow-y: auto;
+  animation: status-in 120ms ease-out;
+}
+
+.menu-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  width: 100%;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--text);
+  font-size: 12.5px;
+  text-align: left;
+}
+
+.menu-row:hover {
+  background: var(--tab-active);
+}
+
+.menu-row > span:first-child {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.menu-row kbd {
+  padding: 1px 5px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--raised);
+  color: var(--faint);
+  font: inherit;
+  font-size: 10.5px;
+}
+
+.menu-sep {
+  height: 1px;
+  margin: 5px 6px;
+  background: var(--line);
+}
+
+.menu-zoom {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 4px 3px 9px;
+}
+
+.menu-zoom .menu-label {
+  flex: 1;
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.menu-chip {
+  min-width: 26px;
+  height: 26px;
+  padding: 0 6px;
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  background: var(--raised);
+  color: var(--text);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.menu-chip:hover {
+  border-color: var(--line-strong);
+  background: var(--tab-active);
+}
+
+.menu-chip.value {
+  color: var(--muted);
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---------- default browser offer ---------- */
+
+.default-icon {
+  color: var(--accent);
 }
 
 /* ---------- downloads panel ---------- */
