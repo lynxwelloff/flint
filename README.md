@@ -443,7 +443,9 @@ corporate networks); `FLINT_DNS_MODE=off` disables it entirely.
 - Sleeping is incremental: one sweep a minute, at most four tabs each, so twenty
   idle tabs take about five minutes to all go — and a tab must have been in the
   background for a minute before it can be released even when memory is tight.
-- Unsigned builds unless the signing secrets above are configured.
+- Unsigned builds unless the signing secrets above are configured. The macOS
+dmg is arm64 only (the runner is Apple silicon), so an Intel Mac has nothing to
+install; the Linux and Windows builds are x64.
 - Linux AppImage needs unprivileged user namespaces (default on Arch/Fedora;
   `--no-sandbox` would defeat the sandbox).
 - The e2e harness needs a display. It runs under `xvfb-run` locally and on
