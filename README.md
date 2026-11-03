@@ -474,7 +474,7 @@ which inflates them about equally and is not representative of real hardware.
 
 ```bash
 npm run lint      # every source and test file parses
-npm test          # 211 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository, AUR recipe rendering, source rules
+npm test          # 213 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository and RPM signing, AUR recipe rendering, source rules
 npm run test:e2e  # 310 checks against the real browser (needs Xvfb/Linux)
 ```
 
@@ -643,14 +643,15 @@ npm run repo -- --artifacts dist --out repo --url https://example.com/flint
 ```
 
 It writes `repo/apt/dists/stable/…` with one `Packages` index per architecture
-and `repo/rpm/repodata/…` beside a copy of each rpm, plus `flint.asc` when
-`FLINT_REPO_KEY` holds an armored private key (and `FLINT_REPO_PASSPHRASE` its
-passphrase). Without a key the tree is built unsigned and the log says so. The
-output is plain files: publish `repo/` anywhere static, then use
-`deb [signed-by=…] <url>/apt stable main` and `baseurl=<url>/rpm/`.
-`createrepo_c` builds the rpm metadata and `xz` unpacks the `.deb` control
-archives electron-builder writes. The tag workflow runs the same script over the
-release's own packages and deploys the tree to GitHub Pages when
+and `repo/rpm/repodata/…` beside a copy of each rpm, plus `flint.asc` and
+`RPM-GPG-KEY-flint` when `FLINT_REPO_KEY` holds an armored private key (and
+`FLINT_REPO_PASSPHRASE` its passphrase). Without a key the tree is built
+unsigned and the log says so. The output is plain files: publish `repo/`
+anywhere static, then use `deb [signed-by=…] <url>/apt stable main` and
+`baseurl=<url>/rpm/`. `createrepo_c` builds the rpm metadata, `rpm` provides
+`rpmsign`, and `xz` unpacks the `.deb` control archives electron-builder writes.
+The tag workflow runs the same script over the release's own packages and
+deploys the tree to GitHub Pages when
 `FLINT_REPO_KEY` is set; with no key it publishes no repository rather than an
 unsigned one.
 
