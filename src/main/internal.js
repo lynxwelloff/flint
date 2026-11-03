@@ -5,10 +5,13 @@
  * flint://site, flint://sites, flint://addons and flint://settings.
  *
  * These are rendered by the main process over a privileged scheme. They get no
- * preload and no IPC bridge — actions are ordinary links the handler interprets
- * — so an internal page has no more power than the HTML written for it. The only
- * script allowed is a per-response nonce'd filter over already-rendered rows,
- * and the CSP allows no network at all.
+ * preload and no IPC bridge — an action is a form the handler interprets — so an
+ * internal page has no more power than the HTML written for it. Actions are POSTs
+ * and nothing that changes state is read from a query string: a GET renders a
+ * page and does nothing else, which is what keeps a link, an image or a hidden
+ * frame from changing a setting. The only script allowed is a per-response
+ * nonce'd helper for the one field a form cannot submit on its own (a colour
+ * picker), and the CSP allows no network at all.
  *
  * Themes: surfaces are chosen by `prefers-color-scheme`, which Electron's
  * nativeTheme drives, so switching the theme updates an open page immediately.
@@ -61,6 +64,36 @@ function formatTime(timestamp) {
   const date = new Date(timestamp);
   if (Number.isNaN(date.getTime())) return '';
   return date.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' });
+}
+
+/**
+ * An action, as a form.
+ *
+ * This is the only way an internal page can ask the browser to change something,
+ * and it is a POST: a link is a GET, and a GET must never change anything, or any
+ * page on the web could fire one with an image or a hidden frame. The form is
+ * `display: contents`, so the button it holds sits exactly where the link it
+ * replaced used to sit and the layout does not gain a box.
+ *
+ * `label` is markup, built here or by the caller from escaped text.
+ */
+function actionForm(page, fields, label, options = {}) {
+  const { className = 'action', title = '', ariaLabel = '', current, pressed } = options;
+  const hidden = Object.entries(fields)
+    .filter(([, value]) => value !== undefined && value !== null && value !== '')
+    .map(([name, value]) => `<input type="hidden" name="${escapeHtml(name)}" value="${escapeHtml(value)}">`)
+    .join('');
+  const attributes = [
+    className ? ` class="${escapeHtml(className)}"` : '',
+    title ? ` title="${escapeHtml(title)}"` : '',
+    ariaLabel ? ` aria-label="${escapeHtml(ariaLabel)}"` : '',
+    current === undefined ? '' : ` aria-current="${current ? 'true' : 'false'}"`,
+    pressed === undefined ? '' : ` aria-pressed="${pressed ? 'true' : 'false'}"`,
+  ].join('');
+
+  return `<form class="act" method="post" action="${escapeHtml(
+    internalUrl(page),
+  )}">${hidden}<button type="submit"${attributes}>${label}</button></form>`;
 }
 
 /**
@@ -128,6 +161,15 @@ const STYLE = `
   a:focus-visible, button:focus-visible, input:focus-visible {
     outline: 2px solid var(--accent); outline-offset: 2px;
   }
+
+  /* A button that stands in for a link: the class it carries does the styling. */
+  button {
+    margin: 0; padding: 0; border: 0; background: none; color: inherit;
+    font: inherit; text-align: inherit; cursor: pointer; appearance: none;
+  }
+  /* Actions are forms so they can be POSTs, and display:contents keeps the form
+     out of the layout: the button lands where the link used to be. */
+  form.act { display: contents; }
 
   header {
     position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 16px;
@@ -423,35 +465,18 @@ const FILTER_SCRIPT = `
 `;
 
 /**
- * The two settings that cannot be a plain link: a colour picker (no text field to
- * submit) and a free-text search URL. Both turn into the same kind of URL the
- * other choices produce, so there is one code path on the server side.
+ * The one action settings cannot express with markup alone: a native colour
+ * input has no submit button. When the picker closes, its change event submits
+ * the form the input already belongs to — the same POST every other choice
+ * sends, so the handler keeps one shape of action.
  */
 const SETTINGS_SCRIPT = `
 (function () {
   var colour = document.getElementById('accent-custom');
-  if (colour) {
-    colour.addEventListener('change', function () {
-      if (!colour.value) return;
-      location.href = colour.getAttribute('data-action') + '&hex=' + encodeURIComponent(colour.value);
-    });
-  }
-
-  var field = document.getElementById('search-template');
-  if (!field) return;
-  function save() {
-    var value = field.value.trim();
-    if (!value) return;
-    location.href = field.getAttribute('data-action') + encodeURIComponent(value);
-  }
-  field.addEventListener('keydown', function (event) {
-    if (event.key === 'Enter') {
-      event.preventDefault();
-      save();
-    }
+  if (!colour || !colour.form) return;
+  colour.addEventListener('change', function () {
+    if (colour.value) colour.form.requestSubmit();
   });
-  var button = document.getElementById('search-template-save');
-  if (button) button.addEventListener('click', save);
 })();
 `;
 
@@ -486,9 +511,6 @@ function newTabPage({ accent, settings }) {
 }
 
 function bookmarksPage({ store, params, nonce, accent, favicons }) {
-  const remove = params.get('remove');
-  if (remove) store.removeBookmark(remove);
-
   const query = params.get('q') ?? '';
   const bookmarks = store.listBookmarks(query);
   const total = store.listBookmarks('').length;
@@ -506,9 +528,11 @@ function bookmarksPage({ store, params, nonce, accent, favicons }) {
         }
         <a class="title" href="${escapeHtml(bookmark.url)}">${escapeHtml(bookmark.title || host)}</a>
         <span class="host">${escapeHtml(host)}</span>
-        <a class="remove" title="Remove bookmark" aria-label="Remove bookmark" href="${escapeHtml(
-          internalUrl('bookmarks', { remove: bookmark.id, q: query }),
-        )}">&times;</a>
+        ${actionForm('bookmarks', { remove: bookmark.id, q: query }, '&times;', {
+          className: 'remove',
+          title: 'Remove bookmark',
+          ariaLabel: 'Remove bookmark',
+        })}
       </li>`;
     })
     .join('');
@@ -537,10 +561,6 @@ function bookmarksPage({ store, params, nonce, accent, favicons }) {
 }
 
 function historyPage({ store, params, nonce, accent, recentlyClosed = [] }) {
-  if (params.get('clear')) store.clearHistory();
-  const remove = params.get('remove');
-  if (remove) store.removeHistory(remove);
-
   const query = params.get('q') ?? '';
   const entries = store.searchHistory(query, 500);
   const total = store.searchHistory('', 100000).length;
@@ -553,9 +573,11 @@ function historyPage({ store, params, nonce, accent, recentlyClosed = [] }) {
         <a class="title" href="${escapeHtml(entry.url)}">${escapeHtml(entry.title || host)}</a>
         <span class="when">${escapeHtml(formatTime(entry.visitedAt))}</span>
         <span class="host">${escapeHtml(host)}</span>
-        <a class="remove" title="Forget this page" aria-label="Forget this page" href="${escapeHtml(
-          internalUrl('history', { remove: entry.url, q: query }),
-        )}">&times;</a>
+        ${actionForm('history', { remove: entry.url, q: query }, '&times;', {
+          className: 'remove',
+          title: 'Forget this page',
+          ariaLabel: 'Forget this page',
+        })}
       </li>`;
     })
     .join('');
@@ -571,9 +593,7 @@ function historyPage({ store, params, nonce, accent, recentlyClosed = [] }) {
         )}</a>
         <span class="when">${escapeHtml(formatTime(entry.at))}</span>
         <span class="host">${escapeHtml(host || 'Flint page')}</span>
-        <a class="action" href="${escapeHtml(
-          internalUrl('history', { reopen: entry.id }),
-        )}">Reopen</a>
+        ${actionForm('history', { reopen: entry.id }, 'Reopen')}
       </li>`;
     })
     .join('');
@@ -596,7 +616,7 @@ function historyPage({ store, params, nonce, accent, recentlyClosed = [] }) {
     }
     <p class="footnote">
       <span id="shown">${entries.length}</span> shown.
-      <a class="action deny" href="${escapeHtml(internalUrl('history', { clear: '1' }))}">Clear all history</a>
+      ${actionForm('history', { clear: '1' }, 'Clear all history', { className: 'action deny' })}
     </p>`;
 
   return layout({
@@ -617,16 +637,6 @@ function sitePage({ store, params, siteContext, accent }) {
     return layout({ title: `${brand.name} — Site settings`, body, section: 'site', accent });
   }
 
-  const permission = params.get('permission');
-  const state = params.get('state');
-  if (permission && (state === 'allow' || state === 'deny')) {
-    store.setPermission(host, permission, state === 'allow');
-  }
-  const allow = params.get('allow');
-  if (allow) store.setBlockedHostException(host, allow, true);
-  const deny = params.get('deny');
-  if (deny) store.setBlockedHostException(host, deny, false);
-
   const site = store.site(host);
   const context = siteContext(host) ?? { blockedHosts: [] };
 
@@ -635,9 +645,12 @@ function sitePage({ store, params, siteContext, accent }) {
     return `<div class="kv">
       <span class="name">${escapeHtml(label)}</span>
       <span class="note">${granted ? 'allowed for this site' : 'blocked'}</span>
-      <a class="action${granted ? ' deny' : ''}" href="${escapeHtml(
-        internalUrl('site', { site: host, permission: name, state: granted ? 'deny' : 'allow' }),
-      )}">${granted ? 'Block' : 'Allow'}</a>
+      ${actionForm(
+        'site',
+        { site: host, permission: name, state: granted ? 'deny' : 'allow' },
+        granted ? 'Block' : 'Allow',
+        { className: granted ? 'action deny' : 'action' },
+      )}
     </div>`;
   };
 
@@ -649,12 +662,10 @@ function sitePage({ store, params, siteContext, accent }) {
             <span class="note">${entry.count} blocked</span>
             ${
               site.allowHosts.includes(entry.host)
-                ? `<a class="action deny" href="${escapeHtml(
-                    internalUrl('site', { site: host, deny: entry.host }),
-                  )}">Allow again</a>`
-                : `<a class="action" href="${escapeHtml(
-                    internalUrl('site', { site: host, allow: entry.host }),
-                  )}">Allow</a>`
+                ? actionForm('site', { site: host, deny: entry.host }, 'Allow again', {
+                    className: 'action deny',
+                  })
+                : actionForm('site', { site: host, allow: entry.host }, 'Allow')
             }
           </div>`,
         )
@@ -667,9 +678,9 @@ function sitePage({ store, params, siteContext, accent }) {
           (blockedHost) => `<div class="kv">
             <span class="name">${escapeHtml(blockedHost)}</span>
             <span class="note"><span class="pill">allowed</span></span>
-            <a class="action deny" href="${escapeHtml(
-              internalUrl('site', { site: host, deny: blockedHost }),
-            )}">Block again</a>
+            ${actionForm('site', { site: host, deny: blockedHost }, 'Block again', {
+              className: 'action deny',
+            })}
           </div>`,
         )
         .join('')
@@ -717,19 +728,24 @@ function sitesPage({ store, accent }) {
   const cards = sites
     .map((site) => {
       const chips = [
-        ...site.permissions.map(
-          (permission) => `<a class="chip" href="${escapeHtml(
-            internalUrl('sites', { site: site.host, permission }),
-          )}" aria-label="Revoke ${escapeHtml(permissionLabel(permission))} for ${escapeHtml(
-            site.host,
-          )}">${escapeHtml(permissionLabel(permission))}<span class="x" aria-hidden="true">×</span></a>`,
+        ...site.permissions.map((permission) =>
+          actionForm(
+            'sites',
+            { site: site.host, permission },
+            `${escapeHtml(permissionLabel(permission))}<span class="x" aria-hidden="true">×</span>`,
+            {
+              className: 'chip',
+              ariaLabel: `Revoke ${permissionLabel(permission)} for ${site.host}`,
+            },
+          ),
         ),
-        ...site.allowHosts.map(
-          (allowed) => `<a class="chip" href="${escapeHtml(
-            internalUrl('sites', { site: site.host, revoke: allowed }),
-          )}" aria-label="Block ${escapeHtml(allowed)} again on ${escapeHtml(
-            site.host,
-          )}">Allows ${escapeHtml(allowed)}<span class="x" aria-hidden="true">×</span></a>`,
+        ...site.allowHosts.map((allowed) =>
+          actionForm(
+            'sites',
+            { site: site.host, revoke: allowed },
+            `Allows ${escapeHtml(allowed)}<span class="x" aria-hidden="true">×</span>`,
+            { className: 'chip', ariaLabel: `Block ${allowed} again on ${site.host}` },
+          ),
         ),
         site.zoom !== 1
           ? `<span class="chip static">Zoom ${escapeHtml(formatZoom(site.zoom))}</span>`
@@ -741,9 +757,10 @@ function sitesPage({ store, accent }) {
       return `<div class="card">
         <div class="site-head">
           <span class="site-host">${escapeHtml(site.host)}</span>
-          <a class="action deny" href="${escapeHtml(
-            internalUrl('sites', { clear: site.host }),
-          )}" aria-label="Revoke every exception for ${escapeHtml(site.host)}">Revoke all</a>
+          ${actionForm('sites', { clear: site.host }, 'Revoke all', {
+            className: 'action deny',
+            ariaLabel: `Revoke every exception for ${site.host}`,
+          })}
         </div>
         <div class="chips">${chips}</div>
       </div>`;
@@ -761,9 +778,9 @@ function sitesPage({ store, accent }) {
     ${
       sites.length
         ? `<p class="footnote">Zoom is remembered per site, so it shows up here too.
-            <a class="action deny" href="${escapeHtml(
-              internalUrl('sites', { clear: 'all' }),
-            )}">Revoke everything</a></p>`
+            ${actionForm('sites', { clear: 'all' }, 'Revoke everything', {
+              className: 'action deny',
+            })}</p>`
         : ''
     }`;
 
@@ -815,10 +832,8 @@ function addonsPage({ addons, params, accent }) {
         : '';
 
       const toggle = addon.enabled
-        ? `<a class="action deny" href="${escapeHtml(
-            internalUrl('addons', { disable: addon.id }),
-          )}">Disable</a>`
-        : `<a class="action" href="${escapeHtml(internalUrl('addons', { enable: addon.id }))}">Enable</a>`;
+        ? actionForm('addons', { disable: addon.id }, 'Disable', { className: 'action deny' })
+        : actionForm('addons', { enable: addon.id }, 'Enable');
 
       return `<div class="card${addon.enabled ? '' : ' off'}">
         <div class="addon-head">
@@ -833,9 +848,10 @@ function addonsPage({ addons, params, accent }) {
         ${warnings}
         <div class="addon-actions">
           ${toggle}
-          <a class="action deny" href="${escapeHtml(
-            internalUrl('addons', { remove: addon.id }),
-          )}" aria-label="Remove ${escapeHtml(addon.name)}">Remove</a>
+          ${actionForm('addons', { remove: addon.id }, 'Remove', {
+            className: 'action deny',
+            ariaLabel: `Remove ${addon.name}`,
+          })}
         </div>
       </div>`;
     })
@@ -850,7 +866,7 @@ function addonsPage({ addons, params, accent }) {
     ${installed ? `<div class="notice ok" role="status">Added ${escapeHtml(installed)}.</div>` : ''}
     ${error ? `<div class="notice error" role="alert">Not installed: ${escapeHtml(error)}</div>` : ''}
 
-    <form class="search" method="get" action="${escapeHtml(internalUrl('addons'))}">
+    <form class="search" method="post" action="${escapeHtml(internalUrl('addons'))}">
       <input name="install" type="text" spellcheck="false" autocomplete="off"
         placeholder="https://addons.mozilla.org/firefox/downloads/…/addon.xpi"
         aria-label="Add-on package URL">
@@ -858,7 +874,7 @@ function addonsPage({ addons, params, accent }) {
     </form>
 
     <p class="pick">
-      <a class="action" href="${escapeHtml(internalUrl('addons', { pick: '1' }))}">Install from file…</a>
+      ${actionForm('addons', { pick: '1' }, 'Install from file…')}
       <span class="pick-hint">choose a <code>.xpi</code> already on this machine</span>
     </p>
 
@@ -910,41 +926,47 @@ const SLEEP_COPY = {
 function settingsPage({ store, accent, version, nonce, badTemplate = false }) {
   const settings = store.settings();
 
-  const choice = (href, { label, hint }, selected) => `<a class="choice" href="${escapeHtml(
-    href,
-  )}" ${selected ? 'aria-current="true"' : 'aria-current="false"'}>
-      <span class="dot" aria-hidden="true"></span>
+  const choice = (fields, { label, hint }, selected) =>
+    actionForm(
+      'settings',
+      fields,
+      `<span class="dot" aria-hidden="true"></span>
       <span class="label">${escapeHtml(label)}</span>
-      ${hint ? `<span class="hint">${escapeHtml(hint)}</span>` : ''}
-    </a>`;
+      ${hint ? `<span class="hint">${escapeHtml(hint)}</span>` : ''}`,
+      { className: 'choice', current: selected },
+    );
 
   const themeChoices = Object.entries(THEME_LABELS)
-    .map(([value, copy]) =>
-      choice(internalUrl('settings', { theme: value }), copy, settings.theme === value),
-    )
+    .map(([value, copy]) => choice({ theme: value }, copy, settings.theme === value))
     .join('');
 
   const swatches = Object.entries(ACCENTS)
-    .map(
-      ([value, hex]) => `<a class="swatch" href="${escapeHtml(
-        internalUrl('settings', { accent: value }),
-      )}" title="${escapeHtml(value)}" aria-label="${escapeHtml(value)} accent" ${
-        settings.accent === value ? 'aria-current="true"' : 'aria-current="false"'
-      }><span style="background:${hex}"></span></a>`,
+    .map(([value, hex]) =>
+      actionForm('settings', { accent: value }, `<span style="background:${hex}"></span>`, {
+        className: 'swatch',
+        title: value,
+        ariaLabel: `${value} accent`,
+        current: settings.accent === value,
+      }),
     )
     .join('');
 
-  // The colour input submits through a nonce'd script rather than a form: a
-  // native picker has no text field to submit, and this keeps the URL that
-  // results in the same one every other choice produces.
-  const customSwatch = `<label class="swatch custom" title="Choose any colour" ${
-    settings.accent === 'custom' ? 'aria-current="true"' : 'aria-current="false"'
-  }>
-    <span aria-hidden="true"></span>
-    <input type="color" id="accent-custom" value="${escapeHtml(settings.accentCustom)}"
-      aria-label="Custom accent colour"
-      data-action="${escapeHtml(internalUrl('settings'))}?accent=custom">
-  </label>`;
+  // The native colour input has no submit button of its own, so a nonce'd script
+  // submits the form it belongs to when the picker closes. What arrives is the
+  // same POST every other accent choice sends.
+  const customSwatch = `<form class="act" method="post" action="${escapeHtml(
+    internalUrl('settings'),
+  )}">
+    <input type="hidden" name="accent" value="custom">
+    <label class="swatch custom" title="Choose any colour" ${
+      settings.accent === 'custom' ? 'aria-current="true"' : 'aria-current="false"'
+    }>
+      <span aria-hidden="true"></span>
+      <input type="color" name="hex" id="accent-custom" value="${escapeHtml(
+        settings.accentCustom,
+      )}" aria-label="Custom accent colour">
+    </label>
+  </form>`;
 
   const customEngine = settings.searchEngine === 'custom' && isSearchTemplate(settings.searchTemplate);
   const customLabel = customEngine
@@ -953,13 +975,13 @@ function settingsPage({ store, accent, version, nonce, badTemplate = false }) {
   const engineChoices = [
     ...Object.entries(SEARCH_ENGINES).map(([value, engine]) =>
       choice(
-        internalUrl('settings', { engine: value }),
+        { engine: value },
         { label: engine.label, hint: value === 'duckduckgo' ? 'default' : '' },
         settings.searchEngine === value,
       ),
     ),
     choice(
-      internalUrl('settings', { engine: 'custom' }),
+      { engine: 'custom' },
       {
         label: customLabel,
         hint: customEngine ? 'in use' : isSearchTemplate(settings.searchTemplate) ? '' : 'set a URL below',
@@ -969,48 +991,44 @@ function settingsPage({ store, accent, version, nonce, badTemplate = false }) {
   ].join('');
 
   const densityChoices = Object.entries(DENSITY_LABELS)
-    .map(([value, copy]) =>
-      choice(internalUrl('settings', { density: value }), copy, settings.density === value),
-    )
+    .map(([value, copy]) => choice({ density: value }, copy, settings.density === value))
     .join('');
 
   const sleepChoices = SLEEP_MINUTES.map((minutes) =>
-    choice(
-      internalUrl('settings', { sleep: String(minutes) }),
-      SLEEP_COPY[minutes],
-      settings.sleepMinutes === minutes,
-    ),
+    choice({ sleep: String(minutes) }, SLEEP_COPY[minutes], settings.sleepMinutes === minutes),
   ).join('');
 
-  // A free-text field submits through the same nonce'd script as the colour
-  // picker, so the server keeps handling one shape of action.
+  // A text field is a form of its own: Enter submits it, the Save button submits
+  // it, and both send the same POST.
   const templateRow = `
-      <div class="kv">
+      <form class="kv" method="post" action="${escapeHtml(internalUrl('settings'))}">
         <span class="name">Search URL</span>
-        <input class="text-field" id="search-template" type="text" spellcheck="false"
-          autocomplete="off" aria-label="Custom search URL"
+        <input class="text-field" id="search-template" name="template" type="text"
+          spellcheck="false" autocomplete="off" aria-label="Custom search URL"
           value="${escapeHtml(settings.searchTemplate)}"
-          placeholder="https://search.example/?q=%s"
-          data-action="${escapeHtml(internalUrl('settings'))}?template=">
-        <button class="action" id="search-template-save" type="button">Save</button>
-      </div>`;
+          placeholder="https://search.example/?q=%s">
+        <button class="action" id="search-template-save" type="submit">Save</button>
+      </form>`;
 
   const toggleRow = (label, note, param, shown) => `
       <div class="kv">
         <span class="name">${escapeHtml(label)}<br><span class="note">${escapeHtml(
           note,
         )}</span></span>
-        <a class="action${shown ? '' : ' deny'}" href="${escapeHtml(
-          internalUrl('settings', { [param]: shown ? 'off' : 'on' }),
-        )}" aria-pressed="${shown ? 'true' : 'false'}">${shown ? 'Shown' : 'Hidden'}</a>
+        ${actionForm(
+          'settings',
+          { [param]: shown ? 'off' : 'on' },
+          shown ? 'Shown' : 'Hidden',
+          { className: shown ? 'action' : 'action deny', pressed: shown },
+        )}
       </div>`;
 
   const dnsChoices = DNS_MODES.map((mode) =>
-    choice(internalUrl('settings', { dns: mode }), DNS_COPY[mode], settings.dnsMode === mode),
+    choice({ dns: mode }, DNS_COPY[mode], settings.dnsMode === mode),
   ).join('');
 
   const httpsChoices = HTTPS_MODES.map((mode) =>
-    choice(internalUrl('settings', { https: mode }), HTTPS_COPY[mode], settings.httpsMode === mode),
+    choice({ https: mode }, HTTPS_COPY[mode], settings.httpsMode === mode),
   ).join('');
 
   const body = `
@@ -1249,6 +1267,26 @@ function redirect(location) {
   return new Response(null, { status: 302, headers: { location } });
 }
 
+/**
+ * The fields of a posted action.
+ *
+ * Only the one content type an internal page can send is read: a page carries no
+ * script that could build another, and parsing anything else would be trusting a
+ * shape nothing produces. The body is capped, because the only fields are ids,
+ * hosts and a settings value.
+ */
+async function readActionForm(request) {
+  const empty = new URLSearchParams();
+  const type = String(request.headers.get('content-type') ?? '').toLowerCase();
+  if (!type.startsWith('application/x-www-form-urlencoded')) return empty;
+  try {
+    const body = await request.text();
+    return new URLSearchParams(body.slice(0, 8 * 1024));
+  } catch {
+    return empty;
+  }
+}
+
 /** Install the flint:// handler on one session. */
 function registerInternalPages(
   ses,
@@ -1274,13 +1312,18 @@ function registerInternalPages(
       return new Response('Bad request', { status: 400 });
     }
 
+    // An action is a POST. Nothing that changes state is read from the query
+    // string, so a GET — a link, an image, a hidden frame, a typed URL — can only
+    // render a page.
+    const form = request.method === 'POST' ? await readActionForm(request) : new URLSearchParams();
+
     const settings = store.settings();
     const accent = accentHue(settings.accent, settings.accentCustom);
 
     try {
       if (page === 'settings') {
-        const preset = params.get('accent');
-        const hex = params.get('hex');
+        const preset = form.get('accent');
+        const hex = form.get('hex');
         if (preset === 'custom' || hex) {
           if (hex) onChangeSetting('accentCustom', hex);
           if (preset === 'custom') onChangeSetting('accent', 'custom');
@@ -1291,8 +1334,8 @@ function registerInternalPages(
         // Save should start searching with it, not just store it. This is checked
         // before the plain choices below, because saving from the form also sends
         // `engine=custom` and the first match wins.
-        if (params.has('template')) {
-          const template = (params.get('template') ?? '').trim();
+        if (form.has('template')) {
+          const template = (form.get('template') ?? '').trim();
           if (!template) {
             onChangeSetting('searchEngine', 'duckduckgo');
             return redirect(internalUrl('settings'));
@@ -1313,9 +1356,9 @@ function registerInternalPages(
           ['dns', 'dnsMode'],
           ['https', 'httpsMode'],
           ['sleep', 'sleepMinutes'],
-        ].find(([param]) => params.get(param));
+        ].find(([param]) => form.get(param));
         if (action) {
-          onChangeSetting(action[1], params.get(action[0]));
+          onChangeSetting(action[1], form.get(action[0]));
           return redirect(internalUrl('settings'));
         }
 
@@ -1324,9 +1367,9 @@ function registerInternalPages(
         const toggles = [
           ['cards', 'newTabCards'],
           ['tips', 'newTabTips'],
-        ].filter(([param]) => params.get(param));
+        ].filter(([param]) => form.get(param));
         if (toggles.length > 0) {
-          for (const [param, name] of toggles) onChangeSetting(name, params.get(param) === 'on');
+          for (const [param, name] of toggles) onChangeSetting(name, form.get(param) === 'on');
           return redirect(internalUrl('settings'));
         }
 
@@ -1344,10 +1387,10 @@ function registerInternalPages(
       }
 
       if (page === 'sites') {
-        const clear = params.get('clear');
-        const host = (params.get('site') ?? '').toLowerCase();
-        const permission = params.get('permission');
-        const revoke = params.get('revoke');
+        const clear = form.get('clear');
+        const host = (form.get('site') ?? '').toLowerCase();
+        const permission = form.get('permission');
+        const revoke = form.get('revoke');
 
         if (clear === 'all') store.clearSites();
         else if (clear) store.clearSite(clear);
@@ -1388,16 +1431,33 @@ function registerInternalPages(
         );
       }
       if (page === 'bookmarks') {
+        const remove = form.get('remove');
+        if (remove) {
+          store.removeBookmark(remove);
+          // Keep the filter the user was reading, so the list comes back as it was.
+          const query = (form.get('q') ?? '').trim();
+          return redirect(internalUrl('bookmarks', query ? { q: query } : {}));
+        }
         const nonce = newNonce();
         return htmlResponse(bookmarksPage({ store, params, nonce, accent, favicons }), nonce);
       }
       if (page === 'history') {
         // Reopening is an action, not a page: redirect straight back to the list
         // so the address bar does not keep the id of a tab that is now open.
-        const reopen = params.get('reopen');
+        const reopen = form.get('reopen');
         if (reopen) {
           reopenClosed(reopen);
           return redirect(internalUrl('history'));
+        }
+        if (form.has('clear')) {
+          store.clearHistory();
+          return redirect(internalUrl('history'));
+        }
+        const forget = form.get('remove');
+        if (forget) {
+          store.removeHistory(forget);
+          const query = (form.get('q') ?? '').trim();
+          return redirect(internalUrl('history', query ? { q: query } : {}));
         }
         const nonce = newNonce();
         return htmlResponse(
@@ -1408,15 +1468,15 @@ function registerInternalPages(
       if (page === 'addons') {
         if (!addons) return htmlResponse(addonsPage({ addons: null, params, accent }));
 
-        const install = (params.get('install') ?? '').trim();
-        const enable = params.get('enable');
-        const disable = params.get('disable');
-        const remove = params.get('remove');
+        const install = (form.get('install') ?? '').trim();
+        const enable = form.get('enable');
+        const disable = form.get('disable');
+        const remove = form.get('remove');
 
         // A package already on disk: the only way to install an add-on that is
         // not served from addons.mozilla.org. The picker is native and modal, so
         // the path that reaches the installer is one the user chose themselves.
-        if (params.get('pick')) {
+        if (form.get('pick')) {
           const file = await chooseAddonFile();
           if (!file) return redirect(internalUrl('addons'));
           try {
@@ -1443,7 +1503,26 @@ function registerInternalPages(
         return htmlResponse(addonsPage({ addons, params, accent }));
       }
 
-      if (page === 'site') return htmlResponse(sitePage({ store, params, siteContext, accent }));
+      if (page === 'site') {
+        // Exceptions are granted and revoked from the page that shows them, and
+        // the page that comes back is the clean one, never the action's own URL.
+        // The host travels in the form (it is part of the action); a plain GET of
+        // the page carries it in the query instead.
+        const host = (form.get('site') ?? params.get('site') ?? '').toLowerCase();
+        const permission = form.get('permission');
+        const state = form.get('state');
+        const allow = form.get('allow');
+        const deny = form.get('deny');
+        const granting = permission && (state === 'allow' || state === 'deny');
+
+        if (host && (granting || allow || deny)) {
+          if (granting) store.setPermission(host, permission, state === 'allow');
+          if (allow) store.setBlockedHostException(host, allow, true);
+          if (deny) store.setBlockedHostException(host, deny, false);
+          return redirect(internalUrl('site', { site: host }));
+        }
+        return htmlResponse(sitePage({ store, params, siteContext, accent }));
+      }
     } catch (error) {
       console.error(`[${brand.slug}] internal page failed (${page}):`, error);
       return htmlResponse(errorPage('The internal page could not be rendered.', accent));

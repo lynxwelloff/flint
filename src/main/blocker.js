@@ -18,8 +18,16 @@ const path = require('node:path');
 const { ipcMain } = require('electron');
 
 const brand = require('./brand');
+const { isInternalSubresourceRequest, isInternalUrl } = require('./policy');
 
 const PREBUILT_TIMEOUT_MS = 8000;
+
+/**
+ * Request types to inspect. `<all_urls>` does not match the internal scheme, so a
+ * page's `<img>`/`<iframe>` pointing at `flint://` is only visible (and only
+ * refusable) when the filter names the scheme too.
+ */
+const REQUEST_FILTER = { urls: ['<all_urls>', `${brand.scheme}://*/*`] };
 
 /** Minimal offline fallback so a failed first run still blocks the worst hosts. */
 const FALLBACK_FILTERS = [
@@ -141,7 +149,20 @@ async function installBlocker(
     enabledSessions += 1;
   }
 
-  ses.webRequest.onBeforeRequest({ urls: ['<all_urls>'] }, (details, callback) => {
+  ses.webRequest.onBeforeRequest(REQUEST_FILTER, (details, callback) => {
+    // The internal scheme is this process's own pages: there is nothing about
+    // one for an ad filter to judge, and a subresource or subframe aimed at one
+    // is a page trying to run an action behind the user's back — an `<img>` at
+    // `flint://history?clear=1` reaches the protocol handler and clears history.
+    // Only a top-level navigation, which security.js already gates, gets
+    // through.
+    if (isInternalUrl(details.url)) {
+      callback(
+        isInternalSubresourceRequest(details.url, details.resourceType) ? { cancel: true } : {},
+      );
+      return;
+    }
+
     // Transport first: an upgraded request has to be the one the engine judges.
     try {
       const redirect = onBefore(details);

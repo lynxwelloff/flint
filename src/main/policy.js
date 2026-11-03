@@ -171,9 +171,16 @@ function isInternalUrl(value) {
   return parseInternalUrl(value) !== null;
 }
 
-/** URLs the tab loader will accept (main process is trusted to call this). */
+/**
+ * URLs the tab loader will accept (main process is trusted to call this).
+ *
+ * `data:` is not one of them. Nothing in the browser produces such a URL — the
+ * address bar turns one into a search and a page cannot navigate to one — so
+ * allowing it here only widened what a saved profile or a closed-tab record
+ * could ask a tab to display. A `data:` page has no origin to hold responsible.
+ */
 function canLoadInTab(value) {
-  return isWebUrl(value) || isInternalUrl(value) || String(value).startsWith('data:');
+  return isWebUrl(value) || isInternalUrl(value);
 }
 
 /**
@@ -188,6 +195,23 @@ function isAllowedContentNavigation(value, { currentUrl = '' } = {}) {
   if (isWebUrl(value)) return true;
   if (!parseInternalUrl(value)) return false;
   return parseInternalUrl(currentUrl) !== null;
+}
+
+/**
+ * A request that must not reach the internal scheme.
+ *
+ * An internal page's actions are ordinary links (`flint://history?clear=1`,
+ * `flint://addons?install=…`, `flint://settings?dns=off`), which is what makes
+ * the scheme work without a bridge. Chromium refuses a form submission or a
+ * `fetch` to it, and security.js blocks top-level navigations and `window.open`
+ * — but a page *can* point an `<img>` or an `<iframe>` at it, and that request
+ * reaches the protocol handler and runs whatever the URL names. Only a
+ * top-level navigation is a user opening a page, so everything else is refused
+ * before it is sent.
+ */
+function isInternalSubresourceRequest(value, resourceType) {
+  if (!parseInternalUrl(value)) return false;
+  return resourceType !== 'mainFrame';
 }
 
 /**
@@ -439,6 +463,7 @@ module.exports = {
   internalUrl,
   isAllowedContentNavigation,
   isDangerousDownload,
+  isInternalSubresourceRequest,
   isInternalUrl,
   isIpLiteral,
   isLikelyHost,

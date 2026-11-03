@@ -215,13 +215,19 @@ class TabManager {
       // Restoring the entries navigates to the active one itself, so there is no
       // second request for the same page. Only the addresses are kept (no
       // pageState), so going back or forward later re-requests that page.
+      //
+      // The contents are held in a local: `view.webContents` reads as undefined
+      // once the view is gone, and a restore that settles after the tab was
+      // closed would then throw out of the handler below as an unhandled
+      // rejection. A destroyed WebContents object still answers `isDestroyed()`.
+      const contents = view.webContents;
       const activeUrl = history.entries[history.index]?.url ?? history.entries.at(-1).url;
-      if (parseInternalUrl(activeUrl)) this.internalLoads.add(view.webContents.id);
-      view.webContents.navigationHistory
+      if (parseInternalUrl(activeUrl)) this.internalLoads.add(contents.id);
+      contents.navigationHistory
         .restore({ entries: history.entries, index: history.index })
         .then(() => {
-          if (!view.webContents.isDestroyed()) {
-            view.webContents
+          if (!contents.isDestroyed()) {
+            contents
               .executeJavaScript(`(${applyViewState.toString()})(${JSON.stringify(viewState)})`, true)
               .catch(() => {});
           }
@@ -230,9 +236,7 @@ class TabManager {
           // A rejection usually means the entry failed to load, which the
           // did-fail-load handler already turns into an error page. Only a tab
           // that committed nothing at all needs the plain load.
-          if (!view.webContents.isDestroyed() && !view.webContents.getURL()) {
-            this.#load(view.webContents, target);
-          }
+          if (!contents.isDestroyed() && !contents.getURL()) this.#load(contents, target);
         });
     } else {
       this.#load(view.webContents, target);

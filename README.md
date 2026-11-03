@@ -72,6 +72,13 @@ If `npm start` does nothing useful:
 - **The filter engine is parsed during startup**, so the very first page is
   filtered instead of racing the loader. A navigation that arrives before the
   engine is ready waits for it rather than loading unfiltered.
+- **A page view appends one line.** Recording a visit does not rewrite the
+  history list: the visit goes to the end of a journal, and the list is folded
+  back into its own file once per launch — or immediately when you remove
+  something. Measured with history at its 3000-entry cap (434 KB), **0.004 ms
+  median to append a visit against 0.32 ms to rewrite the list**: about 74× less
+  work per page view. A corrupt or slow history file also cannot take the
+  bookmarks and exceptions down with it.
 - **The browser UI is reconciled, not rebuilt.** A page load emits several state
   updates (start, title, block bursts, stop); the tab strip now updates only what
   changed, at most once per frame — measured in the e2e harness as 2 DOM updates
@@ -195,7 +202,8 @@ so it can be read and tested in one place.
 | Reload / hard reload | `Ctrl+R` / `Ctrl+Shift+R`, `F5` |
 | Find in page | `Ctrl+F` |
 | Bookmark this page | `Ctrl+D` |
-| Bookmarks / history | `Ctrl+Shift+O` / `Ctrl+H` |
+| Bookmarks | `Ctrl+Shift+O` |
+| History | `Ctrl+H`, `Ctrl+Shift+Del` |
 | Add-ons | `Ctrl+Shift+A` |
 | Downloads | `Ctrl+J` |
 | Print / save as PDF | `Ctrl+P` / `Ctrl+Shift+P` |
@@ -215,6 +223,27 @@ a privileged scheme. They are rendered as inert HTML with a strict response CSP,
 no preload and no bridge: the only script is a per-response nonce'd handler over
 rows that are already on the page (row filtering on the lists, the colour picker
 on settings).
+
+An action on one of those pages is a **form, and a POST** (`flint://history`
+with `clear=1`, `flint://sites` with `clear=all`, `flint://addons` with
+`install=…`). A GET only renders a page, so no URL — a bookmark, a link, a typed
+address, a redirect — can change a setting or erase history.
+
+That split does two things. It is what lets the scheme work without a bridge:
+the form body is the message, so nothing in the page needs to reach the main
+process. And it is what stops the web from acting on you: Chromium refuses a
+form or a `fetch` from a page to a custom scheme, but it does deliver an `<img>`
+or an `<iframe>` aimed at one, so a page could otherwise have fired
+`flint://sites?clear=all` on your behalf. Only a top-level navigation is the user
+opening a page, so anything else aimed at `flint://` is cancelled in the
+session's request filter before the handler runs — and the handler reads actions
+from the form body only, never from the query string, so the two are independent
+layers.
+
+Each action is `<form class="act">` with `display: contents`, so its button sits
+exactly where the link used to and the layout does not gain a box. The one field
+a form cannot submit on its own — the colour picker — is submitted by the page's
+nonce'd script when the picker closes, into the same POST.
 
 ## Memory
 
@@ -240,14 +269,16 @@ which inflates them about equally and is not representative of real hardware.
 ## Verification
 
 ```bash
-npm test          # 125 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, suggestions, phishing list
-npm run test:e2e  # 238 checks against the real browser (needs Xvfb/Linux)
+npm run lint      # every source and test file parses
+npm test          # 134 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, suggestions, phishing list
+npm run test:e2e  # 246 checks against the real browser (needs Xvfb/Linux)
 ```
 
-Both suites run in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on every
+All three run in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on every
 push to `main` and every pull request, with Xvfb for the end-to-end half. The
-release workflow calls that same file, so a tag is gated on exactly what a pull
-request is.
+parse check runs first and covers every file, including modules neither suite
+happens to import yet. The release workflow calls that same file, so a tag is
+gated on exactly what a pull request is.
 
 The unit suite covers URL resolution, permission decisions, settings and accent
 validation, the shortcut map (including `Ctrl+9` as the last tab,
@@ -263,22 +294,28 @@ the favicon cache (image sniffing, size cap, bounding, persistence, no writes
 from a private window), the HTTPS upgrade (which requests qualify, the hosts it
 exempts, the retry-after-failure and downgrade-only-after-upgrade rules, and the
 certificate-error boundary), the download-name sanitiser (path, control and bidi
-characters), the add-on source allowlist, the bookmarks/history/exception store,
-the suggestion ranker (host beats title, a bookmark above a visit, one row per
-page, no internal or `data:` pages, the cap) and the phishing list (hosts-file,
-adblock and bare-domain formats, subdomain matching without matching the parent,
-case and trailing dots, the cached list used without a network call, a stale
-cache refreshed and rewritten, a failed refresh keeping what was there, and an
-injected list never replaced by a download).
+characters), the add-on source allowlist, the bookmarks/history/exception store
+(including a hand-edited profile full of nonsense, which is validated on load
+rather than trusted) and the visit journal (an append that leaves the list
+alone, replay order across a restart, a line cut short by a crash costing only
+its own visit, a removed page staying removed, and the fold that keeps the
+journal bounded), the suggestion ranker (host beats title, a bookmark above a
+visit, one row per page, no internal or `data:` pages, the cap) and the phishing
+list (hosts-file, adblock and bare-domain formats, subdomain matching without
+matching the parent, case and trailing dots, the cached list used without a
+network call, a stale cache refreshed and rewritten, a failed refresh keeping
+what was there, and an injected list never replaced by a download).
 
 The e2e harness boots the actual window, serves a local page and asserts, among
 other things: sandbox and missing `require`/`process`/bridge inside pages,
 permission denial and per-site granting, tracker blocking with per-host stats,
 exceptions taking effect on a real reload, `window.open` → managed tab, refused
 `javascript:`/`file:` navigations, refused self-signed certificates, find-in-page
-match counts, bookmarks/history round-trips through `flint://` pages,
-private-session isolation with no history recorded, the first page load being
-filtered, a homograph host being flagged and shown in punycode, a disguised
+match counts, bookmarks/history round-trips through `flint://` pages, an `<img>`
+or an `<iframe>` aimed at a `flint://` action reaching nothing, a GET carrying
+the old action parameters changing nothing, while the same action posted from
+the page's own form still lands, private-session isolation with no history
+recorded, the first page load being filtered, a homograph host being flagged and shown in punycode, a disguised
 executable being deleted after download while a genuine text file survives,
 the tab strip's DOM cost per load, the new-tab button sitting against the last
 tab right after its close button rather than at the far end of the strip, a new
@@ -317,8 +354,9 @@ tab, typing into the address bar listing the matching bookmarked page with a sta
 arrow keys highlighting it and `Enter` opening it, `Esc` closing the list while
 keeping what was typed, a listed host (and its subdomain) being replaced by the
 warning page with the blocked address left in the address bar while an unlisted
-page still loads, and a second window opened after a "restart" bringing back the
-saved tabs, one for one, on the tab that was in front.
+page still loads, a second window opened after a "restart" bringing back the
+saved tabs, one for one, on the tab that was in front, and no unhandled rejection
+reaching the main process.
 
 ## Packaging and releases
 
@@ -341,6 +379,10 @@ cleanly when they are absent:
 
 - `CSC_LINK`, `CSC_KEY_PASSWORD` — code-signing certificate (macOS `.p12`, Windows)
 - `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` — macOS notarization
+
+What has to be true before a tag is pushed — signing, the update feed, the
+missing `LICENSE`, the per-platform smoke test — is a checklist in
+[RELEASING.md](RELEASING.md).
 
 At runtime the updater reads the baked-in feed; `FLINT_UPDATE_URL` overrides it
 with a `generic` feed. Update metadata is fetched over HTTPS and payloads are
@@ -405,10 +447,11 @@ corporate networks); `FLINT_DNS_MODE=off` disables it entirely.
 - Unsigned builds unless the signing secrets above are configured.
 - Linux AppImage needs unprivileged user namespaces (default on Arch/Fedora;
   `--no-sandbox` would defeat the sandbox).
-- The e2e harness needs a display; it runs under `xvfb-run` locally and is
-  intentionally not part of the release workflow, because GitHub's Ubuntu runners
-  restrict unprivileged user namespaces and the Chromium sandbox would fail there
-  for reasons unrelated to this code.
+- The e2e harness needs a display. It runs under `xvfb-run` locally and on
+  GitHub's Ubuntu runners, where the workflow makes Electron's sandbox helper
+  setuid first because those runners restrict unprivileged user namespaces;
+  `--no-sandbox` is what the suite exists to avoid. The release workflow calls
+  the same file, so a tagged build is gated on it too.
 - Auto-update is wired but untested against a live feed from this environment.
 - In `secure` DNS mode a network that blocks both DoH resolvers cannot resolve
   anything until the mode is relaxed with `FLINT_DNS_MODE=automatic`.

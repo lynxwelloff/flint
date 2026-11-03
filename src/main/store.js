@@ -6,12 +6,19 @@
  * Plain JSON on disk, written atomically (temp file + rename) and debounced so a
  * burst of navigations does not turn into a burst of writes. Nothing here ever
  * leaves the machine.
+ *
+ * History is kept in its own files, and deliberately not in one rewrite. At its
+ * 3000-entry cap the list is a few hundred kilobytes, and a visit used to rewrite
+ * all of it. Now a visit appends one line to a journal (`…-visits.log`) and the
+ * list itself (`…-history.json`, the snapshot) is written only when something is
+ * removed, or once per launch to fold the journal back in. Nothing else in the
+ * profile is touched on the browsing path.
  */
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { hostFromUrl, isInternalUrl, isWebUrl } = require('./policy');
+const { canLoadInTab, hostFromUrl, isInternalUrl, isWebUrl } = require('./policy');
 const { isSettingName, normalizeSettings } = require('./settings');
 
 const MAX_HISTORY = 3000;
@@ -22,17 +29,24 @@ const MAX_CLOSED_TABS = 25;
 const MAX_TRAIL_ENTRIES = 30;
 const MAX_SESSION_TABS = 30;
 
-function emptyData() {
-  return {
-    version: 1,
-    bookmarks: [],
-    history: [],
-    sites: {},
-    settings: {},
-    downloads: [],
-    closedTabs: [],
-    session: null,
-  };
+/**
+ * Where history goes, derived from the data file so the two stay together: a
+ * profile passed to the constructor as `/x/flint-data.json` writes
+ * `/x/flint-data-history.json`. A test that points two stores at the same
+ * directory therefore still gets two histories.
+ */
+function historyFileFor(file) {
+  const { dir, name } = path.parse(file);
+  return path.join(dir, `${name}-history.json`);
+}
+
+/**
+ * The visit journal, derived the same way: `/x/flint-data.json` appends to
+ * `/x/flint-data-visits.log`, one JSON visit per line, oldest first.
+ */
+function journalFileFor(file) {
+  const { dir, name } = path.parse(file);
+  return path.join(dir, `${name}-visits.log`);
 }
 
 /**
@@ -127,7 +141,9 @@ function normalizeClosedTab(tab) {
   if (!tab || typeof tab !== 'object') return null;
   if (typeof tab.id !== 'string' || !tab.id) return null;
   if (typeof tab.url !== 'string') return null;
-  if (!isWebUrl(tab.url) && !isInternalUrl(tab.url) && !tab.url.startsWith('data:')) return null;
+  // Only a tab the browser could open again is worth keeping: the loader's own
+  // gate decides, so a `data:` or `file:` address is not a closed tab.
+  if (!canLoadInTab(tab.url)) return null;
   return {
     id: tab.id,
     url: tab.url,
@@ -137,6 +153,89 @@ function normalizeClosedTab(tab) {
     trail: normalizeTrail(tab.trail),
     state: normalizeViewState(tab.state),
   };
+}
+
+/** One bookmark, or null when the entry cannot be listed or opened safely. */
+function normalizeBookmark(bookmark) {
+  if (!bookmark || typeof bookmark !== 'object') return null;
+  if (typeof bookmark.url !== 'string' || !isWebUrl(bookmark.url)) return null;
+  return {
+    // The list removes by id, so an entry without a usable one would be
+    // impossible to delete from the UI.
+    id:
+      typeof bookmark.id === 'string' && bookmark.id
+        ? bookmark.id.slice(0, 40)
+        : crypto.randomUUID().slice(0, 8),
+    url: bookmark.url,
+    title:
+      typeof bookmark.title === 'string'
+        ? bookmark.title.slice(0, 300)
+        : hostFromUrl(bookmark.url),
+    addedAt: Number(bookmark.addedAt) || Date.now(),
+  };
+}
+
+/** One history entry, or null. Order is the order it will be shown in. */
+function normalizeHistoryEntry(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+  if (typeof entry.url !== 'string' || !isWebUrl(entry.url)) return null;
+  const visits = Number(entry.visits);
+  return {
+    url: entry.url,
+    title: typeof entry.title === 'string' ? entry.title.slice(0, 300) : '',
+    visitedAt: Number(entry.visitedAt) || Date.now(),
+    visits: Number.isFinite(visits) && visits > 0 ? Math.round(visits) : 1,
+  };
+}
+
+/**
+ * One site's exceptions, reduced to what the policy understands. A hand-edited
+ * file, or one written by an older version, must not be able to leave a
+ * permission or an allow-rule in a shape the rest of the browser trips over.
+ */
+function normalizeSiteEntry(entry) {
+  if (!entry || typeof entry !== 'object') return null;
+
+  const permissions = {};
+  const raw = entry.permissions && typeof entry.permissions === 'object' ? entry.permissions : {};
+  for (const [name, state] of Object.entries(raw)) {
+    if (state === 'allow') permissions[String(name)] = 'allow';
+  }
+
+  const allowHosts = Array.isArray(entry.allowHosts)
+    ? [
+        ...new Set(
+          entry.allowHosts
+            .filter((host) => typeof host === 'string' && host)
+            .map((host) => host.toLowerCase()),
+        ),
+      ]
+    : [];
+
+  const zoom = Number(entry.zoom);
+  const clean = { permissions, allowHosts };
+  if (Number.isFinite(zoom) && zoom > 0 && zoom !== 1) clean.zoom = zoom;
+  return clean;
+}
+
+/** Every site with something granted, keyed by host, pruned and capped. */
+function normalizeSites(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const sites = {};
+  for (const [host, entry] of Object.entries(value)) {
+    const key = String(host ?? '').toLowerCase();
+    const clean = normalizeSiteEntry(entry);
+    if (!key || !clean) continue;
+    // Nothing granted and nothing zoomed: the store would not keep it either.
+    const empty =
+      Object.keys(clean.permissions).length === 0 &&
+      clean.allowHosts.length === 0 &&
+      clean.zoom == null;
+    if (empty) continue;
+    sites[key] = clean;
+    if (Object.keys(sites).length >= MAX_SITES) break;
+  }
+  return sites;
 }
 
 /** One saved download, with every field the panel reads and nothing private. */
@@ -157,60 +256,242 @@ function normalizeDownload(record) {
   };
 }
 
+/**
+ * Fold one visit into a newest-first list: a repeat visit moves its entry to the
+ * front and counts, a new URL is added. Live visits and the journal replay both
+ * go through here, so the two can never disagree about ordering or counts.
+ */
+function foldVisit(history, { url, title, at }) {
+  const index = history.findIndex((entry) => entry.url === url);
+  if (index !== -1) {
+    const [entry] = history.splice(index, 1);
+    entry.visits = (entry.visits ?? 1) + 1;
+    entry.visitedAt = at;
+    if (title) entry.title = title;
+    history.unshift(entry);
+  } else {
+    history.unshift({ url, title: title ?? '', visitedAt: at, visits: 1 });
+    if (history.length > MAX_HISTORY) history.length = MAX_HISTORY;
+  }
+  return history;
+}
+
 class Store {
   constructor(file, { log = console } = {}) {
     this.file = file;
+    this.historyFile = historyFileFor(file);
+    this.journalFile = journalFileFor(file);
     this.log = log;
-    this.data = this.#read();
     this.timer = null;
+    this.historyTimer = null;
+    /** Visits recorded since the journal was last written, oldest first. */
+    this.pendingVisits = [];
+    /** Lines in the journal, so it can be bounded without reading it back. */
+    this.journalLines = 0;
+    /** True when the list itself changed, which a journal cannot express. */
+    this.historyDirty = false;
+    const { data, legacyHistory } = this.#read();
+    this.data = data;
+    this.history = this.#readHistory(legacyHistory);
+  }
+
+  /** Parse one profile file, or null when it is missing or unreadable. */
+  #readJson(file) {
+    try {
+      return JSON.parse(fs.readFileSync(file, 'utf8'));
+    } catch (error) {
+      if (error.code !== 'ENOENT') {
+        this.log.warn?.(
+          `[flint] unreadable ${path.basename(file)}, starting fresh: ${error.message}`,
+        );
+      }
+      return null;
+    }
   }
 
   #read() {
+    const parsed = this.#readJson(this.file) ?? {};
+    const data = {
+      version: 1,
+      bookmarks: Array.isArray(parsed.bookmarks)
+        ? parsed.bookmarks.map(normalizeBookmark).filter(Boolean).slice(0, MAX_BOOKMARKS)
+        : [],
+      sites: normalizeSites(parsed.sites),
+      settings: parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {},
+      downloads: Array.isArray(parsed.downloads)
+        ? parsed.downloads.map(normalizeDownload).filter(Boolean).slice(0, MAX_DOWNLOADS)
+        : [],
+      closedTabs: Array.isArray(parsed.closedTabs)
+        ? parsed.closedTabs.map(normalizeClosedTab).filter(Boolean).slice(0, MAX_CLOSED_TABS)
+        : [],
+      session: normalizeSession(parsed.session),
+    };
+    return {
+      data,
+      // A profile written before history had a file of its own still carries the
+      // list inside the data file; the caller adopts it once.
+      legacyHistory: Array.isArray(parsed.history) ? parsed.history : [],
+    };
+  }
+
+  /**
+   * The saved history, newest first: the snapshot plus whatever the journal holds
+   * since it was written. A profile from before history had files of its own has
+   * the list inside the data file; it is adopted and written out here, so the
+   * move costs nobody their history and only has to happen once.
+   */
+  #readHistory(legacy) {
+    const snapshot = this.#readJson(this.historyFile);
+    const saved = Array.isArray(snapshot?.history) ? snapshot.history : legacy;
+    const history = (Array.isArray(saved) ? saved : [])
+      .map(normalizeHistoryEntry)
+      .filter(Boolean)
+      .slice(0, MAX_HISTORY);
+
+    // Oldest first, so folding puts the most recent visit in front.
+    const journal = this.#readJournal();
+    for (const visit of journal.visits) foldVisit(history, visit);
+    this.journalLines = journal.count;
+
+    // One write per launch at most: a migrated list, or a journal that has been
+    // folded back into a fresh snapshot and emptied.
+    const migrated = !Array.isArray(snapshot?.history) && history.length > 0;
+    if (migrated || journal.count > 0) this.#compactHistory(history);
+    return history;
+  }
+
+  /**
+   * Visits recorded since the snapshot was written, oldest first. A line cut
+   * short by a crash is skipped: its visit is lost, the journal is not.
+   */
+  #readJournal() {
+    let text;
     try {
-      const parsed = JSON.parse(fs.readFileSync(this.file, 'utf8'));
-      return {
-        version: 1,
-        bookmarks: Array.isArray(parsed.bookmarks) ? parsed.bookmarks : [],
-        history: Array.isArray(parsed.history) ? parsed.history : [],
-        sites: parsed.sites && typeof parsed.sites === 'object' ? parsed.sites : {},
-        settings: parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {},
-        downloads: Array.isArray(parsed.downloads)
-          ? parsed.downloads.map(normalizeDownload).filter(Boolean).slice(0, MAX_DOWNLOADS)
-          : [],
-        closedTabs: Array.isArray(parsed.closedTabs)
-          ? parsed.closedTabs.map(normalizeClosedTab).filter(Boolean).slice(0, MAX_CLOSED_TABS)
-          : [],
-        session: normalizeSession(parsed.session),
-      };
+      text = fs.readFileSync(this.journalFile, 'utf8');
     } catch (error) {
       if (error.code !== 'ENOENT') {
-        this.log.warn?.(`[flint] unreadable browsing data, starting fresh: ${error.message}`);
+        this.log.warn?.(`[flint] unreadable visit journal, ignoring it: ${error.message}`);
       }
-      return emptyData();
+      return { visits: [], count: 0 };
     }
+
+    const lines = text.split('\n').filter((line) => line.trim() !== '');
+    const visits = [];
+    for (const line of lines) {
+      let visit;
+      try {
+        visit = JSON.parse(line);
+      } catch {
+        continue; // a partial line from a crash
+      }
+      const at = Number(visit?.visitedAt);
+      if (!visit || !isWebUrl(visit.url) || !Number.isFinite(at) || at <= 0) continue;
+      visits.push({
+        url: visit.url,
+        title: typeof visit.title === 'string' ? visit.title.slice(0, 300) : '',
+        at,
+      });
+    }
+    return { visits, count: lines.length };
   }
 
   scheduleSave() {
     if (this.timer) return;
     this.timer = setTimeout(() => {
       this.timer = null;
-      this.flush();
+      this.#writeData();
     }, 250);
     this.timer.unref?.();
   }
 
+  /** History changes on every visit, so it keeps a timer of its own. */
+  scheduleHistorySave() {
+    if (this.historyTimer) return;
+    this.historyTimer = setTimeout(() => {
+      this.historyTimer = null;
+      this.#saveHistory();
+    }, 250);
+    this.historyTimer.unref?.();
+  }
+
+  /** Write both profile files. Called on quit, so nothing is left in a timer. */
   flush() {
     if (this.timer) {
       clearTimeout(this.timer);
       this.timer = null;
     }
-    const temporary = `${this.file}.tmp`;
+    if (this.historyTimer) {
+      clearTimeout(this.historyTimer);
+      this.historyTimer = null;
+    }
+    this.#writeData();
+    this.#saveHistory();
+  }
+
+  #writeData() {
+    this.#write(this.file, this.data);
+  }
+
+  /** Record what changed about history: appended visits, or a rewritten list. */
+  #saveHistory() {
+    if (this.historyDirty) this.#compactHistory(this.history);
+    else this.#appendVisits();
+  }
+
+  /** One line per visit. This is the write that a page view costs. */
+  #appendVisits() {
+    if (this.pendingVisits.length === 0) return;
+    const visits = this.pendingVisits;
+    this.pendingVisits = [];
+    const text = visits.map((visit) => `${JSON.stringify(visit)}\n`).join('');
+
     try {
-      fs.mkdirSync(path.dirname(this.file), { recursive: true });
-      fs.writeFileSync(temporary, JSON.stringify(this.data), 'utf8');
-      fs.renameSync(temporary, this.file);
+      fs.mkdirSync(path.dirname(this.journalFile), { recursive: true });
+      fs.appendFileSync(this.journalFile, text, 'utf8');
+      this.journalLines += visits.length;
     } catch (error) {
-      this.log.error?.(`[flint] could not save browsing data: ${error.message}`);
+      this.log.error?.(`[flint] could not append to the visit journal: ${error.message}`);
+      return;
+    }
+
+    // Without this a long session would leave a journal that has to be replayed
+    // in full at the next start; folding it back keeps both files bounded.
+    if (this.journalLines > MAX_HISTORY * 2) this.#compactHistory(this.history);
+  }
+
+  /**
+   * Write the list as the snapshot and empty the journal.
+   *
+   * The journal goes first: a crash between the two must not leave visits that
+   * the snapshot has already been asked to forget (a page the user removed would
+   * come back on the next start). Losing the most recent visits to that same
+   * crash is the lesser cost, and the snapshot is still written atomically.
+   */
+  #compactHistory(history) {
+    this.pendingVisits = [];
+    this.historyDirty = false;
+    try {
+      fs.mkdirSync(path.dirname(this.journalFile), { recursive: true });
+      fs.writeFileSync(this.journalFile, '', 'utf8');
+      this.journalLines = 0;
+    } catch (error) {
+      this.log.error?.(`[flint] could not reset the visit journal: ${error.message}`);
+    }
+
+    // Versioned like the data file, so a future format change has a marker even
+    // though the variable name needs no key.
+    this.#write(this.historyFile, { version: 1, history });
+  }
+
+  /** Atomic replace: a half-written profile is never what the next start reads. */
+  #write(file, value) {
+    const temporary = `${file}.tmp`;
+    try {
+      fs.mkdirSync(path.dirname(file), { recursive: true });
+      fs.writeFileSync(temporary, JSON.stringify(value), 'utf8');
+      fs.renameSync(temporary, file);
+    } catch (error) {
+      this.log.error?.(`[flint] could not save ${path.basename(file)}: ${error.message}`);
     }
   }
 
@@ -233,25 +514,16 @@ class Store {
 
   recordVisit({ url, title = '', at = Date.now() }) {
     if (!isWebUrl(url)) return;
-    const history = this.data.history;
-    const index = history.findIndex((entry) => entry.url === url);
-
-    if (index !== -1) {
-      const [entry] = history.splice(index, 1);
-      entry.visits = (entry.visits ?? 1) + 1;
-      entry.visitedAt = at;
-      if (title) entry.title = title;
-      history.unshift(entry);
-    } else {
-      history.unshift({ url, title, visitedAt: at, visits: 1 });
-      if (history.length > MAX_HISTORY) history.length = MAX_HISTORY;
-    }
-    this.scheduleSave();
+    foldVisit(this.history, { url, title, at });
+    // The journal records the visit, not the list: a page view appends one line
+    // instead of rewriting every entry there is.
+    this.pendingVisits.push({ url, title, visitedAt: at });
+    this.scheduleHistorySave();
   }
 
   searchHistory(query = '', limit = 200) {
     const needle = String(query).toLowerCase().trim();
-    const source = this.data.history;
+    const source = this.history;
     const matches = needle
       ? source.filter(
           (entry) =>
@@ -263,13 +535,17 @@ class Store {
   }
 
   removeHistory(url) {
-    this.data.history = this.data.history.filter((entry) => entry.url !== url);
-    this.scheduleSave();
+    this.history = this.history.filter((entry) => entry.url !== url);
+    // A removal is not a visit: it cannot be expressed as an append, so the list
+    // is rewritten and the journal emptied with it.
+    this.historyDirty = true;
+    this.scheduleHistorySave();
   }
 
   clearHistory() {
-    this.data.history = [];
-    this.scheduleSave();
+    this.history = [];
+    this.historyDirty = true;
+    this.scheduleHistorySave();
   }
 
   // ---------- bookmarks ----------
@@ -513,4 +789,4 @@ class Store {
   }
 }
 
-module.exports = { Store };
+module.exports = { Store, historyFileFor, journalFileFor };
