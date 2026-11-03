@@ -1,0 +1,101 @@
+# Flathub manifest for Flint.
+#
+# The app source is pinned to a commit because Flathub builds offline and must
+# get the same tree every time. Update the commit together with the release
+# version, then regenerate node-sources.json from package-lock.json.
+#
+# The Electron BaseApp supplies zypak, which keeps Chromium's own sandbox
+# working inside the Flatpak sandbox. Do not replace it with --no-sandbox.
+
+app-id: io.github.lynxwelloff.flint
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+base: org.electronjs.Electron2.BaseApp
+base-version: '26.08'
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.node24
+command: flint
+separate-locales: false
+
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --share=network
+  - --filesystem=xdg-download
+  - --talk-name=org.freedesktop.secrets
+  - --env=XCURSOR_PATH=/run/host/user-share/icons:/run/host/share/icons
+  - --env=ELECTRON_TRASH=gio
+
+build-options:
+  append-path: /usr/lib/sdk/node24/bin
+  env:
+    NPM_CONFIG_LOGLEVEL: info
+
+modules:
+  - name: flint
+    buildsystem: simple
+    build-options:
+      env:
+        XDG_CACHE_HOME: /run/build/flint/flatpak-node/cache
+        npm_config_cache: /run/build/flint/flatpak-node/npm-cache
+        npm_config_nodedir: /usr/lib/sdk/node24
+        npm_config_offline: 'true'
+        ELECTRON_CACHE: /run/build/flint/flatpak-node/cache/electron
+        electron_config_cache: /run/build/flint/flatpak-node/cache/electron
+    build-commands:
+      # All npm and Electron archives are supplied by node-sources.json, so the
+      # build never reaches the network.
+      - npm ci --offline --no-audit --no-fund
+
+      # --linux dir avoids electron-builder's AppImage/deb/rpm targets, which
+      # would download tools that are not part of the Flatpak build. The arch
+      # arguments come from flatpak-node-generator so ARM builds work too.
+      - |
+        node -e "const fs=require('fs');const p=JSON.parse(fs.readFileSync('package.json'));p.build.linux.target=['dir'];fs.writeFileSync('package.json',JSON.stringify(p,null,2));"
+        . ../flatpak-node/electron-builder-arch-args.sh
+        ./node_modules/.bin/electron-builder --linux dir $ELECTRON_BUILDER_ARCH_ARGS
+
+      - |
+        install -d /app/flint
+        cp -a dist/linux*unpacked/. /app/flint/
+        # The Flatpak is updated by flatpak, not by the AppImage updater.
+        rm -f /app/flint/resources/app-update.yml
+        # Electron must see the Flathub app ID as its desktop filename, or the
+        # window icon and app matching break under Wayland.
+        patch-electron-desktop-filename /app/flint/resources/app.asar
+        chmod 755 /app/flint/flint /app/flint/chrome-sandbox
+
+      - install -Dm755 run.sh /app/bin/flint
+      - install -Dm644 io.github.lynxwelloff.flint.desktop /app/share/applications/io.github.lynxwelloff.flint.desktop
+      - install -Dm644 io.github.lynxwelloff.flint.metainfo.xml /app/share/metainfo/io.github.lynxwelloff.flint.metainfo.xml
+      - install -Dm644 io.github.lynxwelloff.flint.png /app/share/icons/hicolor/512x512/apps/io.github.lynxwelloff.flint.png
+      - install -Dm644 LICENSE /app/share/licenses/io.github.lynxwelloff.flint/LICENSE
+
+    sources:
+      # This is the application source, not the Flathub manifest repository.
+      # Move the commit forward when preparing a new Flathub release.
+      - type: git
+        url: https://github.com/lynxwelloff/flint.git
+        commit: 0bd5e09a62754385b4e8f21a9bae2380f1ce9773
+        dest: flint
+
+      - node-sources.json
+
+      - type: file
+        path: run.sh
+        dest: flint
+      - type: file
+        path: io.github.lynxwelloff.flint.desktop
+        dest: flint
+      - type: file
+        path: io.github.lynxwelloff.flint.metainfo.xml
+        dest: flint
+      - type: file
+        path: io.github.lynxwelloff.flint.png
+        dest: flint
+
+    subdir: flint

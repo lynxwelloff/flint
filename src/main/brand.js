@@ -10,7 +10,7 @@ module.exports = {
   slug: 'flint',
   tagline: 'Fast by default. Locked down by default.',
   /** Reverse-DNS id used by the packager and the update feed. */
-  appId: 'io.flint.browser',
+  appId: 'io.github.lynxwelloff.flint',
   /** Privileged scheme that serves the internal pages (flint://history, …). */
   scheme: 'flint',
   /** Window / launcher icon inside assets/. */

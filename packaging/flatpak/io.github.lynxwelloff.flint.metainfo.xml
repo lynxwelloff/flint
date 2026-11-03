@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Copyright 2026 lynxwelloff -->
+<component type="desktop-application">
+  <id>io.github.lynxwelloff.flint</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <project_license>MIT</project_license>
+  <name>Flint</name>
+  <summary>Fast, security-hardened web browser</summary>
+
+  <developer id="io.github.lynxwelloff">
+    <name>lynxwelloff</name>
+  </developer>
+
+  <description>
+    <p>Flint is a fast web browser with a small, security-minded shell around Chromium.</p>
+    <p>It blocks known trackers and malware hosts before requests leave the process, keeps tabs asleep until they are needed, and makes the security policy visible instead of hiding it in a settings page.</p>
+    <ul>
+      <li>Tracker, ad, and malware-host blocking</li>
+      <li>Per-site exceptions for blocked hosts</li>
+      <li>Tab sleeping and a compact tab strip</li>
+      <li>Private windows with a separate profile</li>
+      <li>Secure DNS and HTTPS-first navigation</li>
+    </ul>
+  </description>
+
+  <launchable type="desktop-id">io.github.lynxwelloff.flint.desktop</launchable>
+  <icon type="stock">io.github.lynxwelloff.flint</icon>
+
+  <categories>
+    <category>Network</category>
+    <category>WebBrowser</category>
+  </categories>
+  <keywords>
+    <keyword>web</keyword>
+    <keyword>browser</keyword>
+    <keyword>internet</keyword>
+    <keyword>privacy</keyword>
+  </keywords>
+
+  <url type="homepage">https://github.com/lynxwelloff/flint</url>
+  <url type="bugtracker">https://github.com/lynxwelloff/flint/issues</url>
+  <url type="vcs-browser">https://github.com/lynxwelloff/flint</url>
+
+  <screenshots>
+    <screenshot type="default">
+      <image>https://raw.githubusercontent.com/lynxwelloff/flint/0bd5e09a62754385b4e8f21a9bae2380f1ce9773/assets/screenshots/browsing.png</image>
+      <caption>Browsing with the shield panel open</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/lynxwelloff/flint/0bd5e09a62754385b4e8f21a9bae2380f1ce9773/assets/screenshots/newtab.png</image>
+      <caption>The new tab page</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/lynxwelloff/flint/0bd5e09a62754385b4e8f21a9bae2380f1ce9773/assets/screenshots/settings.png</image>
+      <caption>Settings for theme, search, and DNS</caption>
+    </screenshot>
+    <screenshot>
+      <image>https://raw.githubusercontent.com/lynxwelloff/flint/0bd5e09a62754385b4e8f21a9bae2380f1ce9773/assets/screenshots/light.png</image>
+      <caption>The light theme</caption>
+    </screenshot>
+  </screenshots>
+
+  <releases>
+    <release version="1.0.0" date="2026-11-03">
+      <description>
+        <p>First release.</p>
+      </description>
+    </release>
+  </releases>
+
+  <content_rating type="oars-1.1"/>
+</component>

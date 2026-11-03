@@ -71,8 +71,8 @@ it. Running the AppImage without the flag still works and writes nothing.
 
 ### Arch Linux and Arch-based distributions
 
-Flint has no official pacman package and no AUR recipe yet. The AppImage is the
-simplest install on Arch Linux and the distributions built on it — Omarchy,
+Flint has no official pacman package and no published AUR package yet. The
+AppImage is the simplest install on Arch Linux and the distributions built on it — Omarchy,
 EndeavourOS, CachyOS, Manjaro, Garuda Linux and the rest. It is the same x86_64
 build as the other Linux downloads and needs no compilation. A source PKGBUILD
 is included for a native local package.
@@ -159,8 +159,10 @@ profile in `~/.config/Flint` alone.
 
 There is no official `flint` package in the Arch repositories or the AUR as of
 this writing, and converting the `.deb` with `debtap` is not a supported
-install. An AUR `flint-bin` package would additionally need the published
-AppImage and its checksum.
+install. An AUR `flint-bin` recipe template and renderer are in
+`packaging/arch/flint-bin`; the recipe is rendered from the published AppImage
+and its checksum. A Flathub recipe is in `packaging/flatpak`; it also waits for
+the repository and release to be public.
 
 **macOS** — open the dmg and drag Flint into Applications. The dmg is arm64
 only, so an Intel Mac has no build here.
@@ -472,7 +474,7 @@ which inflates them about equally and is not representative of real hardware.
 
 ```bash
 npm run lint      # every source and test file parses
-npm test          # 200 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository, source rules
+npm test          # 211 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository, AUR recipe rendering, source rules
 npm run test:e2e  # 310 checks against the real browser (needs Xvfb/Linux)
 ```
 

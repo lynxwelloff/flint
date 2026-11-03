@@ -22,7 +22,8 @@
     "test:e2e": "xvfb-run -a electron test/e2e.cjs",
     "dist": "electron-builder --linux",
     "dist:dir": "electron-builder --dir",
-    "repo": "node scripts/build-repo.cjs"
+    "repo": "node scripts/build-repo.cjs",
+    "bootstrap": "node scripts/build-repo-bootstrap.cjs"
   },
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.20.3",
@@ -33,7 +34,7 @@
     "electron-builder": "^26.18.0"
   },
   "build": {
-    "appId": "io.flint.browser",
+    "appId": "io.github.lynxwelloff.flint",
     "productName": "Flint",
     "artifactName": "Flint-${version}-${os}-${arch}.${ext}",
     "asar": true,

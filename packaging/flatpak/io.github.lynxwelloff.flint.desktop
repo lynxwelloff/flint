@@ -1,0 +1,11 @@
+[Desktop Entry]
+Name=Flint
+Comment=Fast, security-hardened web browser
+Exec=flint %U
+Terminal=false
+Type=Application
+Icon=io.github.lynxwelloff.flint
+StartupWMClass=flint
+Categories=Network;WebBrowser;
+MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;
+Keywords=web;browser;internet;privacy;
