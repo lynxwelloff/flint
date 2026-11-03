@@ -270,7 +270,7 @@ which inflates them about equally and is not representative of real hardware.
 
 ```bash
 npm run lint      # every source and test file parses
-npm test          # 134 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, suggestions, phishing list
+npm test          # 135 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, suggestions, phishing list, source rules
 npm run test:e2e  # 246 checks against the real browser (needs Xvfb/Linux)
 ```
 
@@ -381,8 +381,7 @@ cleanly when they are absent:
 - `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` — macOS notarization
 
 What has to be true before a tag is pushed — signing, the update feed, the
-missing `LICENSE`, the per-platform smoke test — is a checklist in
-[RELEASING.md](RELEASING.md).
+per-platform smoke test — is a checklist in [RELEASING.md](RELEASING.md).
 
 At runtime the updater reads the baked-in feed; `FLINT_UPDATE_URL` overrides it
 with a `generic` feed. Update metadata is fetched over HTTPS and payloads are
@@ -462,3 +461,12 @@ corporate networks); `FLINT_DNS_MODE=off` disables it entirely.
 - Homograph detection only flags Latin-plus-confusable mixes; eccentrically
   registered single-script names still render, which is why the omnibox always
   shows the punycode form.
+
+## Documents
+
+- [PRIVACY.md](PRIVACY.md) — the complete list of what the browser fetches on its
+  own, where it goes, and what stays in your profile.
+- [SECURITY.md](SECURITY.md) — how to report a vulnerability privately, and what
+  is in and out of scope.
+- [RELEASING.md](RELEASING.md) — the release checklist.
+- [LICENSE](LICENSE) — MIT.
