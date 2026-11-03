@@ -28,7 +28,40 @@ effort went into the policies layered on top of the engine.
 
 ## Install and run
 
-Flint runs from source. There is no installer to download yet.
+Releases carry installable builds — a Linux `.deb`, `.rpm` and AppImage, a Windows
+installer and a macOS dmg — on the
+[releases page](https://github.com/lynxwelloff/flint/releases). Pick the one your
+system already knows how to install.
+
+**Debian, Ubuntu, Mint** — apt resolves the dependencies from the file:
+
+```bash
+sudo apt install ./Flint-<version>-linux-amd64.deb
+```
+
+**Fedora, RHEL** — dnf does the same:
+
+```bash
+sudo dnf install ./Flint-<version>-linux-x86_64.rpm
+```
+
+Either package puts `flint` on your `PATH`, adds it to the applications menu, and
+registers it for http/https links; `sudo apt remove flint` (or `sudo dnf remove
+flint`) takes it out again. Neither disables the Chromium sandbox: the package
+sets the sandbox helper's mode from whether the kernel allows unprivileged user
+namespaces, and installs an AppArmor profile on Ubuntu 24.04+ instead of asking
+you to relax that setting. A packaged install does not self-update — the next
+release is installed the same way — while the AppImage is the format the updater
+replaces in place.
+
+**Any distribution, without root** — the AppImage:
+
+```bash
+chmod +x Flint-<version>-linux-x86_64.AppImage
+./Flint-<version>-linux-x86_64.AppImage
+```
+
+### From source
 
 | Requirement | |
 | --- | --- |
@@ -397,12 +430,22 @@ reaching the main process.
 ## Packaging and releases
 
 ```bash
-npm run dist       # dist/Flint-<version>-linux-x86_64.AppImage
+npm run dist       # AppImage, .deb and .rpm under dist/
 npm run dist:dir   # unpacked build, faster for checking packaging
 ```
 
-`electron-builder` config lives in `package.json` (AppImage, dmg, nsis), with
-icons generated from [`assets/flint.svg`](assets/flint.svg).
+`electron-builder` config lives in `package.json` (AppImage, deb, rpm, dmg,
+nsis), with icons generated from [`assets/flint.svg`](assets/flint.svg).
+
+The rpm target goes through `rpmbuild`, so it needs that tool installed
+(`sudo apt install rpm`, or `rpm-tools` on Arch); the other two build anywhere.
+To skip it on a machine without it, name the targets:
+`npx electron-builder --linux AppImage deb`.
+
+What the Linux packages install is what makes them the easy path: `/opt/Flint`,
+a `/usr/bin/flint` alternative, the `.desktop` entry and icon, and — on a system
+that restricts unprivileged user namespaces — a setuid `chrome-sandbox` plus an
+AppArmor profile, which is why the sandbox stays on after `apt install`.
 
 The packaged `.desktop` entry keeps the Chromium sandbox: `linux.executableArgs`
 is empty, because electron-builder otherwise injects `--no-sandbox`, which would
@@ -496,14 +539,18 @@ corporate networks); `FLINT_DNS_MODE=off` disables it entirely.
 - Unsigned builds unless the signing secrets above are configured. The macOS
 dmg is arm64 only (the runner is Apple silicon), so an Intel Mac has nothing to
 install; the Linux and Windows builds are x64.
-- Linux AppImage needs unprivileged user namespaces (default on Arch/Fedora;
-  `--no-sandbox` would defeat the sandbox).
+- Linux builds need a working Chromium sandbox: the AppImage wants unprivileged
+  user namespaces (default on Arch and Fedora; `--no-sandbox` would defeat it),
+  while the `.deb` and `.rpm` install a setuid helper and an AppArmor profile
+  where that namespace policy is restricted.
 - The e2e harness needs a display. It runs under `xvfb-run` locally and on
   GitHub's Ubuntu runners, where the workflow makes Electron's sandbox helper
   setuid first because those runners restrict unprivileged user namespaces;
   `--no-sandbox` is what the suite exists to avoid. The release workflow calls
   the same file, so a tagged build is gated on it too.
-- Auto-update is wired but untested against a live feed from this environment.
+- Auto-update is wired but untested against a live feed from this environment,
+  and on Linux it applies to the AppImage: a `.deb` or `.rpm` install is replaced
+  by installing the next package, not by the updater.
 - In `secure` DNS mode a network that blocks both DoH resolvers cannot resolve
   anything until the mode is relaxed with `FLINT_DNS_MODE=automatic`.
 - The HTTPS upgrade skips hosts where a browser-owned TLS error would be worse

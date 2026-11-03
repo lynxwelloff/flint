@@ -4,7 +4,11 @@
   "version": "0.4.0",
   "description": "A fast, security-hardened web browser.",
   "license": "MIT",
-  "author": "Flint",
+  "author": {
+    "name": "Flint",
+    "email": "344101452+lynxwelloff@users.noreply.github.com"
+  },
+  "homepage": "https://github.com/lynxwelloff/flint",
   "desktopName": "flint.desktop",
   "main": "src/main/index.js",
   "engines": {
@@ -16,7 +20,7 @@
     "lint": "node scripts/check-syntax.cjs",
     "test": "node --test test/unit/*.test.cjs",
     "test:e2e": "xvfb-run -a electron test/e2e.cjs",
-    "dist": "electron-builder --linux AppImage",
+    "dist": "electron-builder --linux",
     "dist:dir": "electron-builder --dir"
   },
   "dependencies": {
@@ -52,7 +56,9 @@
     ],
     "linux": {
       "target": [
-        "AppImage"
+        "AppImage",
+        "deb",
+        "rpm"
       ],
       "category": "Network",
       "icon": "build/icon.png",
@@ -63,7 +69,8 @@
       ],
       "executableArgs": [],
       "syncDesktopName": true,
-      "synopsis": "Fast, security-hardened web browser"
+      "synopsis": "Fast, security-hardened web browser",
+      "maintainer": "Flint <344101452+lynxwelloff@users.noreply.github.com>"
     },
     "mac": {
       "target": [
