@@ -19,6 +19,7 @@
     "dev": "electron . --dev",
     "lint": "node scripts/check-syntax.cjs",
     "test": "node --test test/unit/*.test.cjs",
+    "test:rpm": "node test/rpm-signing.cjs",
     "test:e2e": "xvfb-run -a electron test/e2e.cjs",
     "dist": "electron-builder --linux",
     "dist:dir": "electron-builder --dir",

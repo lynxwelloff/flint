@@ -475,6 +475,7 @@ which inflates them about equally and is not representative of real hardware.
 ```bash
 npm run lint      # every source and test file parses
 npm test          # 213 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository and RPM signing, AUR recipe rendering, source rules
+npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 npm run test:e2e  # 310 checks against the real browser (needs Xvfb/Linux)
 ```
 
