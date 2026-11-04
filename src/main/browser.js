@@ -555,7 +555,9 @@ function refreshTheme() {
   broadcast('chrome:settings', payload);
   for (const created of openWindows) {
     if (!created.window.isDestroyed()) {
-      created.window.setBackgroundColor(windowBackground(payload.mode));
+      const background = windowBackground(payload.mode);
+      created.window.setBackgroundColor(background);
+      created.tabs.setBackground(background);
     }
   }
 }
@@ -1113,6 +1115,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     window: win,
     chromeView,
     session: tabSession,
+    background: windowBackground(mode),
     onChange: sendState,
     onContents: (webContents) => attachShortcuts(webContents, actions),
     onVisit: isPrivate ? undefined : (entry) => store.recordVisit(entry),

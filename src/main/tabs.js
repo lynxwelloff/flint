@@ -109,6 +109,7 @@ class TabManager {
    * @param {import('electron').BaseWindow} options.window
    * @param {import('electron').WebContentsView} options.chromeView
    * @param {import('electron').Session} options.session
+   * @param {string} options.background Colour behind a page before it paints.
    * @param {(state: object) => void} options.onChange
    * @param {(entry: {url: string, title: string}) => void} [options.onVisit]
    * @param {(url: string) => boolean} [options.isBookmarked]
@@ -135,6 +136,7 @@ class TabManager {
     window,
     chromeView,
     session,
+    background,
     onChange,
     onVisit,
     isBookmarked,
@@ -152,6 +154,9 @@ class TabManager {
     this.window = window;
     this.chromeView = chromeView;
     this.session = session;
+    // Without this a new WebContentsView paints white until its page has a
+    // frame, which reads as a flash over a dark window.
+    this.background = background || '#0b0d11';
     this.onChange = onChange;
     this.onVisit = onVisit;
     this.isBookmarked = isBookmarked || (() => false);
@@ -522,13 +527,24 @@ class TabManager {
     const view = new WebContentsView({
       webPreferences: secureWebPreferences({ session: this.session }),
     });
+    view.setBackgroundColor(this.background);
     tab.view = view;
     tab.webContentsId = view.webContents.id;
     tab.blockedHosts = new Map();
     this.#wire(tab);
-    this.window.contentView.addChildView(view);
+    // Hide before mounting: a view added visible can paint one frame of its
+    // background before the new page has anything to show.
     view.setVisible(false);
+    this.window.contentView.addChildView(view);
     return view;
+  }
+
+  /** Repaint the layer behind every page, e.g. after the theme mode flips. */
+  setBackground(color) {
+    this.background = color;
+    for (const tab of this.tabs) {
+      if (tab.view && !tab.view.webContents.isDestroyed()) tab.view.setBackgroundColor(color);
+    }
   }
 
   // ---------------------------------------------------------------- navigation
