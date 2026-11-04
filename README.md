@@ -483,11 +483,11 @@ npm run test:e2e  # 310 checks against the real browser (needs Xvfb/Linux)
 ```
 
 All of them run in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on
-every push to `main` and every pull request — as six jobs: the parse check,
+every push to `main` and every pull request — as five jobs: the parse check,
 version check and unit suite together, the real `rpmbuild`/`rpmsign` smoke test,
-the apt/dnf installs in clean Debian and Fedora containers, the Flatpak manifest
-and generated sources, a real Flatpak build with downloads disabled, and the
-end-to-end suite under Xvfb. The parse check runs
+the apt/dnf installs in clean Debian and Fedora containers, the Flatpak manifest,
+generated sources, an offline build and a launch check, and the end-to-end suite
+under Xvfb. The workflow can also be started by hand now. The parse check runs
 first and covers every file, including modules neither suite happens to import
 yet. The two counts in the block above are compared with what the suites
 actually ran, so adding a test means updating the README in the same change.
