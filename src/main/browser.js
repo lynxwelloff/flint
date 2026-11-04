@@ -557,6 +557,7 @@ function refreshTheme() {
     if (!created.window.isDestroyed()) {
       const background = windowBackground(payload.mode);
       created.window.setBackgroundColor(background);
+      created.chromeView.setBackgroundColor(background);
       created.tabs.setBackground(background);
     }
   }
@@ -657,6 +658,9 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
       backgroundThrottling: false,
     }),
   });
+  // The shell is its own view, so it has its own default white canvas before
+  // chrome.css lands. Paint it the window colour for the same reason as tabs.
+  chromeView.setBackgroundColor(windowBackground(mode));
   win.contentView.addChildView(chromeView);
   const chrome = chromeView.webContents;
 
