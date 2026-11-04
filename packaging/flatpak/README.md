@@ -27,7 +27,8 @@ directory without `node_modules`:
 
 ```bash
 python3 -m venv /tmp/flint-flatpak
-/tmp/flint-flatpak/bin/pip install flatpak-node-generator
+/tmp/flint-flatpak/bin/pip install \
+  "git+https://github.com/flatpak/flatpak-builder-tools.git@9d86d336a39b9af38b86f114b6ce5820fe260f91#subdirectory=node"
 mkdir -p /tmp/flint-lock
 cp package.json package-lock.json /tmp/flint-lock/
 cd /tmp/flint-lock
@@ -36,6 +37,12 @@ cd /tmp/flint-lock
 ```
 
 Do not edit `node-sources.json` by hand.
+
+Install the generator from the pinned commit above, not from PyPI: the 0.1.1
+release predates Electron 44 dropping `linux-armv7l` and stops with a
+`KeyError` on this lockfile. CI installs the same commit and checks that
+regenerating the file produces no diff, so a different generator version also
+shows up as a failure.
 
 ## Releasing on Flathub
 

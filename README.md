@@ -160,8 +160,9 @@ profile in `~/.config/Flint` alone.
 There is no official `flint` package in the Arch repositories or the AUR as of
 this writing, and converting the `.deb` with `debtap` is not a supported
 install. An AUR `flint-bin` recipe template and renderer are in
-`packaging/arch/flint-bin`; the recipe is rendered from the published AppImage
-and its checksum. A Flathub recipe is in `packaging/flatpak`; it also waits for
+`packaging/arch/flint-bin`; the release workflow renders the recipe from the
+AppImage it just built and attaches it to the draft release, so its checksum
+comes from the real artifact rather than a hand copy. A Flathub recipe is in `packaging/flatpak`; it also waits for
 the repository and release to be public.
 
 **macOS** — open the dmg and drag Flint into Applications. The dmg is arm64
@@ -474,19 +475,23 @@ which inflates them about equally and is not representative of real hardware.
 
 ```bash
 npm run lint      # every source and test file parses
-npm test          # 213 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository and RPM signing, AUR recipe rendering, source rules
+npm run check:versions # package.json, the Arch PKGBUILD, the Flatpak metadata and the tag agree
+npm test          # 237 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository and RPM signing, AUR recipe rendering, version consistency, update-feed metadata, README counts, source rules
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
 npm run test:e2e  # 310 checks against the real browser (needs Xvfb/Linux)
 ```
 
 All of them run in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on
-every push to `main` and every pull request — as four jobs: the parse check and
-unit suite together, the real `rpmbuild`/`rpmsign` smoke test, the apt/dnf
-installs in clean Debian and Fedora containers, and the end-to-end suite under
-Xvfb. The parse check runs first and covers every file, including modules
-neither suite happens to import yet. The release workflow calls that same file,
-so a tag is gated on exactly what a pull request is.
+every push to `main` and every pull request — as five jobs: the parse check,
+version check and unit suite together, the real `rpmbuild`/`rpmsign` smoke test,
+the apt/dnf installs in clean Debian and Fedora containers, the Flatpak manifest
+and generated sources, and the end-to-end suite under Xvfb. The parse check runs
+first and covers every file, including modules neither suite happens to import
+yet. The two counts in the block above are compared with what the suites
+actually ran, so adding a test means updating the README in the same change.
+The release workflow calls that same file, so a tag is gated on exactly what a
+pull request is.
 
 The unit suite covers URL resolution, permission decisions, settings and accent
 validation, the shortcut map (including `Ctrl+9` as the last tab,
@@ -529,7 +534,10 @@ journal bounded), the suggestion ranker (host beats title, a bookmark above a
 visit, one row per page, no internal or `data:` pages, the cap), the package
 repository builder (ar/tar parsing in gzip, xz and zstd, per-architecture
 indexes, a `Release` whose checksums match the pool, an unsigned tree said to be
-unsigned, and the gpg calls that sign one) and the phishing
+unsigned, and the gpg calls that sign one), the version guard (the three recipe
+files and the release tag) and the update feed (a checksum that does not match
+its artifact, a missing file, a stale version and the packaged
+`app-update.yml`), and the phishing
 list (hosts-file, adblock and bare-domain formats, subdomain matching without
 matching the parent, case and trailing dots, the cached list used without a
 network call, a stale cache refreshed and rewritten, a failed refresh keeping
@@ -669,6 +677,18 @@ npm run bootstrap -- --key repo/apt/flint.asc --url https://example.com/flint --
 
 It reads the same public key and URL as `npm run repo`, and refuses a URL that
 is not public HTTPS.
+
+Each release build verifies the feed it just wrote: every `latest*.yml`
+checksum and size against the artifact it names, and the packaged
+`app-update.yml` against this repository. When a signing secret is set it also
+proves the artifact was signed — a macOS app carrying a Developer ID signature
+(with a stapled app when notarized), or a Windows installer whose Authenticode
+signature verifies. The checks read `dist/` after `electron-builder --publish`,
+which is what writes those files; `npm run dist:dir` does not.
+
+CI also lints the Flatpak manifest with Flathub's linter, validates the
+AppStream metadata offline and regenerates `node-sources.json` to prove it
+matches `package-lock.json`.
 
 Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml),
 which builds all three platforms and publishes to GitHub Releases — that release is
