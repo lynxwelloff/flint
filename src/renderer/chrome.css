@@ -189,18 +189,34 @@ button:focus-visible {
   transition:
     background var(--ease),
     border-color var(--ease),
-    color var(--ease);
+    color var(--ease),
+    transform var(--ease);
+  /* Only runs for a tab that was just created: renderTabs reconciles nodes
+     instead of rebuilding them, so an update never replays this. */
+  animation: tab-in 170ms cubic-bezier(0.2, 0.9, 0.25, 1.08);
 }
 
 .tab:hover {
   background: var(--raised);
   color: var(--text);
+  transform: translateY(-1px);
+}
+
+.tab:active {
+  transform: scale(0.985);
 }
 
 .tab.active {
   border-color: var(--line);
   background: var(--bg);
   color: var(--text);
+}
+
+@keyframes tab-in {
+  from {
+    opacity: 0;
+    transform: translateY(5px) scale(0.96);
+  }
 }
 
 .tab.loading::before {
@@ -266,6 +282,10 @@ button:focus-visible {
    twenty, so it stays visible on any tab that is audible. */
 .tab-audio {
   display: none;
+  transition:
+    background var(--ease),
+    opacity var(--ease),
+    transform var(--ease);
   flex: none;
   place-items: center;
   width: 19px;
@@ -280,12 +300,17 @@ button:focus-visible {
 
 .tab-audio.on {
   display: grid;
+  animation: pop-in 150ms ease-out;
 }
 
 .tab-audio:hover {
   background: var(--line-strong);
   color: var(--text);
   opacity: 1;
+}
+
+.tab-audio:active {
+  transform: scale(0.88);
 }
 
 .tab-audio svg {
@@ -323,7 +348,8 @@ button:focus-visible {
   opacity: 0;
   transition:
     opacity var(--ease),
-    background var(--ease);
+    background var(--ease),
+    transform var(--ease);
 }
 
 /* The close button is always visible on the active tab, and on any tab that has
@@ -339,6 +365,11 @@ button:focus-visible {
   background: var(--line-strong);
   color: var(--text);
   opacity: 1;
+  transform: scale(1.08);
+}
+
+.tab-close:active {
+  transform: scale(0.88);
 }
 
 #new-tab {
@@ -356,18 +387,28 @@ button:focus-visible {
   place-items: center;
   transition:
     background var(--ease),
-    color var(--ease);
+    color var(--ease),
+    transform var(--ease);
 }
 
 #new-tab svg {
   width: 14px;
   height: 14px;
   stroke-width: 2;
+  transition: transform var(--ease);
 }
 
 #new-tab:hover {
   background: var(--tab-active);
   color: var(--text);
+}
+
+#new-tab:hover svg {
+  transform: scale(1.15);
+}
+
+#new-tab:active {
+  transform: scale(0.9);
 }
 
 /* ---------- toolbar ---------- */
@@ -393,7 +434,8 @@ button:focus-visible {
   color: var(--muted);
   transition:
     background var(--ease),
-    color var(--ease);
+    color var(--ease),
+    transform var(--ease);
 }
 
 #toolbar .nav:hover:not(:disabled) {
@@ -442,6 +484,7 @@ button:focus-visible {
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 0 0 2px var(--bg);
+  animation: dot-pulse 1.8s ease-in-out infinite;
 }
 
 .downloads-dot[hidden] {
@@ -461,7 +504,12 @@ button:focus-visible {
   font-variant-numeric: tabular-nums;
   transition:
     background var(--ease),
-    color var(--ease);
+    color var(--ease),
+    transform var(--ease);
+}
+
+.zoom:active {
+  transform: scale(0.94);
 }
 
 .zoom:hover {
@@ -571,7 +619,12 @@ button:focus-visible {
   color: var(--faint);
   transition:
     background var(--ease),
-    color var(--ease);
+    color var(--ease),
+    transform var(--ease);
+}
+
+.bookmark:active {
+  transform: scale(0.88);
 }
 
 .bookmark svg {
@@ -592,6 +645,8 @@ button:focus-visible {
 .bookmark.on svg {
   fill: currentColor;
   fill-opacity: 0.28;
+  transform-origin: center;
+  animation: bookmark-pop 200ms cubic-bezier(0.2, 0.9, 0.25, 1.2);
 }
 
 .bookmark[hidden] {
@@ -613,7 +668,14 @@ button:focus-visible {
   font-variant-numeric: tabular-nums;
   transition:
     background var(--ease),
-    color var(--ease);
+    border-color var(--ease),
+    color var(--ease),
+    transform var(--ease);
+  animation: pop-in 160ms ease-out;
+}
+
+.shield:active {
+  transform: scale(0.94);
 }
 
 .shield:hover {
@@ -676,11 +738,14 @@ button:focus-visible {
   border-radius: 8px;
   color: var(--text);
   cursor: default;
-  transition: background var(--ease);
+  transition:
+    background var(--ease),
+    transform var(--ease);
 }
 
 .sug-row.active {
   background: var(--accent-soft);
+  transform: translateX(2px);
 }
 
 .sug-row:hover {
@@ -726,7 +791,7 @@ button:focus-visible {
   background: var(--panel);
   color: var(--text);
   font-size: 11.5px;
-  animation: status-in 140ms ease-out;
+  animation: status-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .statusbar::before {
@@ -771,6 +836,45 @@ button:focus-visible {
 @keyframes status-in {
   from {
     opacity: 0;
+    transform: translateY(4px);
+  }
+}
+
+/* Prompts and the find bar drop in from the chrome above them. */
+@keyframes bar-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@keyframes panel-in {
+  from {
+    opacity: 0;
+    transform: translateY(-5px);
+  }
+}
+
+@keyframes pop-in {
+  from {
+    opacity: 0;
+    transform: scale(0.82);
+  }
+}
+
+@keyframes bookmark-pop {
+  0% {
+    transform: scale(0.7);
+  }
+  60% {
+    transform: scale(1.16);
+  }
+}
+
+@keyframes dot-pulse {
+  50% {
+    transform: scale(1.4);
+    opacity: 0.6;
   }
 }
 
@@ -801,6 +905,7 @@ button:focus-visible {
   gap: 6px;
   height: 45px;
   padding: 0 11px 11px;
+  animation: bar-in 150ms ease-out;
 }
 
 .findbar[hidden] {
@@ -859,7 +964,12 @@ button:focus-visible {
   place-items: center;
   transition:
     background var(--ease),
-    color var(--ease);
+    color var(--ease),
+    transform var(--ease);
+}
+
+.mini:active {
+  transform: scale(0.9);
 }
 
 .mini svg {
@@ -880,7 +990,7 @@ button:focus-visible {
   align-items: center;
   gap: 10px;
   padding: 0 11px 11px;
-  animation: status-in 140ms ease-out;
+  animation: bar-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .permissionbar[hidden] {
@@ -929,7 +1039,12 @@ button:focus-visible {
   white-space: nowrap;
   transition:
     background var(--ease),
-    border-color var(--ease);
+    border-color var(--ease),
+    transform var(--ease);
+}
+
+.permission-button:active {
+  transform: scale(0.95);
 }
 
 .permission-button:hover {
@@ -1003,6 +1118,7 @@ button:focus-visible {
   padding: 11px 14px 12px;
   border-top: 1px solid var(--line);
   background: var(--panel);
+  animation: panel-in 160ms cubic-bezier(0.2, 0.8, 0.2, 1);
 }
 
 .panel[hidden] {
@@ -1093,7 +1209,12 @@ button:focus-visible {
   font-size: 11px;
   transition:
     background var(--ease),
-    color var(--ease);
+    color var(--ease),
+    transform var(--ease);
+}
+
+.link:active {
+  transform: scale(0.94);
 }
 
 .link:hover {
@@ -1114,7 +1235,6 @@ button:focus-visible {
   margin-left: auto;
   padding: 6px;
   overflow-y: auto;
-  animation: status-in 120ms ease-out;
 }
 
 .menu-row {
@@ -1129,10 +1249,17 @@ button:focus-visible {
   color: var(--text);
   font-size: 12.5px;
   text-align: left;
+  transition:
+    background var(--ease),
+    transform var(--ease);
 }
 
 .menu-row:hover {
   background: var(--tab-active);
+}
+
+.menu-row:active {
+  transform: scale(0.99);
 }
 
 .menu-row > span:first-child {
@@ -1182,6 +1309,14 @@ button:focus-visible {
   color: var(--text);
   font-size: 13px;
   line-height: 1;
+  transition:
+    background var(--ease),
+    border-color var(--ease),
+    transform var(--ease);
+}
+
+.menu-chip:active {
+  transform: scale(0.92);
 }
 
 .menu-chip:hover {
