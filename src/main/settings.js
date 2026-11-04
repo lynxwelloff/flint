@@ -39,6 +39,8 @@ const DEFAULTS = {
   newTabTips: true,
   dnsMode: 'secure',
   httpsMode: 'upgrade',
+  /** Stop ad/tracker requests through the filter engine. Malware lists stay on. */
+  adBlocking: true,
   /** Minutes a background tab may sit before its renderer is released; 0 = never. */
   sleepMinutes: 30,
 };
@@ -68,6 +70,7 @@ function normalizeSettings(value) {
     newTabTips: typeof raw.newTabTips === 'boolean' ? raw.newTabTips : DEFAULTS.newTabTips,
     dnsMode: DNS_MODES.includes(raw.dnsMode) ? raw.dnsMode : DEFAULTS.dnsMode,
     httpsMode: HTTPS_MODES.includes(raw.httpsMode) ? raw.httpsMode : DEFAULTS.httpsMode,
+    adBlocking: typeof raw.adBlocking === 'boolean' ? raw.adBlocking : DEFAULTS.adBlocking,
     // A query string or a hand-edited file both arrive as text; only the listed
     // values are accepted, so `sleepMinutes` can never be NaN or `-1`.
     sleepMinutes: SLEEP_MINUTES.includes(Number(raw.sleepMinutes))

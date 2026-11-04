@@ -925,13 +925,31 @@ function sitesPage({ store, accent }) {
  * add-on asked to be allowed to do, what had to be rewritten to make it load,
  * and a switch to stop it running without deleting it.
  */
-function addonsPage({ addons, params, accent }) {
+function addonsPage({ addons, params, accent, blocking = true }) {
+  const builtInCard = `
+    <div class="card builtin${blocking ? '' : ' off'}">
+      <div class="addon-head">
+        <span class="addon-name">${escapeHtml(brand.name)} Shield</span>
+        <span class="addon-version">built in</span>
+        <span class="addon-source">${blocking ? 'On' : 'Off'}</span>
+      </div>
+      <p class="addon-desc">
+        Ads and trackers are stopped before their requests leave the browser. The malware and
+        phishing lists stay on even when this is off.
+      </p>
+      <div class="addon-actions">
+        <a class="action" href="${escapeHtml(internalUrl('settings'))}">Settings</a>
+        <a class="action" href="${escapeHtml(internalUrl('sites'))}">Site exceptions</a>
+      </div>
+    </div>`;
+
   if (!addons) {
     // Private windows: Chromium will not load an extension into a throwaway
     // session, so say that plainly instead of failing like an error.
     const body = `
       <h1>Add-ons</h1>
-      <p class="sub">Add-ons are switched off in private windows.</p>
+      <p class="sub">Add-ons are switched off in private windows. The built-in shield still runs here.</p>
+      ${builtInCard}
       <div class="card">
         <h2>Why</h2>
         <p class="about">
@@ -995,6 +1013,8 @@ function addonsPage({ addons, params, accent }) {
 
     ${installed ? `<div class="notice ok" role="status">Added ${escapeHtml(installed)}.</div>` : ''}
     ${error ? `<div class="notice error" role="alert">Not installed: ${escapeHtml(error)}</div>` : ''}
+
+    ${builtInCard}
 
     <form class="search" method="post" action="${escapeHtml(internalUrl('addons'))}">
       <input name="install" type="text" spellcheck="false" autocomplete="off"
@@ -1208,6 +1228,17 @@ function settingsPage({
         )}
       </div>`;
 
+  const blockingRow = `
+      <div class="kv">
+        <span class="name">Block ads and trackers<br><span class="note">Stop their requests before they load</span></span>
+        ${actionForm(
+          'settings',
+          { ads: settings.adBlocking ? 'off' : 'on' },
+          settings.adBlocking ? 'On' : 'Off',
+          { className: settings.adBlocking ? 'action' : 'action deny', pressed: settings.adBlocking },
+        )}
+      </div>`;
+
   const dnsChoices = DNS_MODES.map((mode) =>
     choice({ dns: mode }, DNS_COPY[mode], settings.dnsMode === mode),
   ).join('');
@@ -1273,9 +1304,11 @@ function settingsPage({
     <div class="card">
       <h2>Privacy</h2>
       <div class="choices">${dnsChoices}</div>
-      <p class="footnote" style="margin-top:14px">
-        Tracker, ad and malware-host blocking is always on — requests are stopped before they
-        leave the browser.
+      <div style="margin-top:14px">${blockingRow}</div>
+      <p class="footnote" style="margin-top:10px">
+        ${settings.adBlocking
+          ? 'Ads and trackers are stopped before their requests leave the browser.'
+          : 'Ad and tracker requests are allowed. Malware and phishing hosts are still blocked.'}
         <a class="action" href="${escapeHtml(internalUrl('sites'))}">Site exceptions</a>
       </p>
     </div>
@@ -1709,6 +1742,7 @@ function registerInternalPages(
         const toggles = [
           ['cards', 'newTabCards'],
           ['tips', 'newTabTips'],
+          ['ads', 'adBlocking'],
         ].filter(([param]) => form.get(param));
         if (toggles.length > 0) {
           for (const [param, name] of toggles) onChangeSetting(name, form.get(param) === 'on');
@@ -1867,7 +1901,16 @@ function registerInternalPages(
         );
       }
       if (page === 'addons') {
-        if (!addons) return htmlResponse(addonsPage({ addons: null, params, accent }));
+        if (!addons) {
+          return htmlResponse(
+            addonsPage({
+              addons: null,
+              params,
+              accent,
+              blocking: store.settings().adBlocking,
+            }),
+          );
+        }
 
         const install = (form.get('install') ?? '').trim();
         const enable = form.get('enable');
@@ -1901,7 +1944,9 @@ function registerInternalPages(
         }
 
         if (enable || disable || remove) return redirect(internalUrl('addons'));
-        return htmlResponse(addonsPage({ addons, params, accent }));
+        return htmlResponse(
+          addonsPage({ addons, params, accent, blocking: store.settings().adBlocking }),
+        );
       }
 
       if (page === 'site') {

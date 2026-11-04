@@ -136,7 +136,7 @@ async function buildEngine(cacheDir) {
  */
 async function installBlocker(
   ses,
-  { cacheDir, isExcepted = () => false, onBefore = () => '' } = {},
+  { cacheDir, isExcepted = () => false, onBefore = () => '', isEnabled = () => true } = {},
 ) {
   const blocker = await loadEngine(cacheDir);
 
@@ -172,6 +172,17 @@ async function installBlocker(
       }
     } catch (error) {
       console.error('[flint] request pre-check failed:', error);
+    }
+
+    // Read at request time so turning the setting off applies to the next
+    // request, without rebuilding the engine or re-registering the listener.
+    try {
+      if (!isEnabled()) {
+        callback({});
+        return;
+      }
+    } catch (error) {
+      console.error('[flint] blocking setting check failed:', error);
     }
 
     try {

@@ -1427,6 +1427,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     // rather than the next restart.
     onBefore: (details) =>
       shouldUpgradeRequest(details, { enabled: store.settings().httpsMode !== 'off' }),
+    isEnabled: () => store.settings().adBlocking !== false,
     isExcepted: (details) => {
       const pageHost = getPageHost(details.webContentsId);
       const requestHost = hostFromUrl(details.url);
