@@ -476,17 +476,18 @@ which inflates them about equally and is not representative of real hardware.
 ```bash
 npm run lint      # every source and test file parses
 npm run check:versions # package.json, the Arch PKGBUILD, the Flatpak metadata and the tag agree
-npm test          # 237 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository and RPM signing, AUR recipe rendering, version consistency, update-feed metadata, README counts, source rules
+npm test          # 240 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
 npm run test:e2e  # 310 checks against the real browser (needs Xvfb/Linux)
 ```
 
 All of them run in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on
-every push to `main` and every pull request — as five jobs: the parse check,
+every push to `main` and every pull request — as six jobs: the parse check,
 version check and unit suite together, the real `rpmbuild`/`rpmsign` smoke test,
 the apt/dnf installs in clean Debian and Fedora containers, the Flatpak manifest
-and generated sources, and the end-to-end suite under Xvfb. The parse check runs
+and generated sources, a real Flatpak build with downloads disabled, and the
+end-to-end suite under Xvfb. The parse check runs
 first and covers every file, including modules neither suite happens to import
 yet. The two counts in the block above are compared with what the suites
 actually ran, so adding a test means updating the README in the same change.
@@ -686,9 +687,17 @@ proves the artifact was signed — a macOS app carrying a Developer ID signature
 signature verifies. The checks read `dist/` after `electron-builder --publish`,
 which is what writes those files; `npm run dist:dir` does not.
 
+Once the release is published, [`.github/workflows/verify-release.yml`](.github/workflows/verify-release.yml)
+downloads the published assets and checks them again: every `latest*.yml`
+checksum and size, the attached `PKGBUILD` against the published AppImage, and
+the macOS and Windows signatures when certificates are configured. It can also
+be run by hand with a tag.
+
 CI also lints the Flatpak manifest with Flathub's linter, validates the
-AppStream metadata offline and regenerates `node-sources.json` to prove it
-matches `package-lock.json`.
+AppStream metadata offline, regenerates `node-sources.json` to prove it matches
+`package-lock.json`, and builds the app: after one download of the pinned
+sources, `flatpak-builder` runs with downloads disabled, so a missing source
+fails here rather than on a user's first install.
 
 Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml),
 which builds all three platforms and publishes to GitHub Releases — that release is

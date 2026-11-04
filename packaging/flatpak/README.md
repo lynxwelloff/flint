@@ -17,7 +17,9 @@ flatpak run io.github.lynxwelloff.flint
 
 The manifest uses the Freedesktop 26.08 runtime, SDK, and
 `org.electronjs.Electron2.BaseApp`, plus the Node 24 SDK extension. The build is
-offline: every npm and Electron archive is listed in `node-sources.json`.
+offline: every npm and Electron archive is listed in `node-sources.json`. CI
+proves that by fetching the pinned sources once and then running
+`flatpak-builder --disable-download` from the cache.
 
 ## Updating the npm sources
 
