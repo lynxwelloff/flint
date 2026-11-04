@@ -25,6 +25,14 @@ const ENGINE_CHOICES = [...Object.keys(SEARCH_ENGINES), 'custom'];
  */
 const HTTPS_MODES = ['upgrade', 'off'];
 
+/**
+ * Which prebuilt filter lists the engine loads. `full` adds the cookie and
+ * annoyance lists to the ad and tracker ones; it costs more memory to parse and
+ * can blank a page that depends on what it hides, so it is a choice rather than
+ * the default.
+ */
+const AD_LISTS = ['standard', 'full'];
+
 const DEFAULTS = {
   theme: 'system',
   accent: 'blue',
@@ -41,6 +49,8 @@ const DEFAULTS = {
   httpsMode: 'upgrade',
   /** Stop ad/tracker requests through the filter engine. Malware lists stay on. */
   adBlocking: true,
+  /** `standard` (ads and trackers) or `full` (also cookies and annoyances). */
+  adBlockingLists: 'standard',
   /** Minutes a background tab may sit before its renderer is released; 0 = never. */
   sleepMinutes: 30,
 };
@@ -71,6 +81,9 @@ function normalizeSettings(value) {
     dnsMode: DNS_MODES.includes(raw.dnsMode) ? raw.dnsMode : DEFAULTS.dnsMode,
     httpsMode: HTTPS_MODES.includes(raw.httpsMode) ? raw.httpsMode : DEFAULTS.httpsMode,
     adBlocking: typeof raw.adBlocking === 'boolean' ? raw.adBlocking : DEFAULTS.adBlocking,
+    adBlockingLists: AD_LISTS.includes(raw.adBlockingLists)
+      ? raw.adBlockingLists
+      : DEFAULTS.adBlockingLists,
     // A query string or a hand-edited file both arrive as text; only the listed
     // values are accepted, so `sleepMinutes` can never be NaN or `-1`.
     sleepMinutes: SLEEP_MINUTES.includes(Number(raw.sleepMinutes))
@@ -84,6 +97,7 @@ function isSettingName(name) {
 }
 
 module.exports = {
+  AD_LISTS,
   DEFAULT_DNS_MODE: 'secure',
   DENSITIES,
   DNS_MODES,

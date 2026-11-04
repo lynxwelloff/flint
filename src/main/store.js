@@ -265,6 +265,9 @@ function normalizeSiteEntry(entry) {
 
   const zoom = Number(entry.zoom);
   const clean = { permissions, allowHosts };
+  // Only the paused state is stored; blocking on is the absence of a flag, so
+  // `true` from a hand-edited file means nothing to keep.
+  if (entry.blocking === false) clean.blocking = false;
   if (Number.isFinite(zoom) && zoom > 0 && zoom !== 1) clean.zoom = zoom;
   return clean;
 }
@@ -281,6 +284,7 @@ function normalizeSites(value) {
     const empty =
       Object.keys(clean.permissions).length === 0 &&
       clean.allowHosts.length === 0 &&
+      clean.blocking !== false &&
       clean.zoom == null;
     if (empty) continue;
     sites[key] = clean;
@@ -826,6 +830,7 @@ class Store {
     return {
       permissions: { ...(entry?.permissions ?? {}) },
       allowHosts: [...(entry?.allowHosts ?? [])],
+      blocking: entry?.blocking !== false,
     };
   }
 
@@ -852,6 +857,23 @@ class Store {
     this.scheduleSave();
   }
 
+  /** Remember a site where the ad/tracker engine is deliberately paused. */
+  setSiteBlocking(host, enabled) {
+    const key = String(host ?? '').toLowerCase();
+    if (!key) return;
+
+    const entry = this.#siteEntry(key);
+    if (enabled) delete entry.blocking;
+    else entry.blocking = false;
+    this.#pruneSite(key, entry);
+    this.scheduleSave();
+  }
+
+  isBlockingDisabled(host) {
+    const entry = this.data.sites[String(host ?? '').toLowerCase()];
+    return entry?.blocking === false;
+  }
+
   /** Every site with something granted, for the flint://sites overview. */
   listSites() {
     return Object.entries(this.data.sites)
@@ -862,9 +884,13 @@ class Store {
           .map(([name]) => name)
           .sort(),
         allowHosts: [...(entry.allowHosts ?? [])].sort(),
+        blocking: entry.blocking !== false,
         zoom: Number.isFinite(Number(entry.zoom)) && Number(entry.zoom) > 0 ? Number(entry.zoom) : 1,
       }))
-      .filter((site) => site.permissions.length || site.allowHosts.length || site.zoom !== 1)
+      .filter(
+        (site) =>
+          site.permissions.length || site.allowHosts.length || !site.blocking || site.zoom !== 1,
+      )
       .sort((a, b) => a.host.localeCompare(b.host));
   }
 
@@ -929,6 +955,7 @@ class Store {
     const empty =
       Object.keys(entry.permissions).length === 0 &&
       entry.allowHosts.length === 0 &&
+      entry.blocking !== false &&
       entry.zoom == null;
     if (empty) delete this.data.sites[host];
   }

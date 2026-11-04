@@ -106,7 +106,7 @@ if (process.argv.includes('--install')) {
       // and already resolving through the configured path.
       applySettings(getStore().settings());
       // Parse the filter lists while the window is being built, not after it.
-      warmBlocker(app.getPath('userData'));
+      warmBlocker(app.getPath('userData'), getStore().settings().adBlockingLists);
       // Load the cached phishing list; a refresh happens in the background and
       // never delays a window.
       warmPhishingList(app.getPath('userData'));

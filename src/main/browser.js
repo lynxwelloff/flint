@@ -1427,7 +1427,14 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     // rather than the next restart.
     onBefore: (details) =>
       shouldUpgradeRequest(details, { enabled: store.settings().httpsMode !== 'off' }),
-    isEnabled: () => store.settings().adBlocking !== false,
+    lists: store.settings().adBlockingLists,
+    // Global pause, then the per-site one: a site the user paused stays
+    // unfiltered without turning blocking off everywhere.
+    isEnabled: (details) => {
+      if (store.settings().adBlocking === false) return false;
+      const pageHost = getPageHost(details.webContentsId);
+      return !(pageHost && store.isBlockingDisabled(pageHost));
+    },
     isExcepted: (details) => {
       const pageHost = getPageHost(details.webContentsId);
       const requestHost = hostFromUrl(details.url);

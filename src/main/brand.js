@@ -20,6 +20,8 @@ module.exports = {
   /** Prefix for the throwaway partition of each private window. */
   privatePartitionPrefix: 'flint-private-',
   blockerCacheFile: 'flint-blocker.bin',
+  /** The same cache for the stricter, larger list set, kept apart on purpose. */
+  blockerFullCacheFile: 'flint-blocker-full.bin',
   dataFile: 'flint-data.json',
   updateFeedEnv: 'FLINT_UPDATE_URL',
   dnsModeEnv: 'FLINT_DNS_MODE',

@@ -25,7 +25,7 @@ const { dialog, protocol } = require('electron');
 
 const { parseBookmarksHtml } = require('./bookmarks');
 const brand = require('./brand');
-const { DENSITIES, DNS_MODES, HTTPS_MODES, SLEEP_MINUTES } = require('./settings');
+const { AD_LISTS, DENSITIES, DNS_MODES, HTTPS_MODES, SLEEP_MINUTES } = require('./settings');
 const { ACCENTS, accentHue, accentTokens, SURFACES } = require('./theme');
 const {
   SEARCH_ENGINES,
@@ -146,6 +146,15 @@ const STYLE = `
 
   * { box-sizing: border-box; }
   ::selection { background: var(--accent-soft); color: var(--text); }
+
+  /* Every action on these pages is a POST followed by a redirect, so the page
+     that comes back is a new document. Opting in here turns that into a
+     cross-fade instead of a blank frame; a browser without support simply
+     navigates, which is the behaviour it had before. */
+  @view-transition { navigation: auto; }
+  ::view-transition-old(root), ::view-transition-new(root) {
+    animation-duration: 140ms;
+  }
 
   body {
     margin: 0; background: var(--bg); color: var(--text);
@@ -406,6 +415,9 @@ const STYLE = `
       animation-iteration-count: 1 !important;
       transition-duration: 0.001ms !important;
       scroll-behavior: auto !important;
+    }
+    ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) {
+      animation: none !important;
     }
   }
 `;
@@ -820,6 +832,26 @@ function sitePage({ store, params, siteContext, accent }) {
     <h1>${escapeHtml(host)}</h1>
     <p class="sub">Exceptions apply to this exact host only. Everything else stays blocked.</p>
     <div class="card">
+      <h2>Ad and tracker blocking</h2>
+      <div class="kv">
+        <span class="name">Block ads and trackers<br><span class="note">${
+          site.blocking ? 'On for this site' : 'Paused on this site only'
+        }</span></span>
+        ${actionForm(
+          'site',
+          { site: host, blocking: site.blocking ? 'off' : 'on' },
+          site.blocking ? 'On' : 'Off',
+          {
+            className: site.blocking ? 'action' : 'action deny',
+            pressed: site.blocking,
+          },
+        )}
+      </div>
+      <p class="footnote" style="margin-top:10px">
+        Malware and phishing hosts are still blocked while this is off.
+      </p>
+    </div>
+    <div class="card">
       <h2>Permissions</h2>
       ${permissionRow('media', 'Camera and microphone')}
       ${permissionRow('geolocation', 'Location')}
@@ -879,6 +911,19 @@ function sitesPage({ store, accent }) {
         ),
         site.zoom !== 1
           ? `<span class="chip static">Zoom ${escapeHtml(formatZoom(site.zoom))}</span>`
+          : '',
+        // Clicking it turns blocking back on for that one site, the same way a
+        // permission chip is revoked by clicking it.
+        !site.blocking
+          ? actionForm(
+              'sites',
+              { site: site.host, blocking: 'on' },
+              `Ad blocking off<span class="x" aria-hidden="true">×</span>`,
+              {
+                className: 'chip',
+                ariaLabel: `Turn ad blocking back on for ${site.host}`,
+              },
+            )
           : '',
       ]
         .filter(Boolean)
@@ -1064,6 +1109,11 @@ const HTTPS_COPY = {
   off: { label: 'Only when asked', hint: 'Open http:// as written' },
 };
 
+const LIST_COPY = {
+  standard: { label: 'Ads and trackers', hint: 'Default' },
+  full: { label: 'Ads, trackers, cookies and annoyances', hint: 'Stricter' },
+};
+
 /** Idle minutes before a background tab is released, keyed by the stored value. */
 const SLEEP_COPY = {
   0: { label: 'Never', hint: 'Every tab keeps its page in memory' },
@@ -1247,6 +1297,10 @@ function settingsPage({
     choice({ https: mode }, HTTPS_COPY[mode], settings.httpsMode === mode),
   ).join('');
 
+  const listChoices = AD_LISTS.map((mode) =>
+    choice({ lists: mode }, LIST_COPY[mode], settings.adBlockingLists === mode),
+  ).join('');
+
   const body = `
     <h1>Settings</h1>
     <p class="sub">Kept on this machine, in one file. Nothing is synced.</p>
@@ -1305,11 +1359,14 @@ function settingsPage({
       <h2>Privacy</h2>
       <div class="choices">${dnsChoices}</div>
       <div style="margin-top:14px">${blockingRow}</div>
+      <div class="choices" style="margin-top:14px">${listChoices}</div>
       <p class="footnote" style="margin-top:10px">
         ${settings.adBlocking
           ? 'Ads and trackers are stopped before their requests leave the browser.'
           : 'Ad and tracker requests are allowed. Malware and phishing hosts are still blocked.'}
-        <a class="action" href="${escapeHtml(internalUrl('sites'))}">Site exceptions</a>
+        A different list set applies the next time ${
+          escapeHtml(brand.name)
+        } starts. <a class="action" href="${escapeHtml(internalUrl('sites'))}">Site exceptions</a>
       </p>
     </div>
 
@@ -1728,6 +1785,7 @@ function registerInternalPages(
           ['accent', 'accent'],
           ['engine', 'searchEngine'],
           ['density', 'density'],
+          ['lists', 'adBlockingLists'],
           ['dns', 'dnsMode'],
           ['https', 'httpsMode'],
           ['sleep', 'sleepMinutes'],
@@ -1791,13 +1849,16 @@ function registerInternalPages(
         const host = (form.get('site') ?? '').toLowerCase();
         const permission = form.get('permission');
         const revoke = form.get('revoke');
+        const blocking = form.get('blocking');
 
         if (clear === 'all') store.clearSites();
         else if (clear) store.clearSite(clear);
         if (host && permission) store.setPermission(host, permission, false);
         if (host && revoke) store.setBlockedHostException(host, revoke, false);
+        if (host && blocking === 'on') store.setSiteBlocking(host, true);
 
-        if (clear || (host && (permission || revoke))) return redirect(internalUrl('sites'));
+        if (clear || (host && (permission || revoke || blocking === 'on')))
+          return redirect(internalUrl('sites'));
         return htmlResponse(sitesPage({ store, accent }));
       }
 
@@ -1959,12 +2020,15 @@ function registerInternalPages(
         const state = form.get('state');
         const allow = form.get('allow');
         const deny = form.get('deny');
+        const blocking = form.get('blocking');
         const granting = permission && (state === 'allow' || state === 'deny');
+        const togglingBlocking = blocking === 'on' || blocking === 'off';
 
-        if (host && (granting || allow || deny)) {
+        if (host && (granting || allow || deny || togglingBlocking)) {
           if (granting) store.setPermission(host, permission, state === 'allow');
           if (allow) store.setBlockedHostException(host, allow, true);
           if (deny) store.setBlockedHostException(host, deny, false);
+          if (togglingBlocking) store.setSiteBlocking(host, blocking === 'on');
           return redirect(internalUrl('site', { site: host }));
         }
         return htmlResponse(sitePage({ store, params, siteContext, accent }));

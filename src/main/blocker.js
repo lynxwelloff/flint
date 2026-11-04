@@ -10,7 +10,9 @@
  * malvertising hosts before a request leaves the process.
  *
  * One engine is loaded per process and shared by every session (normal and
- * private), so opening a private window never re-downloads filter lists.
+ * private), so opening a private window never re-downloads filter lists. The
+ * list set is chosen when the engine is built; changing it takes effect at the
+ * next start, when the (separately cached) lists are parsed again.
  */
 
 const fs = require('node:fs');
@@ -64,8 +66,13 @@ let enabledSessions = 0;
 const enabled = new WeakSet();
 const sinks = new Set();
 
-function loadEngine(cacheDir) {
-  if (!enginePromise) enginePromise = buildEngine(cacheDir);
+/**
+ * The chosen list set is fixed for the life of the engine. A running session
+ * holds the engine's request listener, so swapping it underneath would need a
+ * reload of every page; the setting says "after restart" instead.
+ */
+function loadEngine(cacheDir, lists = 'standard') {
+  if (!enginePromise) enginePromise = buildEngine(cacheDir, lists);
   return enginePromise;
 }
 
@@ -75,16 +82,19 @@ function loadEngine(cacheDir) {
  * them; doing that while the window is being built means the first page a user
  * opens is already filtered instead of racing the loader.
  */
-function warmBlocker(cacheDir) {
-  loadEngine(cacheDir).catch((error) => {
+function warmBlocker(cacheDir, lists = 'standard') {
+  loadEngine(cacheDir, lists).catch((error) => {
     console.error(`[${brand.slug}] tracker engine warm-up failed:`, error);
   });
 }
 
-async function buildEngine(cacheDir) {
+async function buildEngine(cacheDir, lists = 'standard') {
   const { ElectronBlocker } = require('@ghostery/adblocker-electron');
+  const full = lists === 'full';
 
-  const cachePath = cacheDir ? path.join(cacheDir, brand.blockerCacheFile) : undefined;
+  const cachePath = cacheDir
+    ? path.join(cacheDir, full ? brand.blockerFullCacheFile : brand.blockerCacheFile)
+    : undefined;
   const caching = cachePath
     ? {
         path: cachePath,
@@ -98,8 +108,13 @@ async function buildEngine(cacheDir) {
 
   let blocker;
   try {
+    // `full` also carries the cookie and annoyance lists; `standard` is ads and
+    // tracking only. Both come from the same prebuilt feed.
+    const fromPrebuilt = full
+      ? ElectronBlocker.fromPrebuiltFull
+      : ElectronBlocker.fromPrebuiltAdsAndTracking;
     blocker = await withTimeout(
-      ElectronBlocker.fromPrebuiltAdsAndTracking(fetch, caching),
+      fromPrebuilt.call(ElectronBlocker, fetch, caching),
       PREBUILT_TIMEOUT_MS,
     );
   } catch (error) {
@@ -123,11 +138,8 @@ async function buildEngine(cacheDir) {
 /**
  * Enable blocking on a session, loading the shared engine on first use.
  *
- * `isExcepted(details)` is consulted before the engine matches, which is how a
- * user can allow one blocked host on one site. Electron supports only one
- * `onBeforeRequest` listener per session, so this wrapper replaces the engine's
- * listener and delegates to it — the engine's own handler stays the source of
- * truth for everything that is not excepted.
+ * `isEnabled(details)` is read before every request, so pausing blocking for a
+ * site or in Settings applies to the next request rather than the next restart.
  *
  * `onBefore(details)` may return a URL to redirect the request to before it is
  * sent (the HTTPS upgrade lives there). It runs first and, when it redirects,
@@ -136,9 +148,15 @@ async function buildEngine(cacheDir) {
  */
 async function installBlocker(
   ses,
-  { cacheDir, isExcepted = () => false, onBefore = () => '', isEnabled = () => true } = {},
+  {
+    cacheDir,
+    lists = 'standard',
+    isExcepted = () => false,
+    onBefore = () => '',
+    isEnabled = () => true,
+  } = {},
 ) {
-  const blocker = await loadEngine(cacheDir);
+  const blocker = await loadEngine(cacheDir, lists);
 
   if (!enabled.has(ses)) {
     if (enabledSessions > 0) {
@@ -174,10 +192,11 @@ async function installBlocker(
       console.error('[flint] request pre-check failed:', error);
     }
 
-    // Read at request time so turning the setting off applies to the next
-    // request, without rebuilding the engine or re-registering the listener.
+    // Read at request time so turning the setting off, or pausing one site,
+    // applies to the next request without rebuilding the engine or
+    // re-registering the listener.
     try {
-      if (!isEnabled()) {
+      if (!isEnabled(details)) {
         callback({});
         return;
       }
@@ -185,6 +204,8 @@ async function installBlocker(
       console.error('[flint] blocking setting check failed:', error);
     }
 
+    // Exceptions are checked per site and per request: the same host can be
+    // blocked on one page and allowed on another.
     try {
       if (isExcepted(details)) {
         callback({});
