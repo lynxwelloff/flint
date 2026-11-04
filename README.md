@@ -480,11 +480,13 @@ test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
 npm run test:e2e  # 310 checks against the real browser (needs Xvfb/Linux)
 ```
 
-All three run in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on every
-push to `main` and every pull request, with Xvfb for the end-to-end half. The
-parse check runs first and covers every file, including modules neither suite
-happens to import yet. The release workflow calls that same file, so a tag is
-gated on exactly what a pull request is.
+All of them run in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on
+every push to `main` and every pull request — as four jobs: the parse check and
+unit suite together, the real `rpmbuild`/`rpmsign` smoke test, the apt/dnf
+installs in clean Debian and Fedora containers, and the end-to-end suite under
+Xvfb. The parse check runs first and covers every file, including modules
+neither suite happens to import yet. The release workflow calls that same file,
+so a tag is gated on exactly what a pull request is.
 
 The unit suite covers URL resolution, permission decisions, settings and accent
 validation, the shortcut map (including `Ctrl+9` as the last tab,
@@ -656,6 +658,17 @@ The tag workflow runs the same script over the release's own packages and
 deploys the tree to GitHub Pages when
 `FLINT_REPO_KEY` is set; with no key it publishes no repository rather than an
 unsigned one.
+
+`npm run bootstrap` writes the one-time setup files beside that tree: a
+`flint-repo_<version>_all.deb` that installs the key and an apt source list, plus
+`flint.repo` and `RPM-GPG-KEY-flint` for dnf.
+
+```bash
+npm run bootstrap -- --key repo/apt/flint.asc --url https://example.com/flint --out repo
+```
+
+It reads the same public key and URL as `npm run repo`, and refuses a URL that
+is not public HTTPS.
 
 Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml),
 which builds all three platforms and publishes to GitHub Releases — that release is
