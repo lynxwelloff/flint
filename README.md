@@ -697,7 +697,9 @@ CI also lints the Flatpak manifest with Flathub's linter, validates the
 AppStream metadata offline, regenerates `node-sources.json` to prove it matches
 `package-lock.json`, and builds the app: after one download of the pinned
 sources, `flatpak-builder` runs with downloads disabled, so a missing source
-fails here rather than on a user's first install.
+fails here rather than on a user's first install. The runtimes and source
+downloads are cached between runs, and the resulting bundle is launched under
+Xvfb to prove it starts.
 
 Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml),
 which builds all three platforms and publishes to GitHub Releases — that release is
