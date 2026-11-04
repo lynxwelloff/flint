@@ -150,6 +150,7 @@ class TabManager {
     onClosed,
     isPhishing,
     onSearchSelection,
+    isBlockingPaused,
   }) {
     this.window = window;
     this.chromeView = chromeView;
@@ -170,6 +171,9 @@ class TabManager {
     this.onClosed = onClosed || (() => {});
     this.isPhishing = isPhishing || (() => '');
     this.onSearchSelection = onSearchSelection || (() => '');
+    // A site the user paused is still filtered when it is not this one, so the
+    // shield has to be able to say "paused here" rather than "nothing blocked".
+    this.isBlockingPaused = isBlockingPaused || (() => false);
     /** A tab was opened from the address bar; it should own focus when ready. */
     this.addressFocusPending = false;
 
@@ -826,6 +830,7 @@ class TabManager {
     const shownUrl = blockedPage?.url ?? failed?.url ?? url;
     const site = internal ? '' : hostFromUrl(url);
     const blocked = this.#blockedSummary(tab);
+    const blockingPaused = Boolean(site) && this.isBlockingPaused(site);
 
     return {
       tabs: this.tabs.map((entry) => {
@@ -867,6 +872,8 @@ class TabManager {
             canBookmark: Boolean(site && isWebUrl(url)),
             blocked: blocked.total,
             blockedHosts: blocked.hosts,
+            /** The per-site pause, so the shield can show it instead of a zero. */
+            blockingPaused,
           }
         : null,
       toast: this.toast,

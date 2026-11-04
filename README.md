@@ -285,8 +285,9 @@ so it can be read and tested in one place.
 - **Shield panel** listing the exact hosts blocked on the current page, with a
   jump to that site's settings.
 - **A pause for the whole browser or one site**, with the malware and phishing
-  lists staying on either way; Settings also offers the stricter list set that
-  adds cookie and annoyance filtering, applied at the next start.
+  lists staying on either way; the shield shows a paused site and resumes it in
+  place. Settings also offers the stricter list set that adds cookie and
+  annoyance filtering, with a restart button when the choice is waiting for one.
 - **Per-site settings** (`flint://site`) for permissions and blocked-host
   exceptions, plus a **review page** (`flint://sites`) that lists every site with
   something granted and revokes it one item at a time or wholesale — so an
@@ -482,7 +483,7 @@ npm run check:versions # package.json, the Arch PKGBUILD, the Flatpak metadata a
 npm test          # 242 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 326 checks against the real browser (needs Xvfb/Linux)
+npm run test:e2e  # 334 checks against the real browser (needs Xvfb/Linux)
 ```
 
 All of them run in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on

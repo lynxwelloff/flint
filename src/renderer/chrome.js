@@ -23,6 +23,8 @@ const shieldCount = document.getElementById('shield-count');
 const shieldPanel = document.getElementById('shield-panel');
 const shieldList = document.getElementById('shield-list');
 const shieldTotal = document.getElementById('shield-total');
+const shieldNote = document.getElementById('shield-note');
+const resumeBlocking = document.getElementById('resume-blocking');
 const toast = document.getElementById('toast');
 const statusbar = document.getElementById('statusbar');
 const chromeEl = document.getElementById('chrome');
@@ -351,11 +353,21 @@ function renderToolbar() {
   if (menuZoomValue) menuZoomValue.textContent = `${Math.round(zoom * 100)}%`;
 
   const blocked = active?.blocked ?? 0;
-  shieldButton.hidden = blocked === 0 && !panelOpen;
-  shieldCount.textContent = String(blocked);
-  shieldButton.title = `${blocked} tracker${blocked === 1 ? '' : 's'} and ad request${
-    blocked === 1 ? '' : 's'
-  } blocked on this page`;
+  const paused = Boolean(active?.blockingPaused);
+  // A paused site has a zero count, which would otherwise hide the shield and
+  // leave the pause with no visible state anywhere in the chrome.
+  shieldButton.hidden = blocked === 0 && !paused && !panelOpen;
+  shieldButton.dataset.paused = paused ? 'true' : 'false';
+  shieldCount.textContent = paused ? '×' : String(blocked);
+  shieldButton.title = paused
+    ? 'Ad blocking is paused on this site — click to resume'
+    : `${blocked} tracker${blocked === 1 ? '' : 's'} and ad request${
+        blocked === 1 ? '' : 's'
+      } blocked on this page`;
+  shieldButton.setAttribute(
+    'aria-label',
+    paused ? 'Ad blocking paused on this site' : `${blocked} requests blocked on this page`,
+  );
 }
 
 // ---------- blocked requests panel ----------
@@ -363,12 +375,30 @@ function renderToolbar() {
 function renderPanel() {
   const active = state.active;
   const hosts = active?.blockedHosts ?? [];
+  const paused = Boolean(active?.blockingPaused);
 
-  shieldTotal.textContent = active ? `${active.blocked} request${active.blocked === 1 ? '' : 's'} stopped` : '';
+  shieldTotal.textContent = paused
+    ? 'Paused on this site'
+    : active
+      ? `${active.blocked} request${active.blocked === 1 ? '' : 's'} stopped`
+      : '';
+  // The resume action only means something where there is a pause to undo.
+  resumeBlocking.hidden = !paused;
+  shieldNote.textContent = paused
+    ? 'This site is unfiltered; everywhere else is unchanged.'
+    : 'Stopped before they leave Flint. Same blocklist that keeps pages fast.';
 
   if (hosts.length === 0) {
     shieldList.replaceChildren(
-      element('li', 'panel-empty', active?.blocked ? 'Collecting…' : 'Nothing blocked on this page.'),
+      element(
+        'li',
+        'panel-empty',
+        paused
+          ? 'Ad and tracker blocking is paused on this site.'
+          : active?.blocked
+            ? 'Collecting…'
+            : 'Nothing blocked on this page.',
+      ),
     );
     return;
   }
@@ -404,6 +434,10 @@ document.getElementById('site-settings').addEventListener('click', () => {
   setPanelOpen(false);
   api.siteSettings();
 });
+
+// Resuming reloads the page (already-allowed requests will not be asked for
+// again), and the open panel then fills in with what the reload blocks.
+resumeBlocking.addEventListener('click', () => api.resumeBlocking());
 
 document.addEventListener('click', (event) => {
   if (panelOpen && !shieldPanel.contains(event.target) && !shieldButton.contains(event.target)) {

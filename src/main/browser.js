@@ -28,7 +28,7 @@ const {
 const brand = require('./brand');
 const { AddonManager, isAddonPackageUrl } = require('./addons');
 const { credentialsFrom, describeAuth } = require('./auth');
-const { installBlocker, registerBlockedSink } = require('./blocker');
+const { getActiveLists, installBlocker, registerBlockedSink } = require('./blocker');
 const { createDefaultBrowser } = require('./default-browser');
 const { removeIfExecutable } = require('./downloads');
 const { FaviconCache } = require('./favicons');
@@ -1124,6 +1124,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     onContents: (webContents) => attachShortcuts(webContents, actions),
     onVisit: isPrivate ? undefined : (entry) => store.recordVisit(entry),
     isBookmarked: (url) => store.isBookmarked(url),
+    isBlockingPaused: (host) => store.isBlockingDisabled(host),
     ready: () => blockerReady,
     zoomFor: (host) => store.siteZoom(host),
     onZoom: (host, factor) => store.setSiteZoom(host, factor),
@@ -1320,6 +1321,16 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
         openInternal('site', { site });
         break;
       }
+      case 'resume-blocking': {
+        const site = hostFromUrl(tabs.contents?.getURL() ?? '');
+        if (!site) break;
+        store.setSiteBlocking(site, true);
+        // Requests already allowed on this page are gone and will not be asked
+        // for again, so the page is reloaded to show the effect of resuming.
+        tabs.contents.reload();
+        tabs.notify('Ad blocking resumed for this site');
+        break;
+      }
       case 'chrome-height': {
         const height = Math.round(Number(payload.height));
         if (Number.isFinite(height) && height > 0 && height < 600) {
@@ -1372,6 +1383,9 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
       store,
       siteContext,
       onChangeSetting: changeSetting,
+      // The engine reads its list set once, at startup; the settings page uses
+      // this to show a restart only when the stored choice is not the live one.
+      activeLists: () => getActiveLists() ?? 'standard',
       // A private window lists no add-ons: Chromium cannot load extensions into a
       // throwaway session, so there is nothing truthful to show there.
       addons: isPrivate ? null : getAddonManager(),

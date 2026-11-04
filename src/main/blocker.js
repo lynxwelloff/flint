@@ -62,6 +62,7 @@ const COSMETIC_HANDLERS = [
 ];
 
 let enginePromise = null;
+let activeListMode = null;
 let enabledSessions = 0;
 const enabled = new WeakSet();
 const sinks = new Set();
@@ -121,6 +122,8 @@ async function buildEngine(cacheDir, lists = 'standard') {
     console.warn('[flint] tracker lists unavailable, using fallback:', error.message);
     blocker = ElectronBlocker.parse(FALLBACK_FILTERS);
   }
+
+  activeListMode = lists;
 
   blocker.on('request-blocked', (request) => {
     for (const sink of sinks) {
@@ -245,4 +248,10 @@ function withTimeout(promise, ms) {
   });
 }
 
-module.exports = { installBlocker, registerBlockedSink, warmBlocker };
+module.exports = {
+  installBlocker,
+  registerBlockedSink,
+  warmBlocker,
+  /** The list set the running engine was built from, or null before it starts. */
+  getActiveLists: () => activeListMode,
+};

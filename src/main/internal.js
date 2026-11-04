@@ -21,7 +21,7 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
-const { dialog, protocol } = require('electron');
+const { app, dialog, protocol } = require('electron');
 
 const { parseBookmarksHtml } = require('./bookmarks');
 const brand = require('./brand');
@@ -1141,6 +1141,7 @@ function settingsPage({
   badTemplate = false,
   cleared = '',
   defaultStatus = null,
+  activeLists = '',
 }) {
   const settings = store.settings();
   const bookmarks = store.listBookmarks('').length;
@@ -1364,9 +1365,19 @@ function settingsPage({
         ${settings.adBlocking
           ? 'Ads and trackers are stopped before their requests leave the browser.'
           : 'Ad and tracker requests are allowed. Malware and phishing hosts are still blocked.'}
-        A different list set applies the next time ${
-          escapeHtml(brand.name)
-        } starts. <a class="action" href="${escapeHtml(internalUrl('sites'))}">Site exceptions</a>
+        ${activeLists && activeLists !== settings.adBlockingLists
+          ? `The new set is applied once ${
+              escapeHtml(brand.name)
+            } restarts. ${actionForm(
+              'settings',
+              { restart: '1' },
+              `Restart ${brand.name}`,
+              { className: 'action' },
+            )}`
+          : 'A different list set applies the next time ' +
+            escapeHtml(brand.name) +
+            ' starts.'}
+        <a class="action" href="${escapeHtml(internalUrl('sites'))}">Site exceptions</a>
       </p>
     </div>
 
@@ -1673,6 +1684,7 @@ function registerInternalPages(
     recentlyClosed = () => [],
     reopenClosed = () => false,
     defaultBrowser = null,
+    activeLists = () => 'standard',
   },
 ) {
   ses.protocol.handle(brand.scheme, async (request) => {
@@ -1744,6 +1756,17 @@ function registerInternalPages(
 
     try {
       if (page === 'settings') {
+        // The list set is read once, when the engine is built, so a pending choice
+        // is applied by starting again rather than by parsing in place.
+        if (form.get('restart')) {
+          // The setting is saved on a timer; write it now, because this process
+          // is about to end and the new one has to see the new list set.
+          store.flush();
+          app.relaunch();
+          setImmediate(() => app.exit(0));
+          return redirect(internalUrl('settings'));
+        }
+
         // Two actions that are about the browser rather than about a setting, but
         // belong on this page because this is where they are looked for.
         if (form.get('default')) {
@@ -1839,6 +1862,7 @@ function registerInternalPages(
             badTemplate: params.get('bad') === 'template',
             cleared: params.get('cleared') ?? '',
             defaultStatus: await readDefaultBrowser(),
+            activeLists: activeLists(),
           }),
           nonce,
         );

@@ -45,6 +45,7 @@ contextBridge.exposeInMainWorld('flint', {
   openBookmarks: () => send('open-bookmarks'),
   openHistory: () => send('open-history'),
   siteSettings: () => send('site-settings'),
+  resumeBlocking: () => send('resume-blocking'),
   openAddons: () => send('open-addons'),
   openSettings: () => send('open-settings'),
   focusPage: () => send('focus-page'),
