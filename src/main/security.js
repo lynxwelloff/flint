@@ -74,7 +74,12 @@ function disableTelemetryFeatures(application) {
  */
 function hardenSession(
   ses,
-  { permissionsForSite = () => null, requestPermission = null, log = console } = {},
+  {
+    permissionsForSite = () => null,
+    requestPermission = null,
+    spellcheck = false,
+    log = console,
+  } = {},
 ) {
   const exceptionsFor = (url) => {
     try {
@@ -85,7 +90,9 @@ function hardenSession(
     }
   };
 
-  ses.setSpellCheckerEnabled(false);
+  // Pages opt into spelling in their webPreferences; this is the live switch
+  // that can turn dictionaries off without rebuilding every tab.
+  ses.setSpellCheckerEnabled(Boolean(spellcheck));
   ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
     const url = details?.requestingUrl || webContents?.getURL?.() || '';
     if (decidePermission(permission, exceptionsFor(url))) return callback(true);

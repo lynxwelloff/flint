@@ -33,6 +33,7 @@ const { createDefaultBrowser } = require('./default-browser');
 const { removeIfExecutable } = require('./downloads');
 const { FaviconCache } = require('./favicons');
 const { shouldUpgradeRequest } = require('./https');
+const { tabMenuItems } = require('./menu');
 const { buildSuggestions } = require('./omnibox');
 const { phishingEntryFor } = require('./phishing');
 const { registerInternalPages } = require('./internal');
@@ -55,10 +56,15 @@ const { attachShortcuts } = require('./shortcuts');
 const { timeoutMs: sleepTimeout, underMemoryPressure } = require('./sleep');
 const { Store } = require('./store');
 const { DEFAULT_CHROME_HEIGHT, TabManager } = require('./tabs');
-const { accentTokens, resolveMode, windowBackground } = require('./theme');
+const { accentHue, accentTokens, resolveMode, windowBackground } = require('./theme');
 
 const CHROME_HTML = path.join(__dirname, '..', 'renderer', 'index.html');
 const CHROME_PRELOAD = path.join(__dirname, '..', 'preload', 'chrome.js');
+const MENU_HTML = path.join(__dirname, '..', 'renderer', 'menu.html');
+const MENU_PRELOAD = path.join(__dirname, '..', 'preload', 'menu.js');
+const MENU_WIDTH = 324;
+const MENU_HEIGHT = 620;
+const MENU_GAP = 8;
 const APP_ICON = path.join(__dirname, '..', '..', 'assets', brand.iconFile);
 
 const openWindows = new Set();
@@ -199,6 +205,8 @@ const DOWNLOAD_PUSH_MS = 400;
 
 /** @type {Map<string, object>} */
 const downloadRecords = new Map();
+/** Live DownloadItems by record id, so a running download can be paused or cancelled. */
+const downloadItems = new Map();
 let downloadSeq = 0;
 let downloadPushTimer = null;
 
@@ -546,6 +554,11 @@ function themePayload(settings) {
     searchEngine: settings.searchEngine,
     searchLabel,
     dnsMode: settings.dnsMode,
+    showAddonsButton: settings.showAddonsButton,
+    showSettingsButton: settings.showSettingsButton,
+    showDownloadsButton: settings.showDownloadsButton,
+    showClosedButton: settings.showClosedButton,
+    reduceMotion: settings.reduceMotion,
   };
 }
 
@@ -572,6 +585,14 @@ function refreshTheme() {
 function applySettings(settings = getStore().settings(), { dns = true } = {}) {
   if (nativeTheme.themeSource !== settings.theme) nativeTheme.themeSource = settings.theme;
   if (dns) configureEncryptedDns({ mode: settings.dnsMode });
+  // Dictionaries are session-wide, so this takes effect in open tabs too.
+  for (const created of openWindows) {
+    try {
+      created.session.setSpellCheckerEnabled(settings.spellcheck);
+    } catch {
+      /* a window on its way out */
+    }
+  }
   refreshTheme();
   return settings;
 }
@@ -608,14 +629,17 @@ function rememberedPlacement(bounds) {
 
 async function createBrowserWindow({ show = true, isPrivate = false, restore = null } = {}) {
   const store = getStore();
+  const settings = store.settings();
   // Only the first normal window is offered the saved session; a second window
-  // opened by hand should not be a duplicate of the first.
-  const wantsRestore = restore ?? (isPrivate ? false : !sessionRestored);
+  // opened by hand should not be a duplicate of the first. The startup choice
+  // decides whether that first window restores at all.
+  const wantsRestore =
+    restore ??
+    (isPrivate ? false : !sessionRestored && settings.startupMode === 'restore');
   if (!isPrivate && restore !== true) sessionRestored = true;
   const windowId = ++windowSeq;
   restoreDownloads();
   restoreClosedTabs();
-  const settings = store.settings();
   const mode = resolveMode(settings.theme, nativeTheme.shouldUseDarkColors);
 
   // Private windows get a brand-new non-persistent partition: no cookies,
@@ -671,6 +695,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
   let chromeHeight = DEFAULT_CHROME_HEIGHT;
   let tabs;
   let blockerReady = Promise.resolve();
+  let menuView = null;
 
   const send = (channel, payload) => {
     if (!chrome.isDestroyed()) chrome.send(channel, payload);
@@ -678,9 +703,18 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
 
   const layout = () => {
     if (win.isDestroyed()) return;
-    const [width] = win.getContentSize();
+    const [width, height] = win.getContentSize();
     chromeView.setBounds({ x: 0, y: 0, width, height: chromeHeight });
     tabs.layout();
+    if (menuView) {
+      const menuWidth = Math.min(MENU_WIDTH, Math.max(0, width));
+      menuView.setBounds({
+        x: Math.max(0, width - menuWidth - MENU_GAP),
+        y: chromeHeight + 4,
+        width: menuWidth,
+        height: Math.max(0, Math.min(MENU_HEIGHT, height - chromeHeight - MENU_GAP)),
+      });
+    }
   };
 
   const focusAddress = () => {
@@ -695,6 +729,17 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     win.focus();
     chrome.focus();
     send('chrome:find-open');
+  };
+
+  /**
+   * The tab search panel is drawn by the chrome, so this only brings that view
+   * forward and asks it to open: typing the filter has to land in the input.
+   */
+  const openTabSearch = () => {
+    if (win.isDestroyed()) return;
+    win.focus();
+    chrome.focus();
+    send('chrome:open-tab-search');
   };
 
   const openInternal = (page, params) => {
@@ -971,10 +1016,9 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     }
   };
 
-  // Whether the chrome's menu is down. Escape is arbitrated here because the
-  // keystroke is answered before the UI sees it, so this process has to know an
-  // overlay is up — otherwise Escape would close the menu *and* stop the load.
-  let menuOpen = false;
+  // Tab search can be open while the page has focus (the panel stays up when
+  // the user clicks through to the page), so Escape has to be arbitrated here.
+  let tabSearchOpen = false;
 
   const actions = {
     // A new tab starts with the address bar focused, so the first thing typed
@@ -997,6 +1041,8 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     nextTab: () => tabs.cycle(1),
     prevTab: () => tabs.cycle(-1),
     selectIndex: (index) => tabs.selectIndex(index),
+    moveTab: (delta) => tabs.move(tabs.activeId, delta),
+    tabSearch: openTabSearch,
     focusAddress,
     find: openFind,
     reload: ({ hard } = {}) => (hard ? tabs.hardReload() : tabs.reload()),
@@ -1014,8 +1060,13 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
       // bar, which may be on screen with focus in the page rather than in it.
       if (shownPermission) answerPermission(shownPermission.id, 'block');
       else if (shownAuthPrompt) answerAuth(shownAuthPrompt.id, { cancel: true });
-      else if (menuOpen) send('chrome:close-menu');
-      else if (tabs.findState.open) tabs.stopFind();
+      else if (menuOpen) hideMenu({ focusPage: true });
+      else if (tabSearchOpen) {
+        // The chrome draws it, but Escape can arrive while a page has focus;
+        // closing it should also put typing back in the page.
+        send('chrome:close-tab-search');
+        tabs.contents?.focus();
+      } else if (tabs.findState.open) tabs.stopFind();
       // Fullscreen is a place you can get stuck in without a menu bar, so Escape
       // leaves it once there is no prompt or bar left to answer.
       else if (win.isFullScreen()) win.setFullScreen(false);
@@ -1043,18 +1094,176 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
       if (wc.isDevToolsOpened()) wc.closeDevTools();
       else wc.openDevTools({ mode: 'detach' });
     },
-    // Alt+E is the menu key everywhere else; the chrome owns the panel, so this
-    // only asks it to toggle.
-    menu: () => {
-      if (win.isDestroyed()) return;
-      win.focus();
-      chrome.focus();
-      send('chrome:toggle-menu');
-    },
+    // Alt+E is the menu key everywhere else.
+    menu: () => showBrowserMenu(),
   };
 
   /** Messages that describe one window's activity go only to that window. */
   const notify = (toast) => send('chrome:toast', toast);
+
+  /**
+   * The browser menu lives in a small WebContentsView pinned to the right of the
+   * toolbar. It is a sibling of the page view, so it floats above the page; the
+   * chrome's own height never changes, and the page does not move down.
+   */
+  const BROWSER_MENU_ACTIONS = {
+    'new-tab': actions.newTab,
+    'search-tabs': openTabSearch,
+    'new-private-window': actions.newPrivateWindow,
+    history: () => openInternal('history'),
+    bookmarks: () => openInternal('bookmarks'),
+    downloads: () => send('chrome:toggle-downloads'),
+    find: openFind,
+    'zoom-in': () => tabs.zoomBy(1),
+    'zoom-out': () => tabs.zoomBy(-1),
+    'zoom-reset': () => tabs.resetZoom(),
+    fullscreen: () => {
+      if (!win.isDestroyed()) win.setFullScreen(!win.isFullScreen());
+    },
+    print: printPage,
+    'print-pdf': savePageAsPdf,
+    'clear-data': () => openInternal('settings', { data: '1' }),
+    'set-default': makeDefaultBrowser,
+    addons: () => openInternal('addons'),
+    settings: () => openInternal('settings'),
+    quit: () => app.quit(),
+  };
+
+  let menuOpen = false;
+  /**
+   * A blur hides the menu after a short pause. The click that took focus away
+   * usually arrives in that window: if it was the menu button, it can close the
+   * menu itself, instead of hiding it and immediately opening it again.
+   */
+  let menuBlurTimer = null;
+
+  const hideMenu = ({ focusPage = false } = {}) => {
+    clearTimeout(menuBlurTimer);
+    menuBlurTimer = null;
+    if (!menuOpen) return;
+    menuOpen = false;
+    menuView?.setVisible(false);
+    if (focusPage) tabs.contents?.focus();
+  };
+
+  const ensureMenuView = () => {
+    if (menuView && !menuView.webContents.isDestroyed()) return menuView;
+    menuView = new WebContentsView({
+      webPreferences: secureWebPreferences({
+        preload: MENU_PRELOAD,
+        partition: brand.chromePartition,
+        backgroundThrottling: false,
+      }),
+    });
+    menuView.setBackgroundColor(windowBackground(mode));
+    menuView.setVisible(false);
+    const contents = menuView.webContents;
+    contents.setWindowOpenHandler(() => ({ action: 'deny' }));
+    contents.on('will-navigate', (event) => event.preventDefault());
+    // A click on the page or the toolbar takes focus away from the menu. The
+    // click is the dismissal, so focus must stay where the user put it.
+    contents.on('blur', () => {
+      // In a headless test window no view ever holds focus; a real window that
+      // lost focus because the user clicked elsewhere is the case to handle.
+      if (!win.isFocused()) return;
+      clearTimeout(menuBlurTimer);
+      menuBlurTimer = setTimeout(hideMenu, 220);
+    });
+    contents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return;
+      if (input.key === 'Escape' || (input.alt && input.key.toLowerCase() === 'e')) {
+        event.preventDefault();
+        hideMenu({ focusPage: true });
+      }
+    });
+    win.contentView.addChildView(menuView);
+    layout();
+    return menuView;
+  };
+
+  const showBrowserMenu = () => {
+    if (win.isDestroyed()) return;
+    // The button and Alt+E toggle the menu, as the Firefox menu does.
+    if (menuOpen) {
+      hideMenu({ focusPage: true });
+      return;
+    }
+    const view = ensureMenuView();
+    menuOpen = true;
+    // Re-adding moves it above the page after another tab has been added.
+    win.contentView.addChildView(view);
+    view.setVisible(true);
+    layout();
+    const settings = getStore().settings();
+    view.webContents
+      .loadFile(MENU_HTML, {
+        query: {
+          zoom: String(Math.round(Number(tabs.active?.zoom ?? 1) * 100)),
+          accent: accentHue(settings.accent, settings.accentCustom),
+        },
+      })
+      .then(() => {
+        if (menuOpen && !view.webContents.isDestroyed()) view.webContents.focus();
+      })
+      .catch(() => hideMenu());
+  };
+
+  const onMenuCommand = (event, payload) => {
+    if (!menuView || event.sender !== menuView.webContents) return;
+    const command = String(payload?.cmd ?? '');
+    hideMenu({ focusPage: true });
+    BROWSER_MENU_ACTIONS[command]?.();
+  };
+
+  const onMenuClose = (event) => {
+    if (menuView && event.sender === menuView.webContents) hideMenu({ focusPage: true });
+  };
+
+  ipcMain.on('chrome:menu-command', onMenuCommand);
+  ipcMain.on('chrome:menu-close', onMenuClose);
+
+  /**
+   * The right-click menu for one tab, drawn by the platform because a tab is a
+   * browser surface the chrome cannot overlay from inside its own view.
+   *
+   * Every row runs in this process on the tab that was clicked: duplicating
+   * opens the address the tab stands for next to it, moving keeps the same tab
+   * active, and closing other tabs leaves the one that was clicked behind.
+   */
+  const showTabMenu = (id) => {
+    const details = tabs.tabDetails(id);
+    if (!details || win.isDestroyed()) return;
+
+    const run = {
+      'duplicate-tab': () => {
+        if (!details.url) return;
+        tabs.add(details.url, { index: details.index + 1 });
+      },
+      'move-tab-left': () => tabs.move(id, -1),
+      'move-tab-right': () => tabs.move(id, 1),
+      'toggle-mute': () => tabs.toggleMute(id),
+      'close-tab': () => tabs.close(id),
+      'close-other-tabs': () => {
+        for (const tab of [...tabs.tabs]) {
+          if (tab.id !== id) tabs.close(tab.id);
+        }
+        // Closing the tab that was in front activated a neighbour; the tab the
+        // menu belonged to is the one the user chose to keep.
+        tabs.activate(id);
+      },
+    };
+
+    const template = tabMenuItems(details).map((item) =>
+      item.separator
+        ? { type: 'separator' }
+        : {
+            label: item.label,
+            enabled: item.enabled !== false,
+            click: () => run[item.id]?.(),
+          },
+    );
+    Menu.buildFromTemplate(template).popup({ window: win });
+  };
 
   /**
    * A normal window's downloads belong to a list every normal window shares, so
@@ -1161,6 +1370,20 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
       case 'select-tab':
         if (Number.isInteger(payload.id)) tabs.activate(payload.id);
         break;
+      case 'tab-menu':
+        if (Number.isInteger(payload.id)) showTabMenu(payload.id);
+        break;
+      case 'move-tab':
+        if (Number.isInteger(payload.id) && Number.isInteger(payload.to)) {
+          tabs.moveTo(payload.id, payload.to);
+        }
+        break;
+      case 'search-tabs':
+        openTabSearch();
+        break;
+      case 'tab-search-state':
+        tabSearchOpen = payload.open === true;
+        break;
       case 'suggest': {
         // Local only: history and bookmarks already on this machine. The reply is
         // tagged with the text it answers, so the UI can drop a late one.
@@ -1253,10 +1476,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
         makeDefaultBrowser();
         break;
       case 'toggle-menu':
-        send('chrome:toggle-menu');
-        break;
-      case 'menu-state':
-        menuOpen = payload.open === true;
+        showBrowserMenu();
         break;
       case 'default-prompt-dismissed':
         if (!isPrivate) store.markDefaultAsked();
@@ -1300,6 +1520,83 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
         } else {
           tabs.notify('That file is no longer on disk');
         }
+        break;
+      }
+      case 'open-download': {
+        const record = downloadRecords.get(String(payload.id ?? ''));
+        if (
+          !record ||
+          record.state !== 'done' ||
+          !record.savePath ||
+          !fs.existsSync(record.savePath)
+        ) {
+          tabs.notify('That file is no longer on disk');
+          break;
+        }
+        // The file already passed the content check when it landed, so opening
+        // it is the user asking the system to run the same kind of file they
+        // chose to download. The answer is a message, not a dialog.
+        shell
+          .openPath(record.savePath)
+          .then((error) => {
+            if (error) tabs.notify(`Could not open the file: ${error}`);
+          })
+          .catch((error) => tabs.notify(`Could not open the file: ${error.message}`));
+        break;
+      }
+      case 'cancel-download': {
+        const item = downloadItems.get(String(payload.id ?? ''));
+        if (!item) {
+          tabs.notify('That download has already finished');
+          break;
+        }
+        try {
+          item.cancel();
+        } catch {
+          tabs.notify('That download had already finished');
+        }
+        break;
+      }
+      case 'pause-download': {
+        const id = String(payload.id ?? '');
+        const item = downloadItems.get(id);
+        if (!item) {
+          tabs.notify('That download has already finished');
+          break;
+        }
+        try {
+          item.pause();
+        } catch {
+          tabs.notify('That download could not be paused');
+          break;
+        }
+        // The state is written here as well as from the item's update event: a
+        // pause can land between two events, and the button has to change now.
+        updateDownloadRecord(id, {
+          state: 'paused',
+          received: item.getReceivedBytes(),
+          total: item.getTotalBytes(),
+        });
+        break;
+      }
+      case 'resume-download': {
+        const id = String(payload.id ?? '');
+        const item = downloadItems.get(id);
+        if (!item) {
+          tabs.notify('That download has already finished');
+          break;
+        }
+        try {
+          item.resume();
+        } catch {
+          tabs.notify('That download could not be resumed');
+          break;
+        }
+        updateDownloadRecord(id, {
+          state: 'progress',
+          received: item.getReceivedBytes(),
+          total: item.getTotalBytes(),
+        });
         break;
       }
       case 'clear-downloads':
@@ -1381,6 +1678,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
 
     registerInternalPages(tabSession, {
       store,
+      ownerWindow: win,
       siteContext,
       onChangeSetting: changeSetting,
       // The engine reads its list set once, at startup; the settings page uses
@@ -1415,6 +1713,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     hardenSession(tabSession, {
       permissionsForSite: (host) => (host ? store.site(host).permissions : null),
       requestPermission: askPermission,
+      spellcheck: settings.spellcheck,
     });
 
     if (!downloadSessions.has(tabSession)) {
@@ -1423,6 +1722,8 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
         installAddon: isPrivate ? undefined : installAddonFromDownload,
         isPrivate,
         notify: downloadNotify,
+        getSettings: () => store.settings(),
+        ownerWindow: win,
       });
     }
   }
@@ -1515,6 +1816,10 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
       shownAuthPrompt.resolve(null);
       shownAuthPrompt = null;
     }
+    ipcMain.removeListener('chrome:menu-command', onMenuCommand);
+    ipcMain.removeListener('chrome:menu-close', onMenuClose);
+    clearTimeout(menuBlurTimer);
+    if (menuView && !menuView.webContents.isDestroyed()) menuView.webContents.close();
     tabs.destroy();
     if (isPrivate) {
       forgetClosedTabs(windowId);
@@ -1525,6 +1830,9 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
 
   chrome.on('did-finish-load', () => {
     layout();
+    // A reloaded chrome starts with every overlay closed, so Escape must not
+    // spend its first press closing a panel that is no longer on screen.
+    tabSearchOpen = false;
     sendState(tabs.state());
     send('chrome:downloads', listDownloads({ isPrivate }));
     send('chrome:closed-tabs', closedPayload({ isPrivate }));
@@ -1544,19 +1852,38 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
   const savedSession = !isPrivate && wantsRestore ? store.session() : null;
   // A first run is offered the welcome page rather than a blank tab: it is where
   // the two questions worth asking — the pages you already have, and whether
-  // links should come here — are asked once and then left alone.
-  const firstRun = !savedSession && wantsRestore && !isPrivate && isFirstRun(store);
+  // links should come here — are asked once and then left alone. It comes before
+  // the startup choice, so a new profile still gets its onboarding.
+  const firstRun = !isPrivate && isFirstRun(store);
+  const homepage = settings.startupMode === 'homepage' ? settings.homepage : '';
 
   if (firstRun) {
     store.markWelcomed();
     tabs.add(internalUrl('welcome'), { focusPage: false });
     if (show) win.show();
   } else if (savedSession) {
+    // Restore the strip first and give a renderer only to the tab that will be
+    // shown. The rest are asleep placeholders: selecting one wakes it through
+    // the same path as any other sleeping tab. A 20-tab session therefore does
+    // not spawn 20 renderers before the window is usable. Someone who would rather
+    // pay that cost up front can ask for every restored tab to be loaded.
+    const awake = store.settings().restoreTabsAwake;
     for (const entry of savedSession.tabs) {
-      tabs.add(entry.url, { activate: false, focusPage: false });
+      tabs.add(entry.url, {
+        activate: false,
+        focusPage: false,
+        defer: !awake,
+        title: entry.title,
+      });
     }
     const target = tabs.tabs[Math.min(savedSession.active, tabs.tabs.length - 1)];
     if (target) tabs.activate(target.id, { focus: false });
+    if (show) {
+      win.show();
+      tabs.contents?.focus();
+    }
+  } else if (homepage) {
+    tabs.add(homepage, { focusPage: false });
     if (show) {
       win.show();
       tabs.contents?.focus();
@@ -1585,6 +1912,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     session: tabSession,
     isPrivate,
     windowId,
+    getMenuView: () => menuView,
     /** True when this window's tabs own that WebContents. */
     ownsContents: (contents) =>
       Boolean(contents) && tabs.tabs.some((tab) => tab.view?.webContents === contents),
@@ -1687,7 +2015,16 @@ function flushStore() {
   faviconCacheInstance?.flush();
 }
 
-function setupDownloads(ses, { installAddon, isPrivate = false, notify = (toast) => broadcast('chrome:toast', toast) } = {}) {
+function setupDownloads(
+  ses,
+  {
+    installAddon,
+    isPrivate = false,
+    notify = (toast) => broadcast('chrome:toast', toast),
+    getSettings = () => getStore().settings(),
+    ownerWindow = null,
+  } = {},
+) {
   ses.on('will-download', (event, item) => {
     const rawName = item.getFilename();
     const url = item.getURL();
@@ -1730,9 +2067,29 @@ function setupDownloads(ses, { installAddon, isPrivate = false, notify = (toast)
     let target;
     try {
       fs.mkdirSync(directory, { recursive: true });
-      target = uniquePath(directory, name);
+      if (getSettings().downloadAsk) {
+        const owner =
+          ownerWindow && !ownerWindow.isDestroyed() ? ownerWindow : undefined;
+        const options = {
+          defaultPath: path.join(directory, name),
+          showOverwriteConfirmation: true,
+        };
+        const chosen = owner
+          ? dialog.showSaveDialogSync(owner, options)
+          : dialog.showSaveDialogSync(options);
+        if (!chosen) {
+          event.preventDefault();
+          item.cancel();
+          return;
+        }
+        target = chosen;
+      } else {
+        target = uniquePath(directory, name);
+      }
     } catch (error) {
       console.error(`[${brand.slug}] download path unavailable:`, error);
+      event.preventDefault();
+      item.cancel();
       return;
     }
 
@@ -1749,6 +2106,7 @@ function setupDownloads(ses, { installAddon, isPrivate = false, notify = (toast)
       startedAt: Date.now(),
       private: isPrivate,
     });
+    downloadItems.set(record.id, item);
 
     item.on('updated', (_event, state) => {
       updateDownloadRecord(record.id, {
@@ -1759,6 +2117,7 @@ function setupDownloads(ses, { installAddon, isPrivate = false, notify = (toast)
     });
 
     item.once('done', async (_event, state) => {
+      downloadItems.delete(record.id);
       if (state !== 'completed') {
         settleDownloadRecord(record.id, {
           state: state === 'cancelled' ? 'cancelled' : 'failed',

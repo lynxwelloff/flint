@@ -30,6 +30,13 @@ function attachShortcuts(webContents, actions) {
     else if (mod && input.shift && lower === 't') actions.reopenTab?.();
     else if (mod && !input.alt && lower === 't') actions.newTab();
     else if (mod && !input.alt && lower === 'w') actions.closeTab();
+    // Ctrl+Shift+PageUp/PageDown is how Chromium moves the tab you are on
+    // within the strip without dragging it.
+    else if (mod && input.shift && key === 'PageUp') actions.moveTab?.(-1);
+    else if (mod && input.shift && key === 'PageDown') actions.moveTab?.(1);
+    // A strip of twenty tabs is not a list you scan by clicking: Ctrl+Shift+E
+    // opens the searchable one, the way Chrome's tab search does.
+    else if (mod && input.shift && lower === 'e') actions.tabSearch?.();
     else if (mod && input.shift && key === 'Tab') actions.prevTab();
     else if (mod && key === 'Tab') actions.nextTab();
     // Ctrl+9 is "last tab" in every Chromium browser, not "the ninth tab".

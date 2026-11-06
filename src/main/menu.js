@@ -35,11 +35,32 @@ function separator() {
  * navigation policy, however deliberately the user clicked.
  */
 function contextMenuItems(params = {}, { canGoBack = false, canGoForward = false } = {}) {
-  const items = [
+  const items = [];
+  const misspelled = String(params.misspelledWord ?? '').trim();
+  if (misspelled) {
+    const suggestions = Array.isArray(params.dictionarySuggestions)
+      ? params.dictionarySuggestions
+          .map((word) => String(word ?? '').trim())
+          .filter(Boolean)
+          .slice(0, 5)
+      : [];
+    for (const word of suggestions) {
+      items.push({ id: 'spell-suggestion', label: word, word });
+    }
+    if (suggestions.length === 0) {
+      items.push({ id: 'spell-none', label: 'No spelling suggestions', enabled: false });
+    }
+    items.push(
+      { id: 'add-to-dictionary', label: 'Add to dictionary' },
+      separator(),
+    );
+  }
+
+  items.push(
     { id: 'back', label: 'Back', enabled: Boolean(canGoBack) },
     { id: 'forward', label: 'Forward', enabled: Boolean(canGoForward) },
     { id: 'reload', label: 'Reload' },
-  ];
+  );
 
   const link = isWebUrl(params.linkURL) ? params.linkURL : '';
   if (link) {
@@ -90,4 +111,31 @@ function contextMenuItems(params = {}, { canGoBack = false, canGoForward = false
   return items;
 }
 
-module.exports = { SEARCH_LABEL_LIMIT, contextMenuItems };
+/**
+ * The items for one tab's right-click menu.
+ *
+ * `index` and `count` are the tab's place in the strip, so moving it past either
+ * end is offered as a disabled row rather than as a click that does nothing.
+ * Muting needs a live renderer — a sleeping tab has nothing to silence — while
+ * duplicating and closing work from the address the tab keeps either way.
+ */
+function tabMenuItems({
+  index = 0,
+  count = 1,
+  muted = false,
+  canMute = false,
+  canDuplicate = true,
+} = {}) {
+  return [
+    { id: 'duplicate-tab', label: 'Duplicate tab', enabled: Boolean(canDuplicate) },
+    { id: 'move-tab-left', label: 'Move tab left', enabled: index > 0 },
+    { id: 'move-tab-right', label: 'Move tab right', enabled: index < count - 1 },
+    separator(),
+    { id: 'toggle-mute', label: muted ? 'Unmute tab' : 'Mute tab', enabled: Boolean(canMute) },
+    separator(),
+    { id: 'close-tab', label: 'Close tab' },
+    { id: 'close-other-tabs', label: 'Close other tabs', enabled: count > 1 },
+  ];
+}
+
+module.exports = { SEARCH_LABEL_LIMIT, contextMenuItems, tabMenuItems };

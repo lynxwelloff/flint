@@ -961,4 +961,20 @@ class Store {
   }
 }
 
-module.exports = { Store, historyFileFor, journalFileFor };
+module.exports = {
+  Store,
+  foldVisit,
+  historyFileFor,
+  journalFileFor,
+  normalizeBookmark,
+  normalizeClosedTab,
+  normalizeDownload,
+  normalizeHistoryEntry,
+  normalizeSession,
+  normalizeSetup,
+  normalizeSiteEntry,
+  normalizeSites,
+  normalizeTrail,
+  normalizeViewState,
+  normalizeWindowBounds,
+};

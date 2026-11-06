@@ -25,7 +25,14 @@ const { app, dialog, protocol } = require('electron');
 
 const { parseBookmarksHtml } = require('./bookmarks');
 const brand = require('./brand');
-const { AD_LISTS, DENSITIES, DNS_MODES, HTTPS_MODES, SLEEP_MINUTES } = require('./settings');
+const {
+  AD_LISTS,
+  DENSITIES,
+  DNS_MODES,
+  HTTPS_MODES,
+  SLEEP_MINUTES,
+  STARTUP_MODES,
+} = require('./settings');
 const { ACCENTS, accentHue, accentTokens, SURFACES } = require('./theme');
 const {
   SEARCH_ENGINES,
@@ -1061,10 +1068,15 @@ function addonsPage({ addons, params, accent, blocking = true }) {
 
     ${builtInCard}
 
+    <p class="pick">
+      <a class="action" href="https://addons.mozilla.org/firefox/" target="_blank" rel="noreferrer">Browse addons.mozilla.org</a>
+      <span class="pick-hint">find an add-on and click “Add to Firefox” — Flint installs it</span>
+    </p>
+
     <form class="search" method="post" action="${escapeHtml(internalUrl('addons'))}">
       <input name="install" type="text" spellcheck="false" autocomplete="off"
-        placeholder="https://addons.mozilla.org/firefox/downloads/…/addon.xpi"
-        aria-label="Add-on package URL">
+        placeholder="Paste an add-on page or .xpi URL from addons.mozilla.org"
+        aria-label="Add-on page or package URL">
       <button class="action" type="submit">Install</button>
     </form>
 
@@ -1073,11 +1085,12 @@ function addonsPage({ addons, params, accent, blocking = true }) {
       <span class="pick-hint">choose a <code>.xpi</code> already on this machine</span>
     </p>
 
-    ${cards || '<p class="empty">Paste a package URL above, or press install on addons.mozilla.org.</p>'}
+    ${cards || '<p class="empty">Paste an add-on page above, or press install on addons.mozilla.org.</p>'}
 
     <p class="footnote">
       Packages come from <code>addons.mozilla.org</code>, or from a file you choose on this machine.
-      Nothing is fetched from anywhere else.
+      An add-on page URL works as well as the <code>.xpi</code> download link. Nothing is fetched
+      from anywhere else.
       They run on Chromium, which implements a smaller extension API than Firefox: add-ons built on
       content scripts, storage and messaging work, Firefox-only APIs do not. Anything removed to
       make a package load is listed above.<br>
@@ -1096,6 +1109,12 @@ const THEME_LABELS = {
 const DENSITY_LABELS = {
   comfortable: { label: 'Comfortable', hint: 'Tab strip and toolbar at full height' },
   compact: { label: 'Compact', hint: 'Shorter chrome, more page' },
+};
+
+const STARTUP_COPY = {
+  restore: { label: 'Continue where you left off', hint: 'Restore the last window’s tabs' },
+  newtab: { label: 'Open the new tab page', hint: 'Start with a clean tab' },
+  homepage: { label: 'Open my homepage', hint: 'The address below' },
 };
 
 const DNS_COPY = {
@@ -1250,6 +1269,20 @@ function settingsPage({
     .map(([value, copy]) => choice({ density: value }, copy, settings.density === value))
     .join('');
 
+  const startupChoices = STARTUP_MODES.map((mode) =>
+    choice({ startup: mode }, STARTUP_COPY[mode], settings.startupMode === mode),
+  ).join('');
+
+  const homepageRow = `
+      <form class="kv" method="post" action="${escapeHtml(internalUrl('settings'))}">
+        <span class="name">Homepage<br><span class="note">Used when Flint opens your homepage</span></span>
+        <input class="text-field" id="homepage" name="homepage" type="url"
+          spellcheck="false" autocomplete="off" aria-label="Homepage address"
+          value="${escapeHtml(settings.homepage)}"
+          placeholder="https://example.com">
+        <button class="action" id="homepage-save" type="submit">Save</button>
+      </form>`;
+
   const sleepChoices = SLEEP_MINUTES.map((minutes) =>
     choice({ sleep: String(minutes) }, SLEEP_COPY[minutes], settings.sleepMinutes === minutes),
   ).join('');
@@ -1266,7 +1299,10 @@ function settingsPage({
         <button class="action" id="search-template-save" type="submit">Save</button>
       </form>`;
 
-  const toggleRow = (label, note, param, shown) => `
+  const toggleRow = (label, note, param, shown, labels = {}) => {
+    const onLabel = labels.on ?? 'Shown';
+    const offLabel = labels.off ?? 'Hidden';
+    return `
       <div class="kv">
         <span class="name">${escapeHtml(label)}<br><span class="note">${escapeHtml(
           note,
@@ -1274,8 +1310,23 @@ function settingsPage({
         ${actionForm(
           'settings',
           { [param]: shown ? 'off' : 'on' },
-          shown ? 'Shown' : 'Hidden',
+          shown ? onLabel : offLabel,
           { className: shown ? 'action' : 'action deny', pressed: shown },
+        )}
+      </div>`;
+  };
+
+  const restoreRow = `
+      <div class="kv">
+        <span class="name">Keep restored tabs awake<br><span class="note">Load every saved tab at startup instead of only the active one</span></span>
+        ${actionForm(
+          'settings',
+          { restore: settings.restoreTabsAwake ? 'off' : 'on' },
+          settings.restoreTabsAwake ? 'On' : 'Off',
+          {
+            className: settings.restoreTabsAwake ? 'action' : 'action deny',
+            pressed: settings.restoreTabsAwake,
+          },
         )}
       </div>`;
 
@@ -1306,6 +1357,21 @@ function settingsPage({
     <h1>Settings</h1>
     <p class="sub">Kept on this machine, in one file. Nothing is synced.</p>
 
+    ${
+      params.get('bad') === 'homepage'
+        ? '<p class="notice error" role="status">Homepage must be a full http:// or https:// address.</p>'
+        : ''
+    }
+
+    <div class="card">
+      <h2>Startup</h2>
+      <div class="choices">${startupChoices}</div>
+      <div style="margin-top:14px">${homepageRow}</div>
+      <p class="footnote" style="margin-top:10px">
+        A homepage is only opened when startup is set to open it. A private window always starts on a new tab.
+      </p>
+    </div>
+
     <div class="card">
       <h2>Appearance</h2>
       <div class="choices">${themeChoices}</div>
@@ -1327,13 +1393,53 @@ function settingsPage({
     </div>
 
     <div class="card">
+      <h2>Toolbar</h2>
+      ${toggleRow(
+        'Add-ons button',
+        'Show the add-ons shortcut in the toolbar',
+        'toolbarAddons',
+        settings.showAddonsButton,
+      )}
+      ${toggleRow(
+        'Settings button',
+        'Show the settings shortcut in the toolbar',
+        'toolbarSettings',
+        settings.showSettingsButton,
+      )}
+      ${toggleRow(
+        'Downloads button',
+        'Show it whenever the download list has an entry',
+        'toolbarDownloads',
+        settings.showDownloadsButton,
+      )}
+      ${toggleRow(
+        'Recently closed button',
+        'Show it whenever there is a tab to reopen',
+        'toolbarClosed',
+        settings.showClosedButton,
+      )}
+      ${toggleRow(
+        'Reduce motion',
+        'Turn off tab, panel and toolbar animation',
+        'motion',
+        settings.reduceMotion,
+        { on: 'Reduced', off: 'Full' },
+      )}
+      <p class="footnote" style="margin-top:12px">
+        Hidden buttons remain available in the menu.
+      </p>
+    </div>
+
+    <div class="card">
       <h2>Memory</h2>
       <div class="choices">${sleepChoices}</div>
+      <div style="margin-top:14px">${restoreRow}</div>
       <p class="footnote" style="margin-top:14px">
         A sleeping tab gives its memory back and reloads when you click it, with its
         scroll position, form values and back/forward history kept. The tab you are
         on and tabs playing sound are never released; when the system runs low on
         memory, the longest-idle tabs go first whatever this setting says.
+        Restoring every tab awake uses more memory but makes switching immediate.
       </p>
     </div>
 
@@ -1354,6 +1460,15 @@ function settingsPage({
       <h2>New tab</h2>
       ${toggleRow('Shortcut cards', 'Links to bookmarks, history and settings', 'cards', settings.newTabCards)}
       ${toggleRow('Keyboard hints', 'The shortcut reminder under the cards', 'tips', settings.newTabTips)}
+      ${toggleRow('Check spelling', 'Underline misspelled words and offer suggestions in the right-click menu', 'spelling', settings.spellcheck, { on: 'On', off: 'Off' })}
+    </div>
+
+    <div class="card">
+      <h2>Downloads</h2>
+      ${toggleRow('Ask where to save each file', 'Choose a folder and name instead of saving straight to Downloads', 'askDownloads', settings.downloadAsk, { on: 'Ask', off: 'Automatic' })}
+      <p class="footnote" style="margin-top:10px">
+        Executable and macro-document downloads stay blocked either way.
+      </p>
     </div>
 
     <div class="card">
@@ -1596,14 +1711,18 @@ function setAddonFilePicker(fn) {
 }
 
 /** Ask for an add-on package on disk. Returns '' when the user cancels. */
-async function chooseAddonFile() {
+async function chooseAddonFile(ownerWindow = null) {
   if (addonFilePicker) return (await addonFilePicker()) || '';
-  const chosen = await dialog.showOpenDialog({
+  const options = {
     title: 'Install an add-on from a file',
     buttonLabel: 'Install',
     properties: ['openFile'],
     filters: [{ name: 'Firefox add-ons', extensions: ['xpi', 'zip'] }],
-  });
+  };
+  const chosen =
+    ownerWindow && !ownerWindow.isDestroyed()
+      ? await dialog.showOpenDialog(ownerWindow, options)
+      : await dialog.showOpenDialog(options);
   return chosen.canceled ? '' : ((chosen.filePaths ?? [])[0] ?? '');
 }
 
@@ -1618,14 +1737,18 @@ function setBookmarksFilePicker(fn) {
 }
 
 /** Ask for an exported bookmarks file. Returns '' when the user cancels. */
-async function chooseBookmarksFile() {
+async function chooseBookmarksFile(ownerWindow = null) {
   if (bookmarksFilePicker) return (await bookmarksFilePicker()) || '';
-  const chosen = await dialog.showOpenDialog({
+  const options = {
     title: 'Import bookmarks',
     buttonLabel: 'Import',
     properties: ['openFile'],
     filters: [{ name: 'Bookmarks', extensions: ['html', 'htm'] }],
-  });
+  };
+  const chosen =
+    ownerWindow && !ownerWindow.isDestroyed()
+      ? await dialog.showOpenDialog(ownerWindow, options)
+      : await dialog.showOpenDialog(options);
   return chosen.canceled ? '' : ((chosen.filePaths ?? [])[0] ?? '');
 }
 
@@ -1685,6 +1808,7 @@ function registerInternalPages(
     reopenClosed = () => false,
     defaultBrowser = null,
     activeLists = () => 'standard',
+    ownerWindow = null,
   },
 ) {
   ses.protocol.handle(brand.scheme, async (request) => {
@@ -1734,7 +1858,7 @@ function registerInternalPages(
      * one. Both pages that offer an import answer with the same query string.
      */
     const importBookmarks = async () => {
-      const file = await chooseBookmarksFile();
+      const file = await chooseBookmarksFile(ownerWindow);
       if (!file) return null;
       try {
         return store.addBookmarks(parseBookmarksHtml(readBookmarksFile(file)));
@@ -1803,6 +1927,15 @@ function registerInternalPages(
           return redirect(internalUrl('settings'));
         }
 
+        if (form.has('homepage')) {
+          const homepage = (form.get('homepage') ?? '').trim();
+          if (homepage && !isWebUrl(homepage)) {
+            return redirect(internalUrl('settings', { bad: 'homepage' }));
+          }
+          onChangeSetting('homepage', homepage);
+          return redirect(internalUrl('settings'));
+        }
+
         const action = [
           ['theme', 'theme'],
           ['accent', 'accent'],
@@ -1812,6 +1945,7 @@ function registerInternalPages(
           ['dns', 'dnsMode'],
           ['https', 'httpsMode'],
           ['sleep', 'sleepMinutes'],
+          ['startup', 'startupMode'],
         ].find(([param]) => form.get(param));
         if (action) {
           onChangeSetting(action[1], form.get(action[0]));
@@ -1824,6 +1958,14 @@ function registerInternalPages(
           ['cards', 'newTabCards'],
           ['tips', 'newTabTips'],
           ['ads', 'adBlocking'],
+          ['restore', 'restoreTabsAwake'],
+          ['toolbarAddons', 'showAddonsButton'],
+          ['toolbarSettings', 'showSettingsButton'],
+          ['toolbarDownloads', 'showDownloadsButton'],
+          ['toolbarClosed', 'showClosedButton'],
+          ['motion', 'reduceMotion'],
+          ['spelling', 'spellcheck'],
+          ['askDownloads', 'downloadAsk'],
         ].filter(([param]) => form.get(param));
         if (toggles.length > 0) {
           for (const [param, name] of toggles) onChangeSetting(name, form.get(param) === 'on');
@@ -2006,7 +2148,7 @@ function registerInternalPages(
         // not served from addons.mozilla.org. The picker is native and modal, so
         // the path that reaches the installer is one the user chose themselves.
         if (form.get('pick')) {
-          const file = await chooseAddonFile();
+          const file = await chooseAddonFile(ownerWindow);
           if (!file) return redirect(internalUrl('addons'));
           try {
             const addon = await addons.installFromFile(file);

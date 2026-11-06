@@ -272,10 +272,14 @@ so it can be read and tested in one place.
 - **A menu** (`Alt+E`, the button at the right of the toolbar) for everything the
   browser can do — new tab and private window, history, bookmarks, downloads,
   find, zoom, print, fullscreen, clearing browsing data, making Flint the default
-  browser and settings — so none of it depends on knowing a keystroke. The
-  keyboard shortcuts are still there, and the menu shows them.
-- **Tabs** with per-tab blocking counters, drag-free reordering shortcuts and
-  middle-click close.
+  browser and settings — so none of it depends on knowing a keystroke. It floats
+  over the page instead of pushing it down, and dismisses on `Esc` or the next
+  click outside it. The keyboard shortcuts are still there, and the menu shows
+  them.
+- **Tabs** with per-tab blocking counters, middle-click close, drag-to-reorder,
+  keyboard reordering (`Ctrl+Shift+PageUp`/`PageDown`), a searchable list of the
+  open tabs (`Ctrl+Shift+E`) and a right-click menu for duplicating a tab,
+  moving it, muting it, closing it or closing every other tab.
 - **Omnibox** that resolves bare hosts over HTTPS first, visits bare IP addresses
   and ports (routers, NAS boxes, dev servers) instead of searching for them,
   honours `localhost:PORT`, and never executes typed script. While you type it
@@ -367,25 +371,31 @@ so it can be read and tested in one place.
   the reload link restarts it, instead of a blank tab that asks for `Ctrl+R`.
 - **Private windows** (`Ctrl+Shift+N`): separate non-persistent session, no
   history, storage cleared on close.
-- **Settings** (`Ctrl+,`, `flint://settings`): light/dark/system theme, four
-  preset accents plus any custom colour from a picker, search engine, how long a
-  background tab may idle before it sleeps, DNS mode
-  and whether plain-http pages are upgraded to HTTPS first. Changes apply immediately — the theme follows the OS through
-  `prefers-color-scheme`, so an open window restyles without a reload, and accent
-  tokens are re-derived for the mode that is on screen.
-- **Add-ons** (`Ctrl+Shift+A`, `flint://addons`): install Firefox packages
-  (`.xpi`) from `addons.mozilla.org` — a link, the page's install box, or an
-  "Add to Firefox" button, which installs the package instead of saving it — or
-  from a file already on the machine, chosen with a native picker. The manifest
-  is translated to what Chromium accepts, the add-on is listed with the
+- **Settings** (`Ctrl+,`, `flint://settings`): light/dark/system theme, eight
+  preset accents plus any custom colour from a picker, search engine, startup
+  behaviour — continue the last session, open a new tab, or open a homepage —
+  how long a background tab may idle before it sleeps, whether a restored
+  session loads every tab at startup, DNS mode and whether plain-http pages are
+  upgraded to HTTPS first. Spelling can be turned off, and downloads can ask
+  where to save each file. The Toolbar card can hide the Add-ons, Settings,
+  Downloads and Recently closed buttons (the menu still reaches those pages),
+  and Reduce motion turns off chrome animation. Changes apply immediately — the
+  theme follows the OS through `prefers-color-scheme`, so an open window
+  restyles without a reload, and accent tokens are re-derived for the mode that
+  is on screen.
+- **Add-ons** (`Ctrl+Shift+A`, `flint://addons`): browse the Mozilla catalogue in
+  one click, then install its "Add to Firefox" package, paste an add-on page or
+  `.xpi` URL, or choose a file already on the machine with a native picker. The
+  manifest is translated to what Chromium accepts, the add-on is listed with the
   permissions it asked for and every rewrite that was needed, and it can be
   disabled or removed without restarting. Add-ons do not run in private windows.
 - **Downloads** (`Ctrl+J`): a toolbar button opens the list with live progress,
-  size, the site it came from, and a way to reveal the file — plus the ones that
-  were refused, and why. Finished downloads are kept in the profile, so the list
-  is still there after a restart; a download that was still running when the
-  browser quit is not, because its file is incomplete. Files save to the system
-  Downloads folder under the safety rules above.
+  size, the site it came from, and a way to open or reveal the file — plus pause
+  and resume, a way to cancel one still running, and the ones that were refused,
+  and why. Finished downloads are kept in the profile, so the list is still
+  there after a restart; a download that was still running when the browser quit
+  is not, because its file is incomplete. Files save to the system Downloads
+  folder under the safety rules above.
 - **Site icons** in the tab strip and on bookmarks. Icons are fetched once per
   host through the page's own session (so the connection rules apply), checked
   to be a real image, capped at 64 KB and cached in the profile; a private
@@ -401,6 +411,8 @@ so it can be read and tested in one place.
 | Reopen closed tab | `Ctrl+Shift+T` |
 | New private window | `Ctrl+Shift+N` |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
+| Move tab left / right | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` |
+| Search open tabs | `Ctrl+Shift+E` |
 | Tab 1–9 / last tab | `Ctrl+1`…`Ctrl+9` / `Ctrl+9` |
 | Focus address bar | `Ctrl+L`, `F6`, `Alt+D` |
 | Menu | `Alt+E` |
@@ -458,7 +470,20 @@ nonce'd script when the picker closes, into the same POST.
 
 Chromium keeps a renderer per tab alive, so cost grows with the number of open
 pages. Tabs that are not on screen are therefore released once they have been idle
-past the setting, and rebuilt when they are selected again.
+past the setting, and rebuilt when they are selected again. A background
+`flint://newtab` page starts asleep immediately: it is generated locally, so
+there is nothing to preload. Ten tabs with nine background new tabs use
+**816.0 MB / 5 processes** instead of 1636.5 MB / 14; waking the nine brings the
+loaded-tab cost back, as the benchmark's `tenTabsLoaded` records.
+
+A restored session takes the same deferred path: only the saved active tab is
+woken, while the rest keep their URL and title as asleep placeholders. Ten saved
+tabs restore at **819.7 MB / 5 processes** (median of three, 134 ms to the first
+page) and twenty restore at **825.0 MB / 5** (136 ms). Waking every tab brings
+those to **1641.7 MB / 14** and **2564.2 MB / 24**, the same loaded-tab ceiling
+as a fresh window. “Keep restored tabs awake” in Settings opts into eager loading
+for people who prefer immediate switching. `BENCH_SESSION=10 npm run bench` (or
+`20`) records both states.
 
 Measured on Linux under Xvfb with the same 20-tab fixture and the same 15-second
 settle, summing PSS from `/proc/<pid>/smaps_rollup` so shared Chromium libraries
@@ -475,16 +500,69 @@ tabs. The gap to Chromium is the tracker list in Flint and the distribution's
 extensions in Chromium; under Xvfb both GPU processes use software rendering,
 which inflates them about equally and is not representative of real hardware.
 
+A local page with 120 subresources fired its load event at **45 ms** with the
+filter and tracker lists off, and **50 ms** with them on — about 5 ms of load
+event time (7 ms wall) for checking every subresource. The same fixture could
+not price DNS or a real TLS handshake: it lives on loopback, which HTTPS upgrades
+deliberately exempt and which does not use the resolver. Separate cold lookups of
+unique names through the resolver took **79–106 ms in `secure` DoH mode**
+against **217–314 ms on the system resolver**; warm lookups were 59–74 ms (secure) and 52–82 ms
+(system). Those are resolver costs only, not a page-load claim.
+
+A public-page pass (`BENCH_RUNS=5 npm run bench:network`, with HTTP and resolver
+caches cleared before every sample and the case order rotated) put the same
+small pages at **120–309 ms wall**; that spread is network variance, not a
+setting. HTTPS upgrade on `http://www.iana.org/` added about **15 ms** to the
+load event in paired samples (example.com showed no change). Filtering and
+secure DNS had no consistent direction on these 1–14-resource pages, so the
+local filter test above is the better measure of that cost, and the resolver
+numbers are the cleaner DNS measure.
+
+## Rust migration
+
+`rust/flint-core` is the first crate of the move away from Electron. It holds
+only engine-independent decisions — URL admission, address-bar resolution,
+download safety, permissions, host classification, the phishing host list,
+idle-tab planning and profile validation — ported from `src/main/policy.js`,
+`phishing.js`, `sleep.js` and `store.js`. The Electron shell still ships. A
+wry/WebKitGTK spike was built in a Flatpak GNOME SDK: with one tab it used
+491.8 MB and reached first load in 94 ms, against 816.8 MB and 324 ms for
+Electron; with ten tabs it used 2328.9 MB against 1633.1 MB, because each tab
+gets its own web process. wry does not enable WebKit's sandbox by default, and
+it was off in that measurement; forcing it works but adds processes and load
+time. `.xpi`/DevTools parity is also missing. It failed the engine gates and is not
+being adopted; the harness and raw data are in `rust/spikes/wry-shell`. A CEF
+spike using the official Chromium-156 binary distribution and stock `cefsimple`
+was also measured: with ten native windows it used 2268.9 MB across 18
+processes, against 1628.4 MB / 14 processes for Electron, even with CEF's
+sandbox off. It is rejected too; both Rust-shell candidates failed the engine
+gates. The shipping browser stays on Electron, with `rust/flint-core` as its
+tested policy layer. Dropping Chromium without a measured replacement would
+still cost extension support and site isolation.
+
+`npm run test:rust` runs both implementations over 424 shared cases and fails on
+disagreement, so the port cannot drift from the browser it is meant to replace.
+The crate is not packaged into the app and adds no runtime dependency.
+`npm run bench` records the Electron startup and memory baseline on this
+machine. See [`rust/README.md`](rust/README.md) for the milestone order and
+[`rust/ENGINE.md`](rust/ENGINE.md) for the wry-vs-CEF gates and numbers.
+
 ## Verification
 
 ```bash
 npm run lint      # every source and test file parses
 npm run check:versions # package.json, the Arch PKGBUILD, the Flatpak metadata and the tag agree
-npm test          # 242 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
+npm run test:rust # Rust core agrees with the shipping JavaScript on 424 cases
+npm run bench     # Electron startup and memory baseline (needs Xvfb)
+npm test          # 253 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 334 checks against the real browser (needs Xvfb/Linux)
+npm run test:e2e  # 368 checks against the real browser (needs Xvfb/Linux)
 ```
+
+`npm run bench:network` is a network-dependent public-page profile, not part of
+CI. It clears caches between samples and rotates each setting, so it is useful
+for checking a network change without mistaking the first load for a trend.
 
 All of them run in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on
 every push to `main` and every pull request — as five jobs: the parse check,
@@ -500,11 +578,13 @@ pull request is.
 
 The unit suite covers URL resolution, permission decisions, settings and accent
 validation, the shortcut map (including `Ctrl+9` as the last tab,
-`Ctrl+Shift+T` reopening rather than opening, `Ctrl+P` printing while
+`Ctrl+Shift+T` reopening rather than opening, `Ctrl+Shift+PageUp` moving a tab
+rather than cycling, `Ctrl+Shift+E` opening tab search, `Ctrl+P` printing while
 `Ctrl+Shift+P` saves, and `Ctrl+Shift+Del` opening the data card), the sign-in
 prompt (the host it names, what a proxy challenge and an empty answer do, the
-caps on typed values), the context-menu description (what a link, an image,
-a field and a selection get, and that a `javascript:` link gets nothing) and the
+caps on typed values), the context-menu descriptions (what a link, an image,
+a field and a selection get, that a `javascript:` link gets nothing, and that a
+tab at either end cannot be moved past it) and the
 window rectangle kept in the profile (a value below the minimum, a hand-edited
 fraction or an absurd offset is refused rather than restored), the bookmark
 export parser (folders flattened, entities decoded, a `javascript:` bookmarklet
@@ -561,8 +641,12 @@ recorded, the first page load being filtered, a homograph host being flagged and
 executable being deleted after download while a genuine text file survives,
 the tab strip's DOM cost per load, the new-tab button sitting against the last
 tab right after its close button rather than at the far end of the strip, a new
-tab starting with the cursor in the address bar, `Ctrl+9` reaching the last tab, a closed tab reopening on
-`Ctrl+Shift+T` with its back/forward trail, scroll position and form values, the
+tab starting with the cursor in the address bar, `Ctrl+9` reaching the last tab,
+`Ctrl+Shift+PageUp`/`PageDown` moving the active tab and leaving it active, a
+tab dragged onto another moving there without changing the tab in front,
+`Ctrl+Shift+E` opening a tab list that filters by address and opens the chosen
+tab, a closed tab reopening on `Ctrl+Shift+T` with its back/forward trail,
+scroll position and form values, the
 toolbar's recently closed panel reopening a tab by click, that list surviving a
 browser restart but not carrying tabs closed in a private window, a 401 opening a sign-in prompt that names the host, re-asks after a wrong
 password and loads the page with the right one, the browsing-data card clearing
@@ -583,8 +667,10 @@ back to a clean URL, the sites overview listing and revoking an exception, zoom
 being remembered per site and reset by `Ctrl+0`, a Firefox add-on package
 installing with its content script actually running, the add-ons page listing,
 disabling and removing it, a package chosen from a file installing and a
-cancelled picker doing nothing, the downloads panel showing a saved file and a
-refused one, site icons reaching the tab strip and the bookmarks list, a
+cancelled picker doing nothing, the downloads panel showing a saved file, one
+that can be opened and a refused one, a running download being paused and
+resumed to a complete file, cancelled with its partial file removed, site icons
+reaching the tab strip and the bookmarks list, a
 plain-http host being requested over https first and reaching the page over http
 only after that fails (proved by counting the failed loads), the setting opening
 `http` as written instead, a bad certificate never being answered with plain
@@ -603,10 +689,10 @@ keeping what was typed, a listed host (and its subdomain) being replaced by the
 warning page with the blocked address left in the address bar while an unlisted
 page still loads, a second window opened after a "restart" bringing back the
 saved tabs, one for one, on the tab that was in front, the menu opening from its
-button and from `Alt+E` in page content, listing every page and control and
-closing with `Esc` in the middle of a load without stopping that load, a zoom
-taken from the menu showing in it and going back to 100%, a bookmarks export imported through the page's own form with its addresses
-decoded and its bookmarklet left behind, the same file imported twice adding
+button and from `Alt+E` in page content, listing every page and control, floating
+without moving the page and closing without moving it, the current zoom showing
+in the menu, a bookmarks export imported through the page's own form with its
+addresses decoded and its bookmarklet left behind, the same file imported twice adding
 nothing and saying so, the new-tab page offering the import while empty and
 stopping once something is kept, a first run opening the welcome page instead of
 a blank tab and recording that it did (so it is not shown again, and is not
@@ -737,8 +823,8 @@ corporate networks); `FLINT_DNS_MODE=off` disables it entirely.
   and tracker domains, so opening one directly shows the warning.
 - Session restore covers one window: the window that saved last is the one that
   comes back, on the same machine, and each restored tab is loaded fresh rather
-  than replayed (no back/forward trail or scroll position unless the tab was
-  saved asleep).
+  than replayed (no back/forward trail or scroll position). Only the saved active
+  tab loads at startup; the others keep their titles until selected.
 - Chromium's location provider needs a Google API key at build time, so a page
   that asks for `navigator.geolocation` gets no answer at all rather than a
   permission prompt. Camera, microphone and notification prompts work.

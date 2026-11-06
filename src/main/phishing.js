@@ -211,7 +211,9 @@ function resetPhishingList() {
 module.exports = {
   LIST_URL,
   cachePath,
+  isPlausibleHost,
   matchHost,
+  normalizeHost,
   parseHostList,
   phishingEntryFor,
   phishingSize,

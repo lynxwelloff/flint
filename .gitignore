@@ -1,6 +1,8 @@
 node_modules/
 dist/
 out/
+rust/target/
+rust/spikes/*/target/
 repo/
 packaging/arch/pkg/
 packaging/arch/src/

@@ -175,6 +175,33 @@ function isAddonPackageUrl(url) {
 }
 
 /**
+ * Turn what the user pasted into a package download URL.
+ *
+ * People copy the add-on page, not the file behind its "Add to Firefox"
+ * button, so both forms are accepted. Only addons.mozilla.org is trusted, and
+ * the generated download URL stays on that host.
+ */
+function addonPackageUrl(input) {
+  const text = String(input ?? '').trim();
+  if (!text) return '';
+  if (isAddonPackageUrl(text)) return text;
+
+  try {
+    const parsed = new URL(text);
+    if (!sameHostAllowed(text)) return '';
+    const match = parsed.pathname.match(/\/addon\/([^/]+)/i);
+    if (!match) return '';
+    const slug = decodeURIComponent(match[1]);
+    if (!/^[a-z0-9][a-z0-9._-]*$/i.test(slug)) return '';
+    return `https://addons.mozilla.org/firefox/downloads/latest/${encodeURIComponent(
+      slug,
+    )}/addon-latest.xpi`;
+  } catch {
+    return '';
+  }
+}
+
+/**
  * Translate a Firefox manifest into something Chromium will load.
  * Pure, so the rules can be tested without unpacking anything.
  */
@@ -444,7 +471,11 @@ class AddonManager {
    * it uses the same resolver, proxy and certificate policy as every page.
    */
   async installFromUrl(url) {
-    const buffer = await downloadPackage(url);
+    const packageUrl = addonPackageUrl(url);
+    if (!packageUrl) {
+      throw new Error('paste an add-on page or .xpi file from addons.mozilla.org');
+    }
+    const buffer = await downloadPackage(packageUrl);
     return this.installBuffer(buffer, { source: 'addons.mozilla.org' });
   }
 
@@ -486,6 +517,7 @@ class AddonManager {
 module.exports = {
   AddonManager,
   ALLOWED_SOURCES,
+  addonPackageUrl,
   MAX_ARCHIVE_BYTES,
   downloadPackage,
   isAddonPackageUrl,

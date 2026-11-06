@@ -42,14 +42,17 @@ const downloadsPanel = document.getElementById('downloads-panel');
 const downloadsList = document.getElementById('downloads-list');
 const downloadsTotal = document.getElementById('downloads-total');
 const menuButton = document.getElementById('menu');
-const menuPanel = document.getElementById('menu-panel');
-const menuZoomValue = document.getElementById('menu-zoom-value');
 const defaultbar = document.getElementById('defaultbar');
 const defaultQuestion = document.getElementById('default-question');
 const defaultNotNow = document.getElementById('default-not-now');
 const defaultSet = document.getElementById('default-set');
 const closedButton = document.getElementById('closed');
 const closedPanel = document.getElementById('closed-panel');
+const tabSearchButton = document.getElementById('tab-search');
+const tabSearchPanel = document.getElementById('tab-search-panel');
+const tabSearchInput = document.getElementById('tab-search-input');
+const tabSearchList = document.getElementById('tab-search-list');
+const tabSearchTotal = document.getElementById('tab-search-total');
 const closedList = document.getElementById('closed-list');
 const closedTotal = document.getElementById('closed-total');
 const suggestionsEl = document.getElementById('suggestions');
@@ -75,7 +78,8 @@ let toastTimeout = null;
 let panelOpen = false;
 let downloadsOpen = false;
 let closedOpen = false;
-let menuOpen = false;
+let tabSearchOpen = false;
+let tabSearchIndex = 0;
 let findOpen = false;
 let downloads = [];
 let closedTabs = [];
@@ -100,6 +104,9 @@ function applyTheme(theme) {
   // Drives the chrome metrics in chrome.css. The ResizeObserver below reports the
   // new height, so the page view is re-offset when this changes.
   document.documentElement.dataset.density = theme.density === 'compact' ? 'compact' : 'comfortable';
+  document.documentElement.dataset.motion = theme.reduceMotion ? 'reduced' : '';
+  settingsButton.hidden = theme.showSettingsButton === false;
+  addonsButton.hidden = theme.showAddonsButton === false;
   for (const [name, value] of Object.entries(theme.accentTokens ?? {})) {
     document.documentElement.style.setProperty(name, value);
   }
@@ -165,6 +172,10 @@ function createTabNode(tab) {
   const node = element('div', 'tab');
   node.dataset.id = String(tab.id);
   node.setAttribute('role', 'tab');
+  // Reordering by drag uses the platform's own drag events; the chrome never
+  // sees where the pointer is once the drop leaves the strip, which is all a
+  // reorder needs.
+  node.draggable = true;
 
   // Always present, so a tab does not shift sideways when its icon arrives.
   const icon = element('img', 'tab-icon placeholder');
@@ -197,6 +208,13 @@ function createTabNode(tab) {
       event.preventDefault();
       api.closeTab(Number(node.dataset.id));
     }
+  });
+  // Duplicate, move, mute and close live in a platform menu rather than a
+  // panel: the strip is inside the chrome's own view and cannot cover a tab
+  // that sits beside it.
+  node.addEventListener('contextmenu', (event) => {
+    event.preventDefault();
+    api.tabMenu(Number(node.dataset.id));
   });
 
   return node;
@@ -276,6 +294,194 @@ function renderTabs() {
   }
 }
 
+// ---------- dragging tabs ----------
+
+const tabStrip = document.getElementById('tabstrip');
+let draggingTabId = null;
+let dropTarget = null;
+
+function clearDropMarker() {
+  dropTarget?.node.classList.remove('drop-before', 'drop-after');
+  dropTarget = null;
+}
+
+function markDrop(node, before) {
+  if (dropTarget?.node === node && dropTarget.before === before) return;
+  clearDropMarker();
+  node.classList.add(before ? 'drop-before' : 'drop-after');
+  dropTarget = { node, before };
+}
+
+function endTabDrag() {
+  clearDropMarker();
+  draggingTabId = null;
+  for (const node of tabNodes.values()) node.classList.remove('dragging');
+}
+
+tabStrip.addEventListener('dragstart', (event) => {
+  const node = event.target.closest?.('.tab');
+  if (!node || !tabsEl.contains(node)) return;
+  draggingTabId = Number(node.dataset.id);
+  node.classList.add('dragging');
+  event.dataTransfer?.setData('text/plain', node.dataset.id);
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+});
+
+tabStrip.addEventListener('dragover', (event) => {
+  if (draggingTabId == null) return;
+  event.preventDefault();
+  if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+  const node = event.target.closest?.('.tab');
+  if (!node || Number(node.dataset.id) === draggingTabId) {
+    clearDropMarker();
+    return;
+  }
+  const rect = node.getBoundingClientRect();
+  markDrop(node, event.clientX < rect.left + rect.width / 2);
+});
+
+tabStrip.addEventListener('dragleave', (event) => {
+  if (!tabStrip.contains(event.relatedTarget)) clearDropMarker();
+});
+
+tabStrip.addEventListener('drop', (event) => {
+  if (draggingTabId == null) return;
+  event.preventDefault();
+  const fromId = draggingTabId;
+  const target = dropTarget;
+  endTabDrag();
+  if (!target) return;
+
+  // The position comes from the live strip, not from the drop marker's offset:
+  // another state update may have landed while the drag was in flight.
+  const ids = state.tabs.map((tab) => tab.id);
+  const fromIndex = ids.indexOf(fromId);
+  const targetIndex = ids.indexOf(Number(target.node.dataset.id));
+  if (fromIndex === -1 || targetIndex === -1) return;
+  let to = targetIndex + (target.before ? 0 : 1);
+  if (fromIndex < to) to -= 1;
+  if (to !== fromIndex) api.moveTabTo(fromId, to);
+});
+
+tabStrip.addEventListener('dragend', endTabDrag);
+
+// ---------- tab search ----------
+
+/** Tabs matching what is typed, by title, address or host. */
+function tabSearchMatches() {
+  const query = tabSearchInput.value.trim().toLowerCase();
+  if (!query) return state.tabs;
+  return state.tabs.filter((tab) =>
+    [tab.title, tab.url, tab.host].some((value) =>
+      String(value ?? '')
+        .toLowerCase()
+        .includes(query),
+    ),
+  );
+}
+
+function chooseTabSearchResult(id) {
+  setTabSearchOpen(false);
+  api.selectTab(id);
+}
+
+function renderTabSearch() {
+  const matches = tabSearchMatches();
+  tabSearchIndex = Math.max(0, Math.min(tabSearchIndex, matches.length - 1));
+  tabSearchTotal.textContent = matches.length
+    ? matches.length === state.tabs.length
+      ? `${matches.length} tab${matches.length === 1 ? '' : 's'}`
+      : `${matches.length} of ${state.tabs.length}`
+    : '';
+
+  if (matches.length === 0) {
+    tabSearchList.replaceChildren(element('li', 'panel-empty', 'No matching tabs.'));
+    return;
+  }
+
+  tabSearchList.replaceChildren(
+    ...matches.map((tab, index) => {
+      const row = element('li', 'ts-item');
+      row.dataset.tabId = String(tab.id);
+      if (tab.active) row.classList.add('current');
+
+      const button = element('button', 'ts-row');
+      button.type = 'button';
+      button.setAttribute('role', 'option');
+      button.setAttribute('aria-selected', index === tabSearchIndex ? 'true' : 'false');
+
+      const icon = element('img', 'ts-icon');
+      icon.alt = '';
+      icon.draggable = false;
+      const data = (tab.host && favicons.get(tab.host)) || '';
+      if (data) icon.src = data;
+      else icon.classList.add('placeholder');
+
+      const meta = closedHost(tab.url);
+      button.append(
+        icon,
+        element('span', 'ts-title', tab.title || 'New tab'),
+        element('span', 'ts-host', tab.active ? `${meta} · current` : meta),
+      );
+      button.addEventListener('click', () => chooseTabSearchResult(tab.id));
+      row.append(button);
+      return row;
+    }),
+  );
+  tabSearchList.children[tabSearchIndex]?.scrollIntoView({ block: 'nearest' });
+}
+
+function setTabSearchOpen(open) {
+  tabSearchOpen = open;
+  tabSearchPanel.hidden = !open;
+  tabSearchButton.classList.toggle('open', open);
+  tabSearchButton.setAttribute('aria-expanded', String(open));
+  // Escape is arbitrated in the main process, which has to know an overlay is
+  // up for a keystroke that arrives while a page has focus.
+  api.setTabSearchState(open);
+  if (open) {
+    if (panelOpen) setPanelOpen(false);
+    if (downloadsOpen) setDownloadsOpen(false);
+    if (closedOpen) setClosedOpen(false);
+    tabSearchInput.value = '';
+    tabSearchIndex = 0;
+    renderTabSearch();
+    tabSearchInput.focus();
+    tabSearchInput.select();
+  }
+}
+
+tabSearchButton.addEventListener('click', (event) => {
+  event.stopPropagation();
+  setTabSearchOpen(!tabSearchOpen);
+});
+
+document.getElementById('tab-search-close').addEventListener('click', () => setTabSearchOpen(false));
+
+tabSearchInput.addEventListener('input', () => {
+  tabSearchIndex = 0;
+  renderTabSearch();
+});
+
+tabSearchInput.addEventListener('keydown', (event) => {
+  const count = tabSearchList.querySelectorAll('.ts-row').length;
+  if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    event.preventDefault();
+    if (!count) return;
+    const step = event.key === 'ArrowDown' ? 1 : -1;
+    tabSearchIndex = (tabSearchIndex + step + count) % count;
+    renderTabSearch();
+  } else if (event.key === 'Enter') {
+    event.preventDefault();
+    const id = Number(tabSearchList.children[tabSearchIndex]?.dataset.tabId);
+    if (Number.isInteger(id)) chooseTabSearchResult(id);
+  } else if (event.key === 'Escape') {
+    event.preventDefault();
+    setTabSearchOpen(false);
+    api.focusPage();
+  }
+});
+
 // ---------- toolbar ----------
 
 function renderToolbar() {
@@ -348,10 +554,6 @@ function renderToolbar() {
   renderDownloadsButton();
   renderClosedButton();
 
-  // The menu carries the zoom controls, so it shows the same number the chip
-  // does — one setting, two places to see it.
-  if (menuZoomValue) menuZoomValue.textContent = `${Math.round(zoom * 100)}%`;
-
   const blocked = active?.blocked ?? 0;
   const paused = Boolean(active?.blockingPaused);
   // A paused site has a zero count, which would otherwise hide the shield and
@@ -418,6 +620,7 @@ function setPanelOpen(open) {
   shieldButton.setAttribute('aria-expanded', String(open));
   if (open) {
     if (downloadsOpen) setDownloadsOpen(false);
+    if (tabSearchOpen) setTabSearchOpen(false);
     renderPanel();
   }
   renderToolbar();
@@ -453,81 +656,41 @@ document.addEventListener('click', (event) => {
   if (closedOpen && !closedPanel.contains(event.target) && !closedButton.contains(event.target)) {
     setClosedOpen(false);
   }
-  if (menuOpen && !menuPanel.contains(event.target) && !menuButton.contains(event.target)) {
-    setMenuOpen(false);
+  if (
+    tabSearchOpen &&
+    !tabSearchPanel.contains(event.target) &&
+    !tabSearchButton.contains(event.target)
+  ) {
+    setTabSearchOpen(false);
   }
 });
 
 // ---------- browser menu ----------
 
-/**
- * One place to reach everything, so nothing depends on knowing a keystroke.
- *
- * The rows are described in index.html and dispatched here by name: no command
- * travels as a string into the bridge, and the bridge still only knows the
- * fixed verbs in preload/chrome.js.
- */
-const MENU_COMMANDS = {
-  'new-tab': () => api.newTab(),
-  'new-private-window': () => api.newPrivateWindow(),
-  history: () => api.openHistory(),
-  bookmarks: () => api.openBookmarks(),
-  downloads: () => api.toggleDownloads(),
-  find: () => api.openFind(),
-  'zoom-in': () => api.zoomIn(),
-  'zoom-out': () => api.zoomOut(),
-  'zoom-reset': () => api.zoomReset(),
-  fullscreen: () => api.fullscreen(),
-  print: () => api.print(),
-  'print-pdf': () => api.printToPdf(),
-  'clear-data': () => api.openClearData(),
-  'set-default': () => api.setDefaultBrowser(),
-  addons: () => api.openAddons(),
-  settings: () => api.openSettings(),
-};
+// The menu lives in a view layered over the page, so opening it never makes the
+// chrome taller. The main process owns its placement and dismissal.
+// Toggle on press: by mouse-up the menu has lost focus, and a delay there would
+// make the same click read as a fresh open.
+let pointerToggleAt = 0;
 
-function setMenuOpen(open) {
-  menuOpen = open;
-  menuPanel.hidden = !open;
-  menuButton.setAttribute('aria-expanded', String(open));
-  menuButton.classList.toggle('open', open);
-  // The main process arbitrates Escape, so it has to know an overlay is up.
-  api.setMenuState(open);
-  if (open) {
-    if (panelOpen) setPanelOpen(false);
-    if (downloadsOpen) setDownloadsOpen(false);
-    if (closedOpen) setClosedOpen(false);
-    renderToolbar();
-  }
-}
-
+menuButton.addEventListener('pointerdown', (event) => {
+  if (event.button !== 0) return;
+  pointerToggleAt = Date.now();
+  event.preventDefault();
+  event.stopPropagation();
+  api.toggleMenu();
+});
 menuButton.addEventListener('click', (event) => {
   event.stopPropagation();
-  setMenuOpen(!menuOpen);
+  // A pointer already toggled on press. Some input paths still send a click with
+  // no pointerType and detail 0, so the press timestamp catches those too.
+  if (event.pointerType || Date.now() - pointerToggleAt < 1000) {
+    pointerToggleAt = 0;
+    return;
+  }
+  // Keyboard activation (and a programmatic click) has no pointerdown first.
+  api.toggleMenu();
 });
-
-menuPanel.addEventListener('click', (event) => {
-  const row = event.target.closest?.('button[data-cmd]');
-  if (!row) return;
-  const run = MENU_COMMANDS[row.dataset.cmd];
-  // Zoom rows stay open: adjusting the zoom twice is the normal case, and the
-  // panel closes itself when the user is done with it.
-  if (!row.dataset.cmd.startsWith('zoom-')) setMenuOpen(false);
-  run?.();
-});
-
-// Escape reaches this document as well as the main process, so the menu closes
-// here too: whichever arrives first, the panel is down and focus is back on the
-// button that opened it.
-document.addEventListener('keydown', (event) => {
-  if (!menuOpen || event.key !== 'Escape') return;
-  event.preventDefault();
-  setMenuOpen(false);
-  menuButton.focus();
-});
-
-api.onToggleMenu(() => setMenuOpen(!menuOpen));
-api.onCloseMenu(() => setMenuOpen(false));
 
 // ---------- default browser ----------
 
@@ -600,7 +763,7 @@ function downloadRow(record) {
   main.append(name, element('span', 'dl-meta', downloadMeta(record)));
   row.append(main);
 
-  if (record.state === 'progress') {
+  if (record.state === 'progress' || record.state === 'paused') {
     const total = Number(record.total) || 0;
     const received = Number(record.received) || 0;
     const bar = element('span', 'dl-bar');
@@ -610,20 +773,55 @@ function downloadRow(record) {
     row.append(bar);
   }
 
+  const actions = element('div', 'dl-actions');
+  if (record.state === 'done' && record.savePath) {
+    const open = element('button', 'link dl-open', 'Open');
+    open.type = 'button';
+    open.title = 'Open this file';
+    open.addEventListener('click', () => api.openDownload(record.id));
+    actions.append(open);
+    // Double-clicking anywhere on a finished download does the same thing.
+    row.addEventListener('dblclick', () => api.openDownload(record.id));
+  }
+  if (record.state === 'progress') {
+    const pause = element('button', 'link dl-pause', 'Pause');
+    pause.type = 'button';
+    pause.title = 'Pause this download';
+    pause.addEventListener('click', () => api.pauseDownload(record.id));
+    actions.append(pause);
+  }
+  if (record.state === 'paused') {
+    const resume = element('button', 'link dl-resume', 'Resume');
+    resume.type = 'button';
+    resume.title = 'Resume this download';
+    resume.addEventListener('click', () => api.resumeDownload(record.id));
+    actions.append(resume);
+  }
+  if (record.state === 'progress' || record.state === 'paused') {
+    const cancel = element('button', 'link dl-cancel', 'Cancel');
+    cancel.type = 'button';
+    cancel.title = 'Cancel this download and delete the partial file';
+    cancel.addEventListener('click', () => api.cancelDownload(record.id));
+    actions.append(cancel);
+  }
   if (record.savePath) {
     const show = element('button', 'link dl-show', 'Show');
     show.type = 'button';
     show.title = 'Show this file in your file manager';
     show.addEventListener('click', () => api.showDownload(record.id));
-    row.append(show);
+    actions.append(show);
   }
+  if (actions.childElementCount > 0) row.append(actions);
 
   return row;
 }
 
 function renderDownloadsButton() {
-  const busy = downloads.some((record) => record.state === 'progress' || record.state === 'paused');
-  downloadsButton.hidden = downloads.length === 0 && !downloadsOpen;
+  // A paused download is not moving, so it stops the dot: the dot says
+  // "something is arriving", which a pause has made untrue.
+  const busy = downloads.some((record) => record.state === 'progress');
+  downloadsButton.hidden =
+    state.theme?.showDownloadsButton === false || (downloads.length === 0 && !downloadsOpen);
   downloadsButton.classList.toggle('busy', busy);
   downloadsDot.hidden = !busy;
   downloadsButton.title = busy ? 'Downloading… (Ctrl+J)' : 'Downloads (Ctrl+J)';
@@ -653,6 +851,7 @@ function setDownloadsOpen(open) {
   if (open) {
     if (panelOpen) setPanelOpen(false);
     if (closedOpen) setClosedOpen(false);
+    if (tabSearchOpen) setTabSearchOpen(false);
     renderDownloads();
   }
   renderDownloadsButton();
@@ -710,7 +909,8 @@ function closedRow(record) {
 }
 
 function renderClosedButton() {
-  closedButton.hidden = closedTabs.length === 0 && !closedOpen;
+  closedButton.hidden =
+    state.theme?.showClosedButton === false || (closedTabs.length === 0 && !closedOpen);
   closedButton.title =
     closedTabs.length === 1
       ? 'Recently closed tab (Ctrl+Shift+T)'
@@ -738,6 +938,7 @@ function setClosedOpen(open) {
   if (open) {
     if (panelOpen) setPanelOpen(false);
     if (downloadsOpen) setDownloadsOpen(false);
+    if (tabSearchOpen) setTabSearchOpen(false);
     renderClosedPanel();
   }
   renderClosedButton();
@@ -1044,6 +1245,7 @@ function render() {
   renderFind();
   if (panelOpen) renderPanel();
   if (downloadsOpen) renderDownloads();
+  if (tabSearchOpen) renderTabSearch();
   if (closedOpen) renderClosedPanel();
 }
 
@@ -1103,6 +1305,9 @@ api.onDownloads((list) => {
 });
 
 api.onToggleDownloads(() => setDownloadsOpen(!downloadsOpen));
+
+api.onOpenTabSearch(() => setTabSearchOpen(true));
+api.onCloseTabSearch(() => setTabSearchOpen(false));
 
 api.onClosedTabs((list) => {
   closedTabs = Array.isArray(list) ? list : [];

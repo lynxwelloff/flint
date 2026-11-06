@@ -17,6 +17,16 @@
         <button id="new-tab" type="button" title="New tab (Ctrl+T)" aria-label="New tab">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
         </button>
+        <button
+          id="tab-search"
+          type="button"
+          title="Search tabs (Ctrl+Shift+E)"
+          aria-label="Search open tabs"
+          aria-expanded="false"
+          aria-controls="tab-search-panel"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m6 9 6 6 6-6" /></svg>
+        </button>
         <span
           id="private-badge"
           class="private-badge"
@@ -156,13 +166,10 @@
           class="nav"
           title="Menu (Alt+E)"
           aria-label="Browser menu"
-          aria-expanded="false"
-          aria-controls="menu-panel"
+          aria-haspopup="menu"
         >
           <svg viewBox="0 0 24 24" aria-hidden="true">
-            <circle cx="12" cy="5.6" r="1.5" fill="currentColor" stroke="none" />
-            <circle cx="12" cy="12" r="1.5" fill="currentColor" stroke="none" />
-            <circle cx="12" cy="18.4" r="1.5" fill="currentColor" stroke="none" />
+            <path d="M4 6.5h16M4 12h16M4 17.5h16" />
           </svg>
         </button>
 
@@ -348,6 +355,42 @@
         </p>
       </section>
 
+      <!--
+        A searchable list of the open tabs. The strip itself can only ever show
+        as many as fit, and finding one by eye in twenty is the slow way.
+      -->
+      <section
+        id="tab-search-panel"
+        class="panel tab-search-panel"
+        hidden
+        aria-label="Search tabs"
+      >
+        <div class="panel-head">
+          <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true">
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+          <strong>Search tabs</strong>
+          <span id="tab-search-total" class="panel-total"></span>
+          <button id="tab-search-close" type="button" class="mini" title="Close" aria-label="Close tab search">×</button>
+        </div>
+        <input
+          id="tab-search-input"
+          class="tab-search-input"
+          type="text"
+          spellcheck="false"
+          autocomplete="off"
+          placeholder="Search open tabs"
+          aria-label="Search open tabs"
+        />
+        <ul
+          id="tab-search-list"
+          class="panel-list tab-search-list"
+          role="listbox"
+          aria-label="Open tabs"
+        ></ul>
+        <p class="panel-note">Filter by title or address, then choose a tab to switch to it.</p>
+      </section>
+
       <section id="closed-panel" class="panel closed-panel" hidden aria-label="Recently closed tabs">
         <div class="panel-head">
           <svg class="panel-icon" viewBox="0 0 24 24" aria-hidden="true">
@@ -362,78 +405,6 @@
           Click a page to reopen it, with its back/forward trail. Private windows keep a list of
           their own.
         </p>
-      </section>
-      <!--
-        Everything the browser can do, so none of it depends on knowing a
-        keystroke. It sits in the chrome's own flow for the same reason the
-        suggestion list does: the chrome view is sized to its content.
-      -->
-      <section id="menu-panel" class="panel menu-panel" hidden aria-label="Browser menu">
-        <button type="button" class="menu-row" data-cmd="new-tab">
-          <span>New tab</span><kbd>Ctrl</kbd><kbd>T</kbd>
-        </button>
-        <button type="button" class="menu-row" data-cmd="new-private-window">
-          <span>New private window</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>N</kbd>
-        </button>
-        <div class="menu-sep" role="separator"></div>
-        <button type="button" class="menu-row" data-cmd="history">
-          <span>History</span><kbd>Ctrl</kbd><kbd>H</kbd>
-        </button>
-        <button type="button" class="menu-row" data-cmd="bookmarks">
-          <span>Bookmarks</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>O</kbd>
-        </button>
-        <button type="button" class="menu-row" data-cmd="downloads">
-          <span>Downloads</span><kbd>Ctrl</kbd><kbd>J</kbd>
-        </button>
-        <button type="button" class="menu-row" data-cmd="find">
-          <span>Find in page</span><kbd>Ctrl</kbd><kbd>F</kbd>
-        </button>
-        <div class="menu-sep" role="separator"></div>
-        <div class="menu-zoom">
-          <span class="menu-label">Zoom</span>
-          <button type="button" class="menu-chip" data-cmd="zoom-out" title="Zoom out (Ctrl+-)"
-            aria-label="Zoom out"
-          >
-            &minus;
-          </button>
-          <button
-            type="button"
-            id="menu-zoom-value"
-            class="menu-chip value"
-            data-cmd="zoom-reset"
-            title="Reset zoom (Ctrl+0)"
-            aria-label="Reset zoom"
-          >
-            100%
-          </button>
-          <button type="button" class="menu-chip" data-cmd="zoom-in" title="Zoom in (Ctrl++)"
-            aria-label="Zoom in"
-          >
-            +
-          </button>
-        </div>
-        <button type="button" class="menu-row" data-cmd="fullscreen">
-          <span>Fullscreen</span><kbd>F11</kbd>
-        </button>
-        <button type="button" class="menu-row" data-cmd="print">
-          <span>Print…</span><kbd>Ctrl</kbd><kbd>P</kbd>
-        </button>
-        <button type="button" class="menu-row" data-cmd="print-pdf">
-          <span>Save as PDF…</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>P</kbd>
-        </button>
-        <div class="menu-sep" role="separator"></div>
-        <button type="button" class="menu-row" data-cmd="clear-data">
-          <span>Clear browsing data</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>Del</kbd>
-        </button>
-        <button type="button" class="menu-row" data-cmd="set-default">
-          <span id="menu-default">Make Flint the default browser</span>
-        </button>
-        <button type="button" class="menu-row" data-cmd="addons">
-          <span>Add-ons</span><kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>A</kbd>
-        </button>
-        <button type="button" class="menu-row" data-cmd="settings">
-          <span>Settings</span><kbd>Ctrl</kbd><kbd>,</kbd>
-        </button>
       </section>
     </header>
 

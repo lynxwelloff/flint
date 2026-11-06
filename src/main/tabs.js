@@ -194,7 +194,15 @@ class TabManager {
 
   add(
     url = defaultUrl(),
-    { activate = true, focusPage = true, index = null, history = null, viewState = null } = {},
+    {
+      activate = true,
+      focusPage = true,
+      index = null,
+      history = null,
+      viewState = null,
+      defer = false,
+      title = null,
+    } = {},
   ) {
     const target = canLoadInTab(url) ? url : defaultUrl();
     const id = this.nextId++;
@@ -222,6 +230,29 @@ class TabManager {
       ? Math.max(0, Math.min(index, this.tabs.length))
       : this.tabs.length;
     this.tabs.splice(at, 0, tab);
+
+    // A background new-tab page is generated locally and has no network or
+    // page state to prepare. Starting it asleep avoids a whole renderer for a
+    // tab that may not be looked at for a while; selecting it wakes it exactly
+    // like any other sleeping tab. A restored session uses the same path for
+    // every tab except the active one, so a restart does not spawn a renderer
+    // for pages nobody has looked at yet.
+    const deferred =
+      defer || (!activate && !history && parseInternalUrl(target)?.page === 'newtab');
+    if (deferred) {
+      tab.asleep = {
+        url: target,
+        title: title || 'New tab',
+        host: '',
+        failed: null,
+        trail: null,
+        viewState: null,
+      };
+      tab.title = title || 'New tab';
+      this.emit();
+      return id;
+    }
+
     const view = this.#openView(tab);
     this.#layout(tab);
 
@@ -378,6 +409,59 @@ class TabManager {
     this.activate(this.tabs[next].id);
   }
 
+  /**
+   * Move one tab within the strip, without dragging it. The active tab stays
+   * active, the saved session follows the new order, and a move past either end
+   * is a no-op rather than a wrap-around.
+   */
+  move(id, delta) {
+    const from = this.tabs.findIndex((tab) => tab.id === id);
+    if (from === -1 || !delta) return false;
+    return this.moveTo(id, from + delta);
+  }
+
+  /**
+   * Move one tab to a position in the strip, counted after the move. Dropping a
+   * tab is an absolute destination rather than a step, and clamping here keeps
+   * a stale drop index from either end of the strip harmless.
+   */
+  moveTo(id, index) {
+    const from = this.tabs.findIndex((tab) => tab.id === id);
+    if (from === -1 || !Number.isInteger(index)) return false;
+    const to = Math.max(0, Math.min(this.tabs.length - 1, index));
+    if (to === from) return false;
+
+    const [tab] = this.tabs.splice(from, 1);
+    this.tabs.splice(to, 0, tab);
+    this.emit();
+    return true;
+  }
+
+  /**
+   * What a tab's right-click menu needs to know. `url` is the address the tab
+   * stands for, including the one an error or warning page is standing in for,
+   * so duplicating a tab that failed retries the address rather than reopening
+   * our own error page.
+   */
+  tabDetails(id) {
+    const index = this.tabs.findIndex((tab) => tab.id === id);
+    if (index === -1) return null;
+    const tab = this.tabs[index];
+    const wc = tab.view?.webContents ?? null;
+    const alive = Boolean(wc) && !wc.isDestroyed();
+    const url =
+      tab.failed?.url || tab.phishing?.url || tab.asleep?.url || (alive ? wc.getURL() : '');
+    return {
+      id,
+      index,
+      count: this.tabs.length,
+      url,
+      muted: alive && wc.isAudioMuted(),
+      canMute: alive,
+      canDuplicate: canLoadInTab(url),
+    };
+  }
+
   selectIndex(index) {
     const tab = index === -1 ? this.tabs[this.tabs.length - 1] : this.tabs[index];
     if (tab) this.activate(tab.id);
@@ -529,7 +613,9 @@ class TabManager {
     // Page content always lives in this window's session (the default session,
     // or the throwaway partition of a private window).
     const view = new WebContentsView({
-      webPreferences: secureWebPreferences({ session: this.session }),
+      // Spelling is enabled on the view; the session-level switch in Settings is
+      // what turns dictionaries on and off without rebuilding open tabs.
+      webPreferences: secureWebPreferences({ session: this.session, spellcheck: true }),
     });
     view.setBackgroundColor(this.background);
     tab.view = view;
@@ -840,6 +926,8 @@ class TabManager {
         return {
           id: entry.id,
           title: entry.title || 'New tab',
+          // The address the tab stands for, so the tab search can match on it.
+          url: entryUrl,
           active: entry.id === this.activeId,
           loading: alive && entryContents.isLoading(),
           internal: Boolean(parseInternalUrl(entryUrl)),
@@ -911,10 +999,23 @@ class TabManager {
    * image address is checked again by menu.js before it is offered and arrives
    * here only when it is a real http(s) URL.
    */
-  #contextAction(tab, wc, id, params) {
+  #contextAction(tab, wc, id, params, word = '') {
     if (!wc || wc.isDestroyed() || tab.id !== this.activeId) return;
 
     switch (id) {
+      case 'spell-suggestion':
+        if (word) wc.replaceMisspelling(word);
+        break;
+      case 'add-to-dictionary': {
+        const entry = String(params.misspelledWord ?? '').trim();
+        if (!entry) break;
+        try {
+          wc.session.addWordToSpellCheckerDictionary(entry.slice(0, 80));
+        } catch {
+          this.notify('That word could not be added');
+        }
+        break;
+      }
       case 'back':
         if (wc.navigationHistory.canGoBack()) wc.navigationHistory.goBack();
         break;
@@ -1022,7 +1123,7 @@ class TabManager {
           : {
               label: item.label,
               enabled: item.enabled !== false,
-              click: () => this.#contextAction(tab, wc, item.id, params),
+              click: () => this.#contextAction(tab, wc, item.id, params, item.word),
             },
       );
       // The frame lets macOS attach its own services (Look Up, Writing Tools)
