@@ -286,6 +286,19 @@ function themeStyleCss(
   return styleBlock(tokens, theme.mode);
 }
 
+/**
+ * The CSS family list for a chosen reading font, or '' when the default stack
+ * should be used. The name is quoted, so a family with a space works, and the
+ * fallbacks keep a page readable when the font is not installed after all.
+ */
+function fontStack(family) {
+  const name = String(family ?? '')
+    .trim()
+    .replace(/["\\]/g, '');
+  if (!name) return '';
+  return `"${name}", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif`;
+}
+
 module.exports = {
   ACCENTS,
   CUSTOM_THEME_MODES,
@@ -295,6 +308,7 @@ module.exports = {
   accentHue,
   accentTokens,
   buildPalette,
+  fontStack,
   mix,
   resolveMode,
   resolveTheme,

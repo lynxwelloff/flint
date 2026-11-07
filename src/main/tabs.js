@@ -22,7 +22,7 @@ const { Menu, WebContentsView, clipboard } = require('electron');
  */
 function captureViewState() {
   const fields = [];
-  for (const node of document.querySelectorAll('input, textarea, select')) {
+  for (const node of globalThis.document.querySelectorAll('input, textarea, select')) {
     const key = node.id || node.name;
     if (!key) continue;
     if (node.tagName === 'SELECT') {
@@ -41,8 +41,8 @@ function captureViewState() {
     }
   }
   return {
-    scrollX: Math.round(window.scrollX),
-    scrollY: Math.round(window.scrollY),
+    scrollX: Math.round(globalThis.scrollX),
+    scrollY: Math.round(globalThis.scrollY),
     fields: fields.slice(0, 40),
   };
 }
@@ -52,14 +52,14 @@ function applyViewState(state) {
   if (!state) return;
 
   const apply = (notify) => {
-    window.scrollTo(
+    globalThis.scrollTo(
       Math.max(0, Number(state.scrollX) || 0),
       Math.max(0, Number(state.scrollY) || 0),
     );
     for (const [key, value] of state.fields || []) {
       const node =
-        document.getElementById(key) ||
-        document.querySelector(`[name="${window.CSS.escape(String(key))}"]`);
+        globalThis.document.getElementById(key) ||
+        globalThis.document.querySelector(`[name="${globalThis.CSS.escape(String(key))}"]`);
       if (!node) continue;
       if (node.type === 'checkbox' || node.type === 'radio') node.checked = Boolean(value);
       else node.value = String(value);
@@ -71,8 +71,8 @@ function applyViewState(state) {
   // well as a frame, because a window that is not on screen never paints and so
   // never runs requestAnimationFrame.
   apply(true);
-  window.setTimeout(() => apply(false), 60);
-  window.requestAnimationFrame(() => apply(false));
+  globalThis.setTimeout(() => apply(false), 60);
+  globalThis.requestAnimationFrame(() => apply(false));
 }
 
 const brand = require('./brand');
@@ -83,6 +83,7 @@ const {
   hostFromUrl,
   hostRisk,
   internalUrl,
+  isInternalUrl,
   isWebUrl,
   parseInternalUrl,
   stepZoom,
@@ -102,6 +103,46 @@ const BLOCK_EMIT_MS = 200;
 function defaultUrl() {
   return internalUrl('newtab');
 }
+
+/**
+ * A page stylesheet that puts the chosen reading font in front of everything.
+ *
+ * The first rule covers the document and the second forces descendants to
+ * inherit it, which is what overrides a site that names its own family. Code,
+ * preformatted text and keyboard labels keep their monospace: a font chosen for
+ * reading should not turn a code block into prose.
+ */
+function pageFontCss(stack) {
+  const body = [
+    'p', 'span', 'a', 'li', 'dt', 'dd', 'blockquote', 'figcaption', 'label',
+    'button', 'input', 'select', 'textarea', 'td', 'th', 'div', 'summary',
+    'legend', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
+  ].join(', ');
+  return `html, body { font-family: ${stack} !important; }\n
+body :where(${body}):not(:where(code, pre, kbd, samp, tt)) { font-family: inherit !important; }`;
+}
+
+/**
+ * One tab in a window.
+ *
+ * `view` and `webContentsId` are empty exactly while the tab is asleep (or
+ * deferred and not yet woken): a sleeping tab is a URL and a title with no
+ * renderer behind it, which is what makes releasing it cheap.
+ *
+ * @typedef {object} Tab
+ * @property {number} id
+ * @property {import('electron').WebContentsView | null} view
+ * @property {number} webContentsId
+ * @property {Map<string, number>} blockedHosts
+ * @property {string} title
+ * @property {string} host
+ * @property {{url: string, code: number, description: string, crashed?: boolean} | null} failed
+ * @property {{url: string, entry: string} | null} phishing
+ * @property {symbol | null} sleepToken
+ * @property {{url: string, title: string, host: string, failed: object | null, trail: object | null, viewState: object | null} | null} asleep
+ * @property {boolean} pinned
+ * @property {number} lastActiveAt
+ */
 
 class TabManager {
   /**
@@ -131,6 +172,10 @@ class TabManager {
    *   interstitial, which keeps the address and offers a way back.
    * @param {(text: string) => string} [options.onSearchSelection] Turns selected
    *   page text into the search URL the context menu opens.
+   * @param {(host: string) => boolean} [options.isBlockingPaused] Whether the
+   *   user paused ad blocking for this site.
+   * @param {string} [options.pageFont] CSS family list a page is drawn in, or
+   *   '' for whatever the page itself asks for.
    */
   constructor({
     window,
@@ -151,6 +196,7 @@ class TabManager {
     isPhishing,
     onSearchSelection,
     isBlockingPaused,
+    pageFont,
   }) {
     this.window = window;
     this.chromeView = chromeView;
@@ -174,10 +220,20 @@ class TabManager {
     // A site the user paused is still filtered when it is not this one, so the
     // shield has to be able to say "paused here" rather than "nothing blocked".
     this.isBlockingPaused = isBlockingPaused || (() => false);
+    this.pageFont = String(pageFont ?? '');
+    /** Inserted stylesheet key per live renderer, so a change replaces it. */
+    this.fontKeys = new WeakMap();
+    /**
+     * Which application of the font a renderer is on. `insertCSS` can resolve
+     * after the page navigated or the setting changed again, so a late result is
+     * dropped (and its own rule removed) rather than stored as the live key.
+     */
+    this.fontTokens = new WeakMap();
+    this.fontSeq = 0;
     /** A tab was opened from the address bar; it should own focus when ready. */
     this.addressFocusPending = false;
 
-    /** @type {Array<{id: number, view: WebContentsView, webContentsId: number, blockedHosts: Map<string, number>, title: string, host: string, failed: null|{url: string, code: number, description: string, crashed?: boolean}}>} */
+    /** @type {Tab[]} */
     this.tabs = [];
     this.activeId = null;
     this.nextId = 1;
@@ -686,6 +742,12 @@ class TabManager {
    * Release the background tabs that have been idle long enough — or, under
    * memory pressure, the oldest ones that are fair game at all. Oldest first,
    * so a tab you were just reading is the last to go.
+   *
+   * @param {object} [options]
+   * @param {number} [options.now]
+   * @param {number} [options.timeoutMs]
+   * @param {boolean} [options.pressure]
+   * @param {number} [options.max]
    */
   async sleepIdle({ now = Date.now(), timeoutMs = 0, pressure = false, max } = {}) {
     const live = (wc) => Boolean(wc) && !wc.isDestroyed();
@@ -1164,6 +1226,53 @@ class TabManager {
     };
   }
 
+  /**
+   * Put the reading font into one renderer, replacing the rule inserted into
+   * the previous document. Internal pages are skipped: they follow the setting
+   * in their own stylesheet, and it would flatten the monospace details they
+   * deliberately keep.
+   *
+   * @param {import('electron').WebContents} wc
+   */
+  #applyPageFont(wc) {
+    if (wc.isDestroyed()) return;
+    const token = ++this.fontSeq;
+    this.fontTokens.set(wc, token);
+    const previous = this.fontKeys.get(wc);
+    if (previous !== undefined) {
+      wc.removeInsertedCSS(previous).catch(() => {});
+      this.fontKeys.delete(wc);
+    }
+    if (!this.pageFont || isInternalUrl(wc.getURL())) return;
+    wc.insertCSS(pageFontCss(this.pageFont))
+      .then((key) => {
+        // A newer document or a newer setting has taken over. The rule that just
+        // landed belongs to neither, so remove it here instead of leaking it.
+        if (wc.isDestroyed() || this.fontTokens.get(wc) !== token) {
+          wc.removeInsertedCSS(key).catch(() => {});
+          return;
+        }
+        this.fontKeys.set(wc, key);
+      })
+      .catch(() => {});
+  }
+
+  /**
+   * Change the font every page in this window is drawn in, including the ones
+   * already open. An empty value returns each page to its own typefaces.
+   *
+   * @param {string} stack CSS family list, or '' for the page's own font.
+   */
+  setPageFont(stack) {
+    const next = String(stack ?? '');
+    if (next === this.pageFont) return;
+    this.pageFont = next;
+    for (const tab of this.tabs) {
+      const wc = tab.view?.webContents;
+      if (wc && !wc.isDestroyed()) this.#applyPageFont(wc);
+    }
+  }
+
   destroy() {
     clearTimeout(this.toastTimer);
     clearTimeout(this.emitTimer);
@@ -1298,6 +1407,10 @@ class TabManager {
       isTrustedInternalNavigation: () => this.internalLoads.has(wc.id),
     });
 
+    // A document is replaced on every navigation, so the page font is put back
+    // when the new one is ready rather than once per tab.
+    wc.on('dom-ready', () => this.#applyPageFont(wc));
+
     // A right-click menu is the one browser surface the chrome cannot draw, so
     // it is built here from a description the unit suite can read. Every action
     // runs in this process: the page contributes coordinates and a link, never
@@ -1307,6 +1420,7 @@ class TabManager {
         canGoBack: wc.navigationHistory.canGoBack(),
         canGoForward: wc.navigationHistory.canGoForward(),
       });
+      /** @type {import('electron').MenuItemConstructorOptions[]} */
       const template = items.map((item) =>
         item.separator
           ? { type: 'separator' }

@@ -436,7 +436,9 @@ so it can be read and tested in one place.
   history, storage cleared on close.
 - **Settings** (`Ctrl+,`, `flint://settings`): seven built-in themes — System,
   Light, Dark, Midnight, Forest, Sand and Rose — with eight preset accents plus
-  any custom colour. The Theme studio edits the four base colours of the theme
+  any custom colour. A reading font chosen here is used by pages, the chrome and
+  the internal pages, with code left monospaced and a preview under the field;
+  leaving it empty keeps the system font. The Theme studio edits the four base colours of the theme
   on screen and saves them under a new name; saved themes can be switched,
   edited or deleted, and the active palette reaches the chrome, internal pages
   and new-tab surfaces. Settings also covers the search engine, startup
@@ -455,6 +457,10 @@ so it can be read and tested in one place.
   immediately — System follows the OS through `prefers-color-scheme`, while a
   named or saved theme fixes its own mode, so an open window restyles without a
   reload.
+- **About** (`flint://about`, also in the menu): the version it is running, the
+  Chromium, Electron and Node versions behind it, the platform, whether updates
+  are configured, where the profile lives, and where its error log is. Every
+  value is read from the running build and nothing on the page is sent anywhere.
 - **Add-ons** (`Ctrl+Shift+A`, `flint://addons`): browse the Mozilla catalogue in
   one click, then install its "Add to Firefox" package, paste an add-on page or
   `.xpi` URL, or choose a file already on the machine with a native picker. The
@@ -518,7 +524,7 @@ On macOS `Cmd` replaces `Ctrl`.
 ## Internal pages
 
 `flint://welcome`, `flint://newtab`, `flint://bookmarks`, `flint://history`,
-`flint://sites`, `flint://addons`, `flint://settings`,
+`flint://sites`, `flint://addons`, `flint://settings`, `flint://about`,
 `flint://error?url=…`, `flint://blocked?url=…` and `flint://site?site=host` are served by the main process over
 a privileged scheme. They are rendered as inert HTML with a strict response CSP,
 no preload and no bridge: the only scripts are per-response nonce'd handlers over
@@ -625,24 +631,31 @@ gates. The shipping browser stays on Electron, with `rust/flint-core` as its
 tested policy layer. Dropping Chromium without a measured replacement would
 still cost extension support and site isolation.
 
-`npm run test:rust` runs both implementations over 424 shared cases and fails on
+`npm run test:rust` runs both implementations over 426 shared cases and fails on
 disagreement, so the port cannot drift from the browser it is meant to replace.
 The crate is not packaged into the app and adds no runtime dependency.
 `npm run bench` records the Electron startup and memory baseline on this
-machine. See [`rust/README.md`](rust/README.md) for the milestone order and
+machine. The same benchmark is a CI gate: [`scripts/check-bench.cjs`](scripts/check-bench.cjs)
+takes the median of three runs and compares it with
+[`test/bench-baseline.json`](test/bench-baseline.json), failing only when a
+metric leaves its deliberately wide budget — 3x plus 2 s for a timing, 1.5x
+plus 96 MB for memory. `npm run check:bench -- bench.json` applies the same
+arithmetic locally. See [`rust/README.md`](rust/README.md) for the milestone order and
 [`rust/ENGINE.md`](rust/ENGINE.md) for the wry-vs-CEF gates and numbers.
 
 ## Verification
 
 ```bash
-npm run lint      # every source and test file parses
+npm run lint      # every source and test file parses, then ESLint reads them
+npm run typecheck # the main process is checked as JavaScript (checkJs)
 npm run check:versions # package.json, the Arch PKGBUILD, the Flatpak metadata and the tag agree
-npm run test:rust # Rust core agrees with the shipping JavaScript on 424 cases
+npm run test:rust # Rust core agrees with the shipping JavaScript on 426 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
-npm test          # 291 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
+npm run check:bench -- bench.json # compare saved runs with the CI budget
+npm test          # 301 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 448 checks against the real browser (needs Xvfb/Linux)
+npm run test:e2e  # 462 checks against the real browser (needs Xvfb/Linux)
 ```
 
 `npm run bench:network` is a network-dependent public-page profile, not part of
@@ -650,22 +663,30 @@ CI. It clears caches between samples and rotates each setting, so it is useful
 for checking a network change without mistaking the first load for a trend.
 
 All of them run in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on
-every push to `main` and every pull request — as five jobs: the parse check,
-version check and unit suite together, the real `rpmbuild`/`rpmsign` smoke test,
-the apt/dnf installs in clean Debian and Fedora containers, the Flatpak manifest,
-generated sources, an offline build and a launch check, and the end-to-end suite
-under Xvfb. The workflow can also be started by hand now. The parse check runs
+every push to `main` and every pull request — as eight jobs: the parse, lint, typecheck,
+version check and unit suite together, the same unit suite plus an unpacked
+package on Windows and macOS (one matrix job, two runners), the offline
+performance budget (three runs, median, wide allowances), the real
+`rpmbuild`/`rpmsign` smoke test, the apt/dnf installs in clean Debian and Fedora
+containers, the Flatpak manifest, generated sources, an offline build and a
+launch check, and the end-to-end suite under Xvfb. The workflow can also be started by hand now. The parse check runs
 first and covers every file, including modules neither suite happens to import
-yet. The two counts in the block above are compared with what the suites
+yet, and ESLint runs beside it over the same tree and the two suites; the
+`checkJs` pass then typechecks the main process, which is where the browser's
+policy, sessions and IPC live. The two counts in the block above are compared with what the suites
 actually ran, so adding a test means updating the README in the same change.
+The AppImage desktop-entry and `install.sh` checks are Linux-only and report as
+skipped on the other two runners, which still counts them in the total; the
+package check builds `--dir` on each of those runners, so the Windows unpacked
+tree and the macOS `.app` are produced on the platform that runs them.
 The release workflow calls that same file, so a tag is gated on exactly what a
 pull request is.
 
 The unit suite covers URL resolution, permission decisions, the installer script
 (its syntax under a POSIX shell, the options it documents, the asset each package
 manager maps to, a package manager it does not know, and a version that would
-escape the release URL), settings (including the optional bookmarks bar) and
-accent validation, the shortcut map (including `Ctrl+9` as the last tab,
+escape the release URL), settings (including the optional bookmarks bar), a reading-font name that
+cannot carry CSS and one that survives a profile reload, and accent validation, the shortcut map (including `Ctrl+9` as the last tab,
 `Ctrl+Shift+T` reopening rather than opening, `Ctrl+Shift+PageUp` moving a tab
 rather than cycling, `Ctrl+Shift+E` opening tab search, `Ctrl+P` printing while
 `Ctrl+Shift+P` saves and `Ctrl+Alt+P` pins, and `Ctrl+Shift+Del` opening the data
@@ -719,7 +740,11 @@ indexes, a `Release` whose checksums match the pool, an unsigned tree said to be
 unsigned, and the gpg calls that sign one), the version guard (the three recipe
 files and the release tag) and the update feed (a checksum that does not match
 its artifact, a missing file, a stale version and the packaged
-`app-update.yml`), and the phishing
+`app-update.yml`), the profile error log (an ISO timestamp and stack, one
+rotation at its cap, a write that cannot fail, and a reason that is not an
+`Error`), the benchmark budget (the median of repeated runs, the allowance
+arithmetic, and a metric that was not reported failing instead of passing), and
+the phishing
 list (hosts-file, adblock and bare-domain formats, subdomain matching without
 matching the parent, case and trailing dots, the cached list used without a
 network call, a stale cache refreshed and rewritten, a failed refresh keeping
@@ -790,7 +815,11 @@ page listing and reopening a recently closed tab, a finished download being kept
 a private download being saved and listed in its own window without ever
 reaching the profile, a private window not seeing tabs closed in normal
 windows, themes and accents (including a custom colour) reaching
-both the chrome and the internal pages, settings surviving a redirect
+both the chrome and the internal pages, an about page naming the version and
+the engine behind it without a bridge, a reading font reaching the chrome,
+the internal pages, the new tab page, the browser menu and a web page — including
+one already open when the setting changes — while code keeps its monospace and
+clearing the setting puts everything back, settings surviving a redirect
 back to a clean URL, the sites overview listing and revoking an exception, zoom
 being remembered per site and reset by `Ctrl+0`, a Firefox add-on package
 installing with its content script actually running, the add-ons page listing,

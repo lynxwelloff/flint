@@ -31,6 +31,12 @@ function hasFeed() {
   }
 }
 
+/**
+ * Start checking the configured feed, and report a download or an install with
+ * the same toast the rest of the chrome uses.
+ *
+ * @param {{notify?: (toast: {kind: string, message: string}) => void}} [options]
+ */
 function setupUpdater({ notify = () => {} } = {}) {
   if (started || !app.isPackaged) return;
   started = true;
@@ -82,4 +88,4 @@ function setupUpdater({ notify = () => {} } = {}) {
   });
 }
 
-module.exports = { setupUpdater };
+module.exports = { hasFeed, setupUpdater };

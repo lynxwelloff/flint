@@ -34,6 +34,14 @@ function separator() {
  * `javascript:` URI or opens a `data:` one in a tab would be a way around the
  * navigation policy, however deliberately the user clicked.
  */
+/**
+ * The rows a page's right-click menu shows, described for the process that
+ * builds the native menu.
+ *
+ * @param {object} [params] Electron's `context-menu` event payload.
+ * @param {{canGoBack?: boolean, canGoForward?: boolean}} [state]
+ * @returns {Array<{id?: string, label?: string, enabled?: boolean, word?: string, separator?: boolean}>}
+ */
 function contextMenuItems(params = {}, { canGoBack = false, canGoForward = false } = {}) {
   const items = [];
   const misspelled = String(params.misspelledWord ?? '').trim();

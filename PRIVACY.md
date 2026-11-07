@@ -2,7 +2,9 @@
 
 Flint has no accounts, no telemetry and no crash reporting. Nothing about how you
 browse is sent to us, because there is nowhere for it to be sent to: there is no
-server behind this browser.
+server behind this browser. A failure in the browser process is written to a
+local error log in the profile — a timestamp, what failed and a stack, never a
+page's content — so a crash can be diagnosed without anything leaving the machine.
 
 What that leaves is traffic any browser has to make to work at all. Below is the
 complete list of what this build requests on its own, and where it goes. All of it
@@ -44,6 +46,8 @@ In the profile directory for your platform (`~/.config/Flint` on Linux,
 
 - `flint-data.json` — settings, bookmarks, site exceptions, the saved session and
   the recently-closed tabs.
+- `flint-errors.log` — the last failures of the browser process, with a single
+  rotated copy beside it. Written only when something has already gone wrong.
 - `flint-data-history.json` and `flint-data-visits.log` — history, as a snapshot
   plus an append-only journal of visits.
 - the blocker list cache, and Chromium's own cache, cookies and local storage for

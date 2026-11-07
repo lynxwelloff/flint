@@ -26,7 +26,7 @@ function safeName(name) {
   if (name.startsWith('/') || name.includes('\\')) return false;
   if (/^[a-zA-Z]:/.test(name)) return false;
   if (name.split('/').some((segment) => segment === '..' || segment === '.')) return false;
-  if (/[\u0000-\u001f]/.test(name)) return false;
+  if (/\p{Cc}/u.test(name)) return false;
   return true;
 }
 

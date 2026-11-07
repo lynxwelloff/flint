@@ -105,12 +105,9 @@ body {
   overflow: hidden;
   background: var(--bg);
   color: var(--text);
-  font:
-    13px/1.45 -apple-system,
-    "Segoe UI",
-    Inter,
-    system-ui,
-    sans-serif;
+  /* A reading font chosen in Settings arrives as --app-font; the fallback is
+     the stock stack, so an empty setting costs nothing. */
+  font: 13px/1.45 var(--app-font, -apple-system, "Segoe UI", Inter, system-ui, sans-serif);
   -webkit-font-smoothing: antialiased;
   user-select: none;
 }

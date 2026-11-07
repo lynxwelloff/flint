@@ -31,6 +31,13 @@ for (const key of ['surfaceTokens', 'accentTokens']) {
   }
 }
 
+// The reading font, when one is set. It is already a CSS family list, so the
+// only check needed is that it cannot close the declaration it is written into.
+const font = params.get('font');
+if (font && font.length <= 200 && !/[;{}<>\\]/.test(font)) {
+  document.documentElement.style.setProperty('--app-font', font);
+}
+
 const zoom = Number(params.get('zoom'));
 if (Number.isFinite(zoom) && zoom > 0) {
   document.getElementById('zoom-reset').textContent = `Reset zoom (${Math.round(zoom)}%)`;

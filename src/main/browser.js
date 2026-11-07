@@ -59,6 +59,7 @@ const { DEFAULT_CHROME_HEIGHT, TabManager } = require('./tabs');
 const {
   accentHue,
   accentTokens,
+  fontStack,
   resolveTheme,
   themeMode,
   windowBackgroundFor,
@@ -747,6 +748,8 @@ function themePayload(settings) {
     showTabIcons: settings.showTabIcons,
     showAllTabCloseButtons: settings.showAllTabCloseButtons,
     reduceMotion: settings.reduceMotion,
+    fontFamily: settings.fontFamily,
+    fontStack: fontStack(settings.fontFamily),
   };
 }
 
@@ -782,6 +785,9 @@ function applySettings(settings = getStore().settings(), { dns = true } = {}) {
     } catch {
       /* a window on its way out */
     }
+    // The reading font is a page style, so it is re-applied to every open tab
+    // rather than waiting for the next navigation.
+    created.tabs.setPageFont(fontStack(settings.fontFamily));
   }
   refreshTheme();
   return settings;
@@ -1316,6 +1322,7 @@ async function createBrowserWindow({
     tabSearch: openTabSearch,
     focusAddress,
     find: openFind,
+    /** @param {{hard?: boolean}} [options] */
     reload: ({ hard } = {}) => (hard ? tabs.hardReload() : tabs.reload()),
     back: () => tabs.back(),
     forward: () => tabs.forward(),
@@ -1397,6 +1404,7 @@ async function createBrowserWindow({
     'clear-data': () => openInternal('settings', { data: '1' }),
     'set-default': makeDefaultBrowser,
     addons: () => openInternal('addons'),
+    about: () => openInternal('about'),
     settings: () => openInternal('settings'),
     quit: () => app.quit(),
   };
@@ -1488,6 +1496,7 @@ async function createBrowserWindow({
           accentTokens: JSON.stringify(
             accentTokens(resolved.mode, settings.accent, settings.accentCustom, resolved.surfaces),
           ),
+          font: fontStack(settings.fontFamily),
         },
       })
       .then(() => {
@@ -1535,6 +1544,7 @@ async function createBrowserWindow({
       'close-other-tabs': () => tabs.closeOthers(id),
     };
 
+    /** @type {import('electron').MenuItemConstructorOptions[]} */
     const template = tabMenuItems(details).map((item) =>
       item.separator
         ? { type: 'separator' }
@@ -1611,6 +1621,7 @@ async function createBrowserWindow({
     chromeView,
     session: tabSession,
     background,
+    pageFont: fontStack(store.settings().fontFamily),
     onChange: sendState,
     onContents: (webContents) => attachShortcuts(webContents, actions),
     onVisit: isPrivate ? undefined : (entry) => store.recordVisit(entry),
@@ -1680,7 +1691,11 @@ async function createBrowserWindow({
     if (wasOnly && !win.isDestroyed()) win.close();
   };
 
-  /** Move a tab dragged from another window into this window's strip. */
+  /**
+   * Move a tab dragged from another window into this window's strip.
+   *
+   * @param {{sourceWindowId?: number, id?: number, to?: number}} [drag]
+   */
   const adoptTab = async ({ sourceWindowId, id, to } = {}) => {
     if (!Number.isInteger(sourceWindowId) || !Number.isInteger(id) || !Number.isInteger(to)) {
       return;
@@ -2216,7 +2231,8 @@ async function createBrowserWindow({
   // debounced and only happens when the rectangle really changed. A private
   // window leaves no trace, and a fullscreen one says nothing about the window
   // someone chose, so it is left alone.
-  let geometryTimer = 0;
+  /** @type {ReturnType<typeof setTimeout> | undefined} */
+  let geometryTimer;
   const saveGeometry = () => {
     if (isPrivate || win.isDestroyed() || win.isFullScreen()) return;
     // `getNormalBounds` is the rectangle the window would return to, so a
@@ -2225,7 +2241,7 @@ async function createBrowserWindow({
     store.saveWindowBounds({ ...win.getNormalBounds(), maximized: win.isMaximized() });
   };
   const rememberGeometry = () => {
-    geometryTimer = 0;
+    geometryTimer = undefined;
     saveGeometry();
   };
   const scheduleGeometry = () => {
@@ -2503,6 +2519,18 @@ function flushStore() {
   faviconCacheInstance?.flush();
 }
 
+/**
+ * Watch one session's downloads: refuse what policy says is dangerous, inspect
+ * the bytes of what is kept, and hand an add-on package to the installer.
+ *
+ * @param {import('electron').Session} ses
+ * @param {object} [options]
+ * @param {((url: string, name: string) => void) | undefined} [options.installAddon]
+ * @param {boolean} [options.isPrivate]
+ * @param {(toast: object) => void} [options.notify]
+ * @param {() => object} [options.getSettings]
+ * @param {import('electron').BaseWindow | null} [options.ownerWindow]
+ */
 function setupDownloads(
   ses,
   {

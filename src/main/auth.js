@@ -23,6 +23,8 @@ const PASSWORD_LIMIT = 1024;
  * A proxy asking for credentials is not something this browser prompted for —
  * it never sets one — so it is refused rather than turned into a prompt with
  * no explanation.
+ *
+ * @param {{url?: string, authInfo?: Partial<import('electron').AuthInfo>}} [request]
  */
 function describeAuth({ url = '', authInfo = {} } = {}) {
   if (!authInfo || authInfo.isProxy) return null;

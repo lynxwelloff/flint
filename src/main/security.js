@@ -20,7 +20,12 @@ const {
   isInternalUrl,
 } = require('./policy');
 
-/** webPreferences shared by page content and by the browser chrome. */
+/**
+ * webPreferences shared by page content and by the browser chrome.
+ *
+ * @param {import('electron').WebPreferences} [overrides]
+ * @returns {import('electron').WebPreferences}
+ */
 function secureWebPreferences(overrides = {}) {
   return {
     sandbox: true,
@@ -71,6 +76,13 @@ function disableTelemetryFeatures(application) {
  * `requestPermission({ webContents, permission, details })` is asked, and may
  * answer later, only for the permissions a user is allowed to grant (camera,
  * microphone, location, notifications, MIDI). Without it those stay denied.
+ *
+ * @param {import('electron').Session} ses
+ * @param {object} [options]
+ * @param {(host: string) => (object | null)} [options.permissionsForSite]
+ * @param {((request: {webContents: import('electron').WebContents, permission: string, details: object}) => Promise<boolean>) | null} [options.requestPermission]
+ * @param {boolean} [options.spellcheck]
+ * @param {Console} [options.log]
  */
 function hardenSession(
   ses,
@@ -125,6 +137,12 @@ function hardenSession(
 /**
  * Apply the navigation / window-open policy to one page WebContents.
  * `openInNewTab(url, { background })` is called instead of allowing window.open.
+ *
+ * @param {import('electron').WebContents} webContents
+ * @param {object} [options]
+ * @param {(url: string, options?: {background?: boolean}) => void} [options.openInNewTab]
+ * @param {() => boolean} [options.isTrustedInternalNavigation]
+ * @param {Console} [options.log]
  */
 function hardenContent(
   webContents,

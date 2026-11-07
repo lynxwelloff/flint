@@ -148,6 +148,16 @@ async function buildEngine(cacheDir, lists = 'standard') {
  * sent (the HTTPS upgrade lives there). It runs first and, when it redirects,
  * the engine never sees the original request: the redirect is a new request and
  * goes through this same pipeline.
+ *
+ * @param {import('electron').Session} ses
+ * @param {object} [options]
+ * @param {string} [options.cacheDir] Where the parsed lists are cached.
+ * @param {string} [options.lists] Which prebuilt list set to load.
+ * @param {(details: object) => boolean} [options.isExcepted] Is this request
+ *   excepted for the page that made it?
+ * @param {(details: object) => string} [options.onBefore] Redirect target, or ''.
+ * @param {(details: object) => boolean} [options.isEnabled] Whether blocking is
+ *   on for this request at all.
  */
 async function installBlocker(
   ses,

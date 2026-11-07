@@ -17,10 +17,12 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
-    "lint": "node scripts/check-syntax.cjs",
+    "lint": "node scripts/check-syntax.cjs && eslint .",
+    "typecheck": "tsc -p tsconfig.json",
     "check:versions": "node scripts/check-versions.cjs",
     "check:update": "node scripts/check-update-metadata.cjs",
     "check:readme": "node scripts/check-readme-counts.cjs",
+    "check:bench": "node scripts/check-bench.cjs",
     "test": "node --test test/unit/*.test.cjs",
     "test:rust": "node scripts/check-rust-policy.cjs",
     "test:rpm": "node test/rpm-signing.cjs",
@@ -37,8 +39,12 @@
     "electron-updater": "^6.8.11"
   },
   "devDependencies": {
+    "@types/node": "^22.20.5",
     "electron": "^45.2.1",
-    "electron-builder": "^26.18.0"
+    "electron-builder": "^26.18.0",
+    "eslint": "^9.39.5",
+    "globals": "^17.14.0",
+    "typescript": "^5.9.3"
   },
   "build": {
     "appId": "io.github.lynxwelloff.flint",

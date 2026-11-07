@@ -38,7 +38,6 @@ const NOT_BLOCKABLE = new Set([
 ]);
 
 let hosts = new Set();
-let loadedAt = 0;
 let loading = null;
 /** A test or caller supplied a list; a background refresh must not replace it. */
 let injected = false;
@@ -153,7 +152,6 @@ function warmPhishingList(directory, { url = LIST_URL, fetchImpl = fetch } = {})
   const cached = directory ? readCache(directory) : null;
   if (cached) {
     hosts = parseHostList(cached.text);
-    loadedAt = cached.mtimeMs;
   }
 
   const stale = !cached || Date.now() - (cached.mtimeMs || 0) > REFRESH_MS;
@@ -176,7 +174,6 @@ function warmPhishingList(directory, { url = LIST_URL, fetchImpl = fetch } = {})
       if (injected) return { hosts: hosts.size, fetched: false };
 
       hosts = parsed;
-      loadedAt = Date.now();
       if (directory) writeCache(directory, text);
       return { hosts: hosts.size, fetched: true };
     } catch (error) {
@@ -196,14 +193,12 @@ function warmPhishingList(directory, { url = LIST_URL, fetchImpl = fetch } = {})
 function setPhishingList(text) {
   injected = true;
   hosts = parseHostList(text);
-  loadedAt = Date.now();
   return hosts.size;
 }
 
 /** Drop every loaded list. Tests need a cold module; production warms once. */
 function resetPhishingList() {
   hosts = new Set();
-  loadedAt = 0;
   loading = null;
   injected = false;
 }

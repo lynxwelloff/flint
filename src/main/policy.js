@@ -35,6 +35,9 @@ const INTERNAL_PAGES = new Set([
   // The first run's page: the two questions worth asking once — the bookmarks
   // kept elsewhere, and whether links from other apps should come here.
   'welcome',
+  // What this build is made of: the version, the engine versions and where the
+  // profile lives. The page a bug report asks for first.
+  'about',
 ]);
 
 /**
@@ -445,7 +448,7 @@ function normalizeDownloadName(name) {
   // extension that reads backwards, which is the "looks like a PDF, is an EXE"
   // trick one layer below the magic-byte check.
   const cleaned = base
-    .replace(/[\u0000-\u001f\u007f]/g, '')
+    .replace(/\p{Cc}/gu, '')
     .replace(/[\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/[<>:"|?*]/g, '_')
     .replace(/^\.+/, '')

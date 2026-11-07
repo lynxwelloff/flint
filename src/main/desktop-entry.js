@@ -80,6 +80,13 @@ function desktopEntry({
  * unpackaged checkout already has (or has no use for) an entry, and saying so is
  * better than writing one that starts the wrong binary. `run` refreshes the
  * desktop's MIME cache; it is injectable because the unit suite has no desktop.
+ *
+ * @param {object} [options]
+ * @param {string} [options.appImagePath]
+ * @param {string} [options.appDir]
+ * @param {string} [options.home]
+ * @param {(directory: string) => unknown} [options.run]
+ * @param {Console} [options.log]
  */
 function installAppImage({
   appImagePath = '',

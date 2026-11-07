@@ -26,7 +26,7 @@ const shieldTotal = document.getElementById('shield-total');
 const shieldNote = document.getElementById('shield-note');
 const resumeBlocking = document.getElementById('resume-blocking');
 const toast = document.getElementById('toast');
-const statusbar = document.getElementById('statusbar');
+const statusLine = document.getElementById('statusbar');
 const chromeEl = document.getElementById('chrome');
 const findbar = document.getElementById('findbar');
 const findInput = document.getElementById('find-input');
@@ -137,6 +137,13 @@ function applyTheme(theme) {
   }
   for (const [name, value] of Object.entries(theme.accentTokens ?? {})) {
     document.documentElement.style.setProperty(name, value);
+  }
+  // An empty setting removes the property, so the stylesheet's own stack is
+  // what the chrome uses again.
+  if (theme.fontStack) {
+    document.documentElement.style.setProperty('--app-font', theme.fontStack);
+  } else {
+    document.documentElement.style.removeProperty('--app-font');
   }
   if (theme.searchLabel) address.placeholder = `Search ${theme.searchLabel} or type a URL`;
   bookmarksBarEnabled = theme.showBookmarksBar === true;
@@ -1570,11 +1577,11 @@ function showToast({ kind = 'ok', message = '' } = {}) {
   if (!message) return;
   toast.textContent = message;
   toast.title = message;
-  statusbar.className = `statusbar ${kind}`;
-  statusbar.hidden = false;
+  statusLine.className = `statusbar ${kind}`;
+  statusLine.hidden = false;
   clearTimeout(toastTimeout);
   toastTimeout = setTimeout(() => {
-    statusbar.hidden = true;
+    statusLine.hidden = true;
   }, 6000);
 }
 

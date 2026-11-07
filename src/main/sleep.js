@@ -29,6 +29,8 @@ function timeoutMs(minutes) {
 /**
  * `free` and `total` are bytes. Unknown or nonsensical readings are not
  * pressure: guessing would release tabs for no reason.
+ *
+ * @param {{free?: number, total?: number}} [memory]
  */
 function underMemoryPressure({ free, total } = {}) {
   if (
@@ -53,6 +55,13 @@ function underMemoryPressure({ free, total } = {}) {
  *
  * Under memory pressure the idle timeout is not consulted (only `MIN_IDLE_MS`
  * applies): the point is to make room now, not to enforce a policy.
+ *
+ * @param {Array<object>} tabs
+ * @param {object} [options]
+ * @param {number} [options.now]
+ * @param {number} [options.timeoutMs]
+ * @param {boolean} [options.pressure]
+ * @param {number} [options.max]
  */
 function planSleep(
   tabs,

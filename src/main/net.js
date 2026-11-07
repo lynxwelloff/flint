@@ -28,7 +28,11 @@ function dnsMode(setting) {
   return DNS_MODES.includes(setting) ? setting : 'secure';
 }
 
-/** Apply the resolver configuration. Safe to call again when the mode changes. */
+/**
+ * Apply the resolver configuration. Safe to call again when the mode changes.
+ *
+ * @param {{mode?: string, log?: Console}} [options]
+ */
 function configureEncryptedDns({ mode, log = console } = {}) {
   const resolved = dnsMode(mode);
 

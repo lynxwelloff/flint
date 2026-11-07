@@ -11,6 +11,29 @@ app.enableSandbox();
 // Do not leak local/private IP addresses through WebRTC ICE candidates.
 app.commandLine.appendSwitch('force-webrtc-ip-handling-policy', 'default_public_interface_only');
 
+const { installErrorLog } = require('./error-log');
+
+/**
+ * Startup failures are exactly the ones a profile log has to catch, so the
+ * handlers go in before a window exists. The directory is resolved when an
+ * error happens, not here, because the profile path arrives with the app.
+ *
+ * A crash writes its entry, flushes the store if there is one, and exits; a
+ * rejected promise is written down and the browser keeps running, because one
+ * failed operation should not close every window.
+ */
+const { record: recordError } = installErrorLog({
+  directory: () => app.getPath('userData'),
+  exit: (code) => {
+    try {
+      require('./browser').flushStore();
+    } catch {
+      /* the crash may have happened before the store existed */
+    }
+    app.exit(code);
+  },
+});
+
 /**
  * `--install` is the AppImage's missing install step: write the desktop entry
  * and icon the format does not add, then exit without a window. It runs before
@@ -71,6 +94,16 @@ if (process.argv.includes('--install')) {
   // Defence in depth: no WebContents in this process may host a <webview>.
   app.on('web-contents-created', (_event, webContents) => {
     webContents.on('will-attach-webview', (event) => event.preventDefault());
+  });
+
+  // A GPU or utility process dying is worth a line in the same log: it is the
+  // kind of failure that otherwise shows up only as a browser that feels wrong.
+  app.on('child-process-gone', (_event, details) => {
+    if (!details || details.reason === 'clean-exit') return;
+    recordError(
+      'a child process ended',
+      new Error(`${details.type}: ${details.reason}${details.exitCode ? ` (exit ${details.exitCode})` : ''}`),
+    );
   });
 
   // A link opened while Flint is running arrives as a second launch: bring the

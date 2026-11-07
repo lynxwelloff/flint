@@ -226,7 +226,7 @@ function normalizeClosedTab(tab) {
  */
 function cleanFolderName(value) {
   return String(value ?? '')
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\p{Cc}/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, FOLDER_NAME_LIMIT);
@@ -251,7 +251,7 @@ function normalizeFolder(folder) {
 function cleanBookmarkTitle(value, url) {
   return (
     String(value ?? '')
-      .replace(/[\u0000-\u001f\u007f]/g, ' ')
+      .replace(/\p{Cc}/gu, ' ')
       .replace(/\s+/g, ' ')
       .trim()
       .slice(0, 300) || hostFromUrl(url)
@@ -715,6 +715,9 @@ class Store {
    * Change a kept page's name, its folder, or both. A folder that no longer
    * exists means the ungrouped list, so a stale id cannot strand a bookmark in a
    * group the page cannot draw.
+   *
+   * @param {string} id
+   * @param {{title?: string, folderId?: string}} [changes]
    */
   updateBookmark(id, { title, folderId } = {}) {
     const bookmark = this.data.bookmarks.find((entry) => entry.id === id);

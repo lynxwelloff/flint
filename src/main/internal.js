@@ -24,15 +24,16 @@ const fs = require('node:fs');
 const { app, dialog, nativeTheme, net, protocol } = require('electron');
 
 const { parseBookmarksHtml } = require('./bookmarks');
+const { logPath } = require('./error-log');
 const { FOLDER_NAME_LIMIT, MAX_FOLDERS } = require('./store');
 const brand = require('./brand');
 const { NEWS_FEEDS, fetchNews } = require('./news');
+const { hasFeed } = require('./updater');
 const { fetchWeather } = require('./weather');
 const {
   AD_LISTS,
   CUSTOM_THEME_LIMIT,
   DEFAULT_NEWS_FEED,
-  DENSITIES,
   DNS_MODES,
   HTTPS_MODES,
   NEW_TAB_BACKGROUNDS,
@@ -48,6 +49,7 @@ const {
   THEME_PRESETS,
   accentHue,
   accentTokens,
+  fontStack,
   resolveTheme,
   themeStyleCss,
   SURFACES,
@@ -355,6 +357,7 @@ const STYLE = `
   .kv:first-of-type { border-top: 0; }
   .kv .name { flex: 1; color: var(--text); }
   .kv .note { color: var(--faint); font-size: 11.5px; }
+  .kv code { max-width: 62%; overflow-wrap: anywhere; text-align: right; }
   .kv .text-field {
     flex: 1.4; min-width: 0; padding: 6px 10px; border: 1px solid var(--line-strong);
     border-radius: 8px; background: var(--field); color: var(--text);
@@ -682,6 +685,11 @@ const STYLE = `
   }
 
   /* Background previews in Settings. */
+  .font-preview {
+    margin: 10px 0 0; padding: 10px 12px; border: 1px solid var(--line);
+    border-radius: 10px; background: var(--raised); color: var(--text);
+    font-size: 15px; line-height: 1.5;
+  }
   .setting-label {
     display: block; margin: 18px 0 0; color: var(--faint); font-size: 11px;
     font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em;
@@ -769,6 +777,21 @@ function accentCss(accent) {
   return `:root{${block('dark')}}@media (prefers-color-scheme: light){:root{${block('light')}}}`;
 }
 
+/**
+ * The document an internal page is served in. `nonce` and `script` are present
+ * only for a page whose own handlers need one; everything else is inert.
+ *
+ * @param {object} page
+ * @param {string} page.title
+ * @param {string} page.body
+ * @param {string} [page.nonce]
+ * @param {string} [page.script]
+ * @param {string} [page.section]
+ * @param {string | {hue: number, style: string, font?: string}} page.accent
+ * @param {boolean} [page.bare]
+ * @param {string} [page.bodyClass]
+ * @param {string} [page.mainClass]
+ */
 function layout({
   title,
   body,
@@ -782,6 +805,10 @@ function layout({
 }) {
   const accentHueValue = typeof accent === 'string' ? accent : accent?.hue;
   const themeOverride = typeof accent === 'object' ? (accent?.style ?? '') : '';
+  // The reading font is appended last: it has to win over the body rule above
+  // without replacing the size and line-height that rule also sets.
+  const fontOverride =
+    typeof accent === 'object' && accent?.font ? `body{font-family:${accent.font};}` : '';
   const navLink = (page, label) =>
     page === section
       ? `<span>${label}</span>`
@@ -793,7 +820,7 @@ function layout({
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
-<style>${STYLE}${accentCss(accentHueValue)}${themeOverride}</style>
+<style>${STYLE}${accentCss(accentHueValue)}${themeOverride}${fontOverride}</style>
 </head>
 <body${bodyClass ? ` class="${escapeHtml(bodyClass)}"` : ''}>
 ${
@@ -1841,6 +1868,20 @@ const DENSITY_LABELS = {
   compact: { label: 'Compact', hint: 'Shorter chrome, more page' },
 };
 
+/** Fonts a desktop usually has; the field itself takes any installed family. */
+const FONT_SUGGESTIONS = [
+  'Georgia',
+  'Verdana',
+  'Tahoma',
+  'Trebuchet MS',
+  'Times New Roman',
+  'Courier New',
+  'Inter',
+  'Noto Sans',
+  'IBM Plex Sans',
+  'Source Sans 3',
+];
+
 const STARTUP_COPY = {
   restore: { label: 'Continue where you left off', hint: 'Restore the last window’s tabs' },
   newtab: { label: 'Open the new tab page', hint: 'Start with a clean tab' },
@@ -1897,6 +1938,61 @@ const CLEARED_COPY = {
   all: 'Cookies, site data, cache and history cleared.',
   failed: 'That could not be cleared completely.',
 };
+
+/**
+ * What this build is. Every value is read from the running process, so the page
+ * answers the questions a bug report starts with without asking the user to
+ * find them: the version, the engine under it, the platform and the profile.
+ */
+function aboutPage({ version, accent }) {
+  const row = (name, value, note = '') => `
+      <div class="kv">
+        <span class="name">${escapeHtml(name)}${
+          note ? `<br><span class="note">${escapeHtml(note)}</span>` : ''
+        }</span>
+        <code>${escapeHtml(value)}</code>
+      </div>`;
+  const versionRows = [
+    ['Version', version || 'unknown'],
+    ['Chromium', process.versions.chrome ?? 'unknown', 'The engine that renders every page'],
+    ['Electron', process.versions.electron ?? 'unknown', 'The shell and its process model'],
+    ['Node', process.versions.node ?? 'unknown'],
+  ];
+  const updates = !app.isPackaged
+    ? 'Off — this is a development build'
+    : hasFeed()
+      ? 'Automatic, from the configured release feed'
+      : 'None — this build has no update feed';
+  // A crash writes here before the process exits, so this row is what to ask
+  // for when a browser will not stay open.
+  const errorLog = logPath(app.getPath('userData'));
+  const errorLogExists = fs.existsSync(errorLog);
+  const body = `
+    <h1>About ${escapeHtml(brand.name)}</h1>
+    <p class="sub">${escapeHtml(brand.tagline)}</p>
+    <div class="card">
+      <h2>Version</h2>
+      ${versionRows.map(([name, value, note]) => row(name, value, note)).join('')}
+    </div>
+    <div class="card">
+      <h2>This build</h2>
+      ${row('Platform', `${process.platform} ${process.arch}`)}
+      ${row('Updates', updates)}
+      ${row('Profile', app.getPath('userData'), 'Settings, bookmarks and history live here')}
+      ${row(
+        'Error log',
+        errorLogExists ? errorLog : 'Nothing recorded',
+        errorLogExists
+          ? 'Written before the browser process exits on an error'
+          : 'The browser process has not failed on this profile',
+      )}
+    </div>
+    <p class="footnote">
+      Every value on this page was read from the running build on this machine.
+      Nothing here is sent anywhere.
+    </p>`;
+  return layout({ title: `${brand.name} — About`, body, section: 'about', accent });
+}
 
 function settingsPage({
   store,
@@ -2154,6 +2250,38 @@ function settingsPage({
         <button class="action" id="homepage-save" type="submit">Save</button>
       </form>`;
 
+  const fontRow = `
+      <form class="kv" method="post" action="${escapeHtml(internalUrl('settings'))}">
+        <span class="name">Font family<br><span class="note">One font installed on this computer, used by pages and by ${
+          escapeHtml(brand.name)
+        }; leave it empty for the system font</span></span>
+        <input class="text-field" id="font-family" name="font" type="text" list="font-choices"
+          spellcheck="false" autocomplete="off" aria-label="Reading font" maxlength="64"
+          value="${escapeHtml(settings.fontFamily)}"
+          placeholder="System default">
+        <datalist id="font-choices">
+          ${FONT_SUGGESTIONS.map(
+            (font) => `<option value="${escapeHtml(font)}"></option>`,
+          ).join('')}
+        </datalist>
+        <button class="action" id="font-family-save" type="submit">Save</button>
+      </form>
+      ${
+        settings.fontFamily
+          ? `<p class="font-preview">The quick brown fox jumps over the lazy dog · 0123456789</p>`
+          : ''
+      }
+      ${
+        settings.fontFamily
+          ? `<p class="footnote" style="margin-top:8px">${actionForm(
+              'settings',
+              { fontDefault: '1' },
+              'Use the system font',
+              { className: 'action deny' },
+            )}</p>`
+          : ''
+      }`;
+
   const sleepChoices = SLEEP_MINUTES.map((minutes) =>
     choice({ sleep: String(minutes) }, SLEEP_COPY[minutes], settings.sleepMinutes === minutes),
   ).join('');
@@ -2292,6 +2420,8 @@ function settingsPage({
       </div>
       <span class="setting-label">Theme studio</span>
       ${themeEditor}
+      <span class="setting-label">Reading font</span>
+      ${fontRow}
     </div>
 
     <div class="card">
@@ -2526,6 +2656,11 @@ function settingsPage({
         Chromium engine, sandboxed renderers, no bridge from pages to the browser.
         Updates are checked only when a feed is configured.
       </p>
+      <p class="about" style="margin-top:10px">
+        <a class="action" href="${escapeHtml(
+          internalUrl('about'),
+        )}">Version and build details</a>
+      </p>
     </div>`;
 
   return layout({
@@ -2684,6 +2819,7 @@ function setAddonFilePicker(fn) {
 /** Ask for an add-on package on disk. Returns '' when the user cancels. */
 async function chooseAddonFile(ownerWindow = null) {
   if (addonFilePicker) return (await addonFilePicker()) || '';
+  /** @type {import('electron').OpenDialogOptions} */
   const options = {
     title: 'Install an add-on from a file',
     buttonLabel: 'Install',
@@ -2710,6 +2846,7 @@ function setBookmarksFilePicker(fn) {
 /** Ask for an exported bookmarks file. Returns '' when the user cancels. */
 async function chooseBookmarksFile(ownerWindow = null) {
   if (bookmarksFilePicker) return (await bookmarksFilePicker()) || '';
+  /** @type {import('electron').OpenDialogOptions} */
   const options = {
     title: 'Import bookmarks',
     buttonLabel: 'Import',
@@ -2765,7 +2902,28 @@ async function readActionForm(request) {
   }
 }
 
-/** Install the flint:// handler on one session. */
+/**
+ * Install the flint:// handler on one session.
+ *
+ * Every callback here is the page asking the browser process for something it
+ * cannot do itself — a setting change, a file picker, the default-browser
+ * answer — never the reverse.
+ *
+ * @param {import('electron').Session} ses
+ * @param {object} options
+ * @param {import('./store').Store} options.store
+ * @param {(host: string) => object} [options.siteContext]
+ * @param {(name: string, value: unknown) => void} [options.onChangeSetting]
+ * @param {() => void} [options.bookmarksChanged]
+ * @param {any} [options.addons]
+ * @param {any} [options.favicons]
+ * @param {string} [options.version]
+ * @param {() => Array<object>} [options.recentlyClosed]
+ * @param {(id: string) => unknown} [options.reopenClosed]
+ * @param {{status: () => Promise<object>, makeDefault: () => Promise<boolean>} | null} [options.defaultBrowser]
+ * @param {() => string} [options.activeLists]
+ * @param {import('electron').BaseWindow | null} [options.ownerWindow]
+ */
 function registerInternalPages(
   ses,
   {
@@ -2809,6 +2967,9 @@ function registerInternalPages(
     // only present for a named or saved theme with its own palette.
     const accent = {
       hue: accentHue(settings.accent, settings.accentCustom),
+      // The reading font travels with the accent because every page already
+      // passes this object to `layout`.
+      font: fontStack(settings.fontFamily),
       style: themeStyleCss(
         settings.theme,
         settings.customThemes,
@@ -2896,6 +3057,17 @@ function registerInternalPages(
         if (preset === 'custom' || hex) {
           if (hex) onChangeSetting('accentCustom', hex);
           if (preset === 'custom') onChangeSetting('accent', 'custom');
+          return redirect(internalUrl('settings'));
+        }
+
+        // An empty field is a real answer: it returns every page and the chrome
+        // to the font they would have used without this setting.
+        if (form.has('fontDefault')) {
+          onChangeSetting('fontFamily', '');
+          return redirect(internalUrl('settings'));
+        }
+        if (form.has('font')) {
+          onChangeSetting('fontFamily', form.get('font') ?? '');
           return redirect(internalUrl('settings'));
         }
 
@@ -3113,6 +3285,8 @@ function registerInternalPages(
         );
       }
 
+      if (page === 'about') return htmlResponse(aboutPage({ version, accent }));
+
       if (page === 'sites') {
         const clear = form.get('clear');
         const host = (form.get('site') ?? '').toLowerCase();
@@ -3154,12 +3328,18 @@ function registerInternalPages(
           // Chromium's network stack keeps feeds on the same proxy, DNS policy
           // and certificate rules as the rest of the browser.
           const read = newsFetcher || ((url, options) =>
-            fetchNews(url, { fetchImpl: (...args) => net.fetch(...args), ...options }));
+            fetchNews(url, {
+              fetchImpl: (target, init) => net.fetch(String(target), init),
+              ...options,
+            }));
           return read(settings.newsFeed, { fresh });
         };
         const readWeather = (fresh = false) => {
           const read = weatherFetcher || ((place, options) =>
-            fetchWeather(place, { fetchImpl: (...args) => net.fetch(...args), ...options }));
+            fetchWeather(place, {
+              fetchImpl: (target, init) => net.fetch(String(target), init),
+              ...options,
+            }));
           return read(settings.weatherPlace, { fresh });
         };
 

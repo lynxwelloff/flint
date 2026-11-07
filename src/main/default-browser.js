@@ -45,6 +45,12 @@ function isFlintEntry(output) {
  * platforms can refuse it (Windows sends the user to Settings, a desktop can
  * ignore an entry it does not know), and reporting success we did not get would
  * leave the user wondering why links still open elsewhere.
+ *
+ * @param {object} [options]
+ * @param {NodeJS.Platform} [options.platform]
+ * @param {import('electron').App | null} [options.app]
+ * @param {(command: string, args: string[]) => {status?: number | null, stdout?: string}} [options.run]
+ * @param {boolean} [options.isPackaged]
  */
 function createDefaultBrowser({
   platform = process.platform,

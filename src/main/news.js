@@ -50,8 +50,10 @@ function cleanText(value) {
     .replace(/&gt;/gi, '>')
     // Entities can hide a tag (`&lt;em&gt;`); strip once more after decoding.
     .replace(/<[^>]+>/g, ' ')
-    // Control characters are not text and have no place on the page.
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, ' ')
+    // Control characters are not text and have no place on the page. Tabs and
+    // line breaks are controls too, and the whitespace collapse below turns
+    // them into the same single space.
+    .replace(/\p{Cc}/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim();
 }

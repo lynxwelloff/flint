@@ -72,6 +72,8 @@ const DEFAULTS = {
   showBookmarksButton: false,
   /** A row of bookmarks under the toolbar, shown only when there are any. */
   showBookmarksBar: false,
+  /** One installed font family for pages and the chrome; blank = system default. */
+  fontFamily: '',
   showHistoryButton: false,
   searchEngine: 'duckduckgo',
   /** Used when `searchEngine` is `custom`. Empty unless the user set it. */
@@ -133,9 +135,25 @@ const ACCENT_CHOICES = ['custom', ...Object.keys(ACCENTS)];
 
 const SETTING_NAMES = Object.keys(DEFAULTS);
 
+/**
+ * One family name, as a person types it: letters, digits, spaces and the few
+ * punctuation marks a font name uses. Quotes, braces and semicolons are not
+ * part of a family name, and dropping them here is what stops a value from
+ * turning into CSS when it is written into a stylesheet.
+ */
+function cleanFontFamily(value) {
+  return String(value ?? '')
+    .replace(/\p{Cc}/gu, ' ')
+    .replace(/[^\p{L}\p{N} ._-]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 64)
+    .trim();
+}
+
 function cleanWeatherPlace(value) {
   return String(value ?? '')
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\p{Cc}/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 80);
@@ -146,13 +164,13 @@ function cleanNote(value) {
     // Browsers submit textarea line breaks as CRLF; keep one newline per line.
     .replace(/\r\n?/g, '\n')
     // Newlines and tabs are what a note is for; other control characters are not.
-    .replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/g, '')
+    .replace(/\p{Cc}/gu, (char) => ('\t\n\r'.includes(char) ? char : ''))
     .slice(0, 1000);
 }
 
 function normalizeNewsFeed(value) {
   const text = String(value ?? '')
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\p{Cc}/gu, ' ')
     .trim()
     .slice(0, 500);
   if (!text) return DEFAULT_NEWS_FEED;
@@ -167,7 +185,7 @@ function normalizeNewsFeed(value) {
 
 function cleanThemeName(value) {
   return String(value ?? '')
-    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\p{Cc}/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
     .slice(0, 24);
@@ -242,6 +260,7 @@ function normalizeSettings(value) {
       typeof raw.showBookmarksBar === 'boolean'
         ? raw.showBookmarksBar
         : DEFAULTS.showBookmarksBar,
+    fontFamily: cleanFontFamily(raw.fontFamily),
     showHistoryButton:
       typeof raw.showHistoryButton === 'boolean'
         ? raw.showHistoryButton
@@ -290,7 +309,7 @@ function normalizeSettings(value) {
     newTabGreeting:
       typeof raw.newTabGreeting === 'string'
         ? raw.newTabGreeting
-            .replace(/[\u0000-\u001f\u007f]/g, ' ')
+            .replace(/\p{Cc}/gu, ' ')
             .replace(/\s+/g, ' ')
             .trim()
             .slice(0, 40)
@@ -359,6 +378,7 @@ module.exports = {
   SLEEP_MINUTES,
   START_PAGE_MODES,
   STARTUP_MODES,
+  cleanFontFamily,
   cleanNote,
   cleanThemeName,
   cleanWeatherPlace,
