@@ -28,6 +28,28 @@ effort went into the policies layered on top of the engine.
 
 ## Install and run
 
+### One command (Linux)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lynxwelloff/flint/main/install.sh | sh
+```
+
+[`install.sh`](install.sh) reads the latest release, picks the package this
+machine can install — `apt` gets the `.deb`, `dnf` the `.rpm`, and every other
+distribution the AppImage in `~/.local/bin`, with a menu entry and a `flint`
+command beside it — downloads it, and refuses to install anything whose SHA-256
+does not match the one published with the release. Re-running it upgrades in
+place. `--version 1.0.0` pins a release, `--manager appimage` (or `apt`, `dnf`)
+settles the guess, `--prefix` picks another directory and `--dry-run` prints what
+it would do without downloading anything. It is a shell script, so it can be read
+before it is piped into a shell, and everything below is the same install done
+by hand.
+
+The command reads this repository's public releases; while the repository is
+private, use the files below instead.
+
+### Download a build
+
 Releases carry installable builds — a Linux `.deb`, `.rpm` and AppImage, a Windows
 installer and a macOS dmg — on the
 [releases page](https://github.com/lynxwelloff/flint/releases). Pick the one your
@@ -590,7 +612,7 @@ npm run lint      # every source and test file parses
 npm run check:versions # package.json, the Arch PKGBUILD, the Flatpak metadata and the tag agree
 npm run test:rust # Rust core agrees with the shipping JavaScript on 424 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
-npm test          # 279 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
+npm test          # 284 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
 npm run test:e2e  # 414 checks against the real browser (needs Xvfb/Linux)
@@ -612,8 +634,11 @@ actually ran, so adding a test means updating the README in the same change.
 The release workflow calls that same file, so a tag is gated on exactly what a
 pull request is.
 
-The unit suite covers URL resolution, permission decisions, settings (including
-the optional bookmarks bar) and accent validation, the shortcut map (including `Ctrl+9` as the last tab,
+The unit suite covers URL resolution, permission decisions, the installer script
+(its syntax under a POSIX shell, the options it documents, the asset each package
+manager maps to, a package manager it does not know, and a version that would
+escape the release URL), settings (including the optional bookmarks bar) and
+accent validation, the shortcut map (including `Ctrl+9` as the last tab,
 `Ctrl+Shift+T` reopening rather than opening, `Ctrl+Shift+PageUp` moving a tab
 rather than cycling, `Ctrl+Shift+E` opening tab search, `Ctrl+P` printing while
 `Ctrl+Shift+P` saves, and `Ctrl+Shift+Del` opening the data card), the sign-in
@@ -929,6 +954,11 @@ corporate networks); `FLINT_DNS_MODE=off` disables it entirely.
 - Unsigned builds unless the signing secrets above are configured. The macOS
 dmg is arm64 only (the runner is Apple silicon), so an Intel Mac has nothing to
 install; the Linux and Windows builds are x64.
+- The one-command installer is Linux only, and it installs what a release
+  publishes: a release from before `SHA256SUMS` was attached has to be
+  downloaded by hand, or installed with `--no-verify`. The AppImage it places in
+  `~/.local/bin` needs FUSE 2 to run at all, so that fallback is also the one
+  that can be blocked by a distribution without it.
 - Linux builds need a working Chromium sandbox: the AppImage wants unprivileged
   user namespaces (default on Arch and Fedora; `--no-sandbox` would defeat it),
   while the `.deb` and `.rpm` install a setuid helper and an AppArmor profile
