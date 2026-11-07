@@ -1176,6 +1176,43 @@ button:focus-visible {
   box-shadow: 0 0 0 3px var(--accent-soft);
 }
 
+/* ---------- bookmark editor ---------- */
+
+.bookmarkbar {
+  flex-wrap: wrap;
+}
+
+.bookmark-icon {
+  color: var(--accent);
+}
+
+.bookmark-text {
+  flex: 1 1 auto;
+}
+
+.bookmark-form {
+  display: flex;
+  flex: 1 1 520px;
+  justify-content: flex-end;
+  gap: 6px;
+}
+
+.bookmark-form [hidden] {
+  display: none;
+}
+
+.bookmark-name {
+  width: 240px;
+}
+
+.bookmark-folder {
+  max-width: 150px;
+}
+
+.bookmark-new-folder {
+  width: 130px;
+}
+
 /* ---------- bookmarks bar ---------- */
 
 .bookmarks-bar {
@@ -1224,6 +1261,19 @@ button:focus-visible {
 
 .bookmark-chip:active {
   transform: scale(0.97);
+}
+
+/* A folder chip is the whole group: its pages open together, on its own page. */
+.bookmark-chip.folder-chip {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.bookmark-chip.folder-chip::before {
+  content: "▸";
+  margin-right: 5px;
+  color: var(--faint);
+  font-size: 10px;
 }
 
 :root[data-density="compact"] .bookmarks-bar {

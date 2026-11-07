@@ -310,12 +310,19 @@ so it can be read and tested in one place.
   exception granted months ago is never invisible.
 - **Page zoom** (`Ctrl`+`+` / `Ctrl`+`-` / `Ctrl`+`0`) remembered per site, with a
   click-to-reset chip in the toolbar while the page is zoomed.
-- **Bookmarks** (`Ctrl+D`, `flint://bookmarks`) and **history**
-  (`Ctrl+H`, `flint://history`) with search, delete and clear-all. An optional
-  **bookmarks bar** under the toolbar keeps the saved pages one click away — it
-  is off until switched on in Settings, stays out of the way when nothing is
-  kept, scrolls sideways instead of pushing the toolbar around, and opens a
-  bookmark in a background tab on a middle-click.
+- **Bookmarks with folders** (`Ctrl+D`, `flint://bookmarks`): `Ctrl+D` opens a
+  row in the chrome that names the page and picks its folder — one that exists,
+  or a new one typed into the same row — and the same row edits or removes a
+  page that is already saved. The bookmarks page lists each folder under its own
+  heading and count, moves a bookmark with the selector on its row, and makes,
+  renames and deletes folders; deleting a folder keeps the pages it held and
+  returns them to the ungrouped list. The optional **bookmarks bar** under the
+  toolbar gives each folder one chip that opens its pages, and shows the pages
+  in no folder beside it — it is off until switched on in Settings, stays out of
+  the way when nothing is kept, scrolls sideways instead of pushing the toolbar
+  around, and opens a bookmark in a background tab on a middle-click. Imported
+  pages arrive ungrouped and are sorted afterwards. **History** (`Ctrl+H`,
+  `flint://history`) has the same search, delete and clear-all.
 - **First run** opens `flint://welcome`: the two questions worth asking once —
   the bookmarks you already have, and whether links from other apps should come
   here — each with a button, and `Start browsing` as a plain link. It is shown
@@ -444,7 +451,7 @@ so it can be read and tested in one place.
 | Back / forward | `Alt+←` / `Alt+→` |
 | Reload / hard reload | `Ctrl+R` / `Ctrl+Shift+R`, `F5` |
 | Find in page | `Ctrl+F` |
-| Bookmark this page | `Ctrl+D` |
+| Save this page (name and folder) | `Ctrl+D` |
 | Bookmarks | `Ctrl+Shift+O` |
 | History | `Ctrl+H` |
 | Clear browsing data | `Ctrl+Shift+Del` |
@@ -466,15 +473,18 @@ On macOS `Cmd` replaces `Ctrl`.
 `flint://error?url=…`, `flint://blocked?url=…` and `flint://site?site=host` are served by the main process over
 a privileged scheme. They are rendered as inert HTML with a strict response CSP,
 no preload and no bridge: the only scripts are per-response nonce'd handlers over
-what is already on the page (row filtering on the lists, the colour picker on
-settings, and the start page's search field, which navigates to the configured
-engine after the query is encoded).
+what is already on the page (row filtering on the lists, moving a bookmark with
+the folder selector on its own row, the colour picker on settings, and the start
+page's search field, which navigates to the configured engine after the query is
+encoded).
 
 An action on one of those pages is a **form, and a POST** (`flint://history`
 with `clear=1`, `flint://sites` with `clear=all`, `flint://settings` with
-`clear=storage|cache|history|all`, `flint://addons` with `install=…`). A GET only
-renders a page, so no URL — a bookmark, a link, a typed address, a redirect —
-can change a setting, erase history or clear cookies.
+`clear=storage|cache|history|all`, `flint://addons` with `install=…`,
+`flint://bookmarks` with `newFolder=…`, `renameFolder=…`, `removeFolder=…` or
+`move=…&folder=…`). A GET only renders a page, so no URL — a bookmark, a link, a
+typed address, a redirect — can change a setting, group a bookmark, erase
+history or clear cookies.
 
 That split does two things. It is what lets the scheme work without a bridge:
 the form body is the message, so nothing in the page needs to reach the main
@@ -580,10 +590,10 @@ npm run lint      # every source and test file parses
 npm run check:versions # package.json, the Arch PKGBUILD, the Flatpak metadata and the tag agree
 npm run test:rust # Rust core agrees with the shipping JavaScript on 424 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
-npm test          # 277 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
+npm test          # 279 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 403 checks against the real browser (needs Xvfb/Linux)
+npm run test:e2e  # 414 checks against the real browser (needs Xvfb/Linux)
 ```
 
 `npm run bench:network` is a network-dependent public-page profile, not part of
@@ -636,9 +646,11 @@ from a private window), the HTTPS upgrade (which requests qualify, the hosts it
 exempts, the retry-after-failure and downgrade-only-after-upgrade rules, and the
 certificate-error boundary), the download-name sanitiser (path, control and bidi
 characters), the add-on source allowlist, the bookmarks/history/exception store
-(including a hand-edited profile full of nonsense, which is validated on load
-rather than trusted, and the two first-run flags that make a question and the
-welcome page happen once) and the visit journal (an append that leaves the list
+(including bookmark folders — made, renamed, removed with their pages kept, a
+folder name collapsed to one bounded line, a page whose folder is no longer in
+the profile falling back to the ungrouped list — a hand-edited profile full of
+nonsense, which is validated on load rather than trusted, and the two first-run
+flags that make a question and the welcome page happen once) and the visit journal (an append that leaves the list
 alone, replay order across a restart, a line cut short by a crash costing only
 its own visit, a removed page staying removed, and the fold that keeps the
 journal bounded), the suggestion ranker (host beats title, a bookmark above a
@@ -659,7 +671,13 @@ other things: sandbox and missing `require`/`process`/bridge inside pages,
 permission denial and per-site granting, tracker blocking with per-host stats,
 exceptions taking effect on a real reload, `window.open` → managed tab, refused
 `javascript:`/`file:` navigations, refused self-signed certificates, find-in-page
-match counts, bookmarks/history round-trips through `flint://` pages, an `<img>`
+match counts, bookmarks/history round-trips through `flint://` pages, `Ctrl+D` opening a row
+that names the page and offers its folders while saving nothing until it is
+submitted, its save reaching the store and the star, reopening that row to edit
+or remove the bookmark it saved, a folder created on the
+bookmarks page, a bookmark moved into it from the selector on its row, the page
+grouping it under that folder's heading, the folder renamed with its pages kept,
+and a folder chip on the bar opening the folder's own page, an `<img>`
 or an `<iframe>` aimed at a `flint://` action reaching nothing, a GET carrying
 the old action parameters changing nothing, while the same action posted from
 the page's own form still lands, private-session isolation with no history

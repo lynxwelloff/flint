@@ -327,6 +327,45 @@
         </form>
       </div>
 
+      <!--
+        Saving a page asks two things worth knowing: what to call it, and which
+        folder it belongs in. It is a row in the chrome rather than a page or a
+        dialog, so the page it describes stays visible underneath.
+      -->
+      <div id="bookmarkbar" class="permissionbar bookmarkbar" role="dialog" aria-labelledby="bookmark-text" hidden>
+        <svg class="permission-icon bookmark-icon" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12 3.6l2.6 5.3 5.8.8-4.2 4.1 1 5.8-5.2-2.8-5.2 2.8 1-5.8L3.6 9.7l5.8-.8z" />
+        </svg>
+        <p id="bookmark-text" class="permission-text bookmark-text">
+          <strong id="bookmark-title">Bookmark this page</strong><span id="bookmark-host"></span>
+        </p>
+        <form id="bookmark-form" class="bookmark-form" autocomplete="off">
+          <input
+            id="bookmark-name"
+            class="auth-field bookmark-name"
+            type="text"
+            maxlength="300"
+            aria-label="Bookmark name"
+            spellcheck="false"
+            placeholder="Name"
+          />
+          <select id="bookmark-folder" class="auth-field bookmark-folder" aria-label="Folder"></select>
+          <input
+            id="bookmark-new-folder"
+            class="auth-field bookmark-new-folder"
+            type="text"
+            maxlength="24"
+            aria-label="New folder name"
+            spellcheck="false"
+            placeholder="New folder"
+            hidden
+          />
+          <button id="bookmark-save" type="submit" class="permission-button allow">Save</button>
+          <button id="bookmark-remove" type="button" class="permission-button" hidden>Remove</button>
+          <button id="bookmark-cancel" type="button" class="permission-button">Cancel</button>
+        </form>
+      </div>
+
       <div id="findbar" class="findbar" hidden>
         <svg class="find-icon" viewBox="0 0 24 24" aria-hidden="true">
           <circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" />

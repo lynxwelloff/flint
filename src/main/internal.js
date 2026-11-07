@@ -24,6 +24,7 @@ const fs = require('node:fs');
 const { app, dialog, nativeTheme, net, protocol } = require('electron');
 
 const { parseBookmarksHtml } = require('./bookmarks');
+const { FOLDER_NAME_LIMIT, MAX_FOLDERS } = require('./store');
 const brand = require('./brand');
 const { NEWS_FEEDS, fetchNews } = require('./news');
 const { fetchWeather } = require('./weather');
@@ -289,6 +290,61 @@ const STYLE = `
   }
   .row .remove:hover { background: var(--accent-soft); color: var(--danger); }
   .empty { padding: 20px 11px; color: var(--faint); }
+
+  /* Bookmarks: a folder is the grouping, so it gets a chip, a heading and the
+     two actions that change it. The row keeps a selector for moving one page. */
+  .folder-chips { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 14px; }
+  .folder-chips a {
+    display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px;
+    border: 1px solid var(--line-strong); border-radius: 999px;
+    color: var(--muted); font-size: 11.5px; text-decoration: none;
+  }
+  .folder-chips a:hover { border-color: var(--accent-border); color: var(--accent-text); }
+  .folder-chips a[aria-current="true"] {
+    border-color: var(--accent); background: var(--accent-soft); color: var(--accent-text);
+  }
+  .folder-chips a span { color: var(--faint); font-variant-numeric: tabular-nums; }
+  .folder-chips a[aria-current="true"] span { color: var(--accent-text); }
+  .group { margin: 0 0 18px; }
+  .group-head { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; padding: 0 2px; }
+  .group-head h2 { margin: 0; }
+  .group-head .count {
+    margin-left: 7px; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft);
+    color: var(--accent-text); font-size: 10.5px; font-variant-numeric: tabular-nums;
+  }
+  .group-head .rename { margin-left: auto; display: flex; align-items: center; gap: 6px; }
+  .group-head .rename input {
+    width: 130px; height: 26px; padding: 0 9px; border: 1px solid var(--line);
+    border-radius: 7px; background: var(--field); color: var(--text);
+    font: inherit; font-size: 11.5px; outline: none;
+  }
+  .group-head .rename input:focus {
+    border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .group-head .rename button, .group-head .folder-remove {
+    padding: 3px 9px; border: 1px solid var(--line-strong); border-radius: 999px;
+    background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; white-space: nowrap;
+  }
+  .group-head .rename button:hover { border-color: var(--accent-border); color: var(--accent-text); }
+  .group-head .folder-remove:hover { border-color: var(--danger); color: var(--danger); }
+  .row .move select {
+    max-width: 134px; height: 24px; padding: 0 6px; border: 1px solid var(--line);
+    border-radius: 7px; background: var(--field); color: var(--muted);
+    font: inherit; font-size: 11px; outline: none; cursor: pointer;
+  }
+  .row .move select:hover { border-color: var(--line-strong); color: var(--text); }
+  .row .move select:focus { border-color: var(--accent); color: var(--text); }
+  .new-folder { display: flex; align-items: center; gap: 8px; }
+  .new-folder input {
+    width: 150px; height: 30px; padding: 0 10px; border: 1px solid var(--line-strong);
+    border-radius: 8px; background: var(--field); color: var(--text);
+    font: inherit; font-size: 12px; outline: none;
+  }
+  .new-folder input::placeholder { color: var(--faint); }
+  .new-folder input:focus {
+    border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .new-folder button { cursor: pointer; }
 
   .card {
     border: 1px solid var(--line); border-radius: 14px; padding: 18px;
@@ -760,10 +816,16 @@ ${nonce && script ? `<script nonce="${nonce}">${script}</script>` : ''}
 const FILTER_SCRIPT = `
 (function () {
   var input = document.getElementById('q');
-  if (!input) return;
   var rows = Array.prototype.slice.call(document.querySelectorAll('[data-search]'));
   var shown = document.getElementById('shown');
   var empty = document.getElementById('empty');
+  // A bookmark group whose rows are all filtered out would leave a heading over
+  // nothing, so the heading leaves with them.
+  function pruneGroups() {
+    Array.prototype.forEach.call(document.querySelectorAll('[data-group]'), function (group) {
+      group.hidden = group.querySelectorAll('[data-search]:not([hidden])').length === 0;
+    });
+  }
   function apply() {
     var needle = input.value.trim().toLowerCase();
     var visible = 0;
@@ -774,10 +836,20 @@ const FILTER_SCRIPT = `
     });
     if (shown) shown.textContent = String(visible);
     if (empty) empty.hidden = visible !== 0;
+    pruneGroups();
   }
-  input.addEventListener('input', apply);
-  apply();
-  input.focus();
+  if (input) {
+    input.addEventListener('input', apply);
+    apply();
+    input.focus();
+  }
+  // Choosing a folder in a bookmark's row is the whole action: the form posts
+  // and the list comes back regrouped.
+  Array.prototype.forEach.call(document.querySelectorAll('select[data-autosubmit]'), function (select) {
+    select.addEventListener('change', function () {
+      if (select.form) select.form.requestSubmit();
+    });
+  });
   input.select();
 })();
 `;
@@ -1181,8 +1253,21 @@ function welcomePage({ store, params, accent, defaultStatus }) {
 
 function bookmarksPage({ store, params, nonce, accent, favicons }) {
   const query = params.get('q') ?? '';
+  const requested = params.get('folder') ?? '';
+  const folders = store.listFolders();
+  const all = store.listBookmarks('');
   const bookmarks = store.listBookmarks(query);
-  const total = store.listBookmarks('').length;
+  const total = all.length;
+  const counts = new Map();
+  for (const bookmark of all) {
+    const key = bookmark.folderId ?? '';
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+  // `none` is the ungrouped list; any other value has to name a folder that is
+  // still in the profile, so a stale link opens the whole list rather than a
+  // page that looks empty for no reason.
+  const selected = requested === 'none' || folders.some((f) => f.id === requested) ? requested : '';
+  const current = folders.find((folder) => folder.id === selected) ?? null;
 
   // An import reports what it did, in the same words the file's owner would use:
   // how many pages arrived, and how many were already kept.
@@ -1195,47 +1280,150 @@ function bookmarksPage({ store, params, nonce, accent, favicons }) {
         ? `<p class="notice ok">Imported ${escapeHtml(imported)} bookmark${
             imported === '1' ? '' : 's'
           }${skipped > 0 ? `, skipped ${escapeHtml(String(skipped))} already kept` : ''}.</p>`
-        : '';
+        : params.get('folderError') === '1'
+          ? `<p class="notice error">That folder could not be created: it needs a name, and the profile keeps at most ${MAX_FOLDERS}.</p>`
+          : '';
 
-  const rows = bookmarks
-    .map((bookmark) => {
-      const host = hostFromUrl(bookmark.url);
-      const searchable = `${bookmark.title ?? ''} ${host} ${bookmark.url}`.toLowerCase();
-      const icon = favicons ? favicons.getForUrl(bookmark.url) : '';
-      return `<li class="row" data-search="${escapeHtml(searchable)}">
+  /** One chip per list the reader can show: all, ungrouped, then each folder. */
+  const chipFor = (label, value, count) =>
+    `<a href="${escapeHtml(
+      internalUrl('bookmarks', {
+        ...(query ? { q: query } : {}),
+        ...(value ? { folder: value } : {}),
+      }),
+    )}"${selected === value ? ' aria-current="true"' : ''}>${escapeHtml(label)} <span>${count}</span></a>`;
+
+  const chips = [
+    chipFor('All', '', total),
+    chipFor('No folder', 'none', counts.get('') ?? 0),
+    ...folders.map((folder) => chipFor(folder.name, folder.id, counts.get(folder.id) ?? 0)),
+  ].join('');
+
+  const rowFor = (bookmark) => {
+    const host = hostFromUrl(bookmark.url);
+    const title = bookmark.title || host;
+    const searchable = `${bookmark.title ?? ''} ${host} ${bookmark.url}`.toLowerCase();
+    const icon = favicons ? favicons.getForUrl(bookmark.url) : '';
+    // Every folder is one choice, so moving a page is a single selector rather
+    // than a dialog; the form posts on change, and a POST is the only thing that
+    // can change what is stored.
+    const options = [
+      `<option value=""${bookmark.folderId ? '' : ' selected'}>No folder</option>`,
+      ...folders.map(
+        (folder) =>
+          `<option value="${escapeHtml(folder.id)}"${
+            folder.id === bookmark.folderId ? ' selected' : ''
+          }>${escapeHtml(folder.name)}</option>`,
+      ),
+    ].join('');
+    return `<li class="row" data-search="${escapeHtml(searchable)}">
         ${
           icon
             ? `<img class="row-icon" src="${escapeHtml(icon)}" alt="">`
             : '<span class="row-icon placeholder" aria-hidden="true"></span>'
         }
-        <a class="title" href="${escapeHtml(bookmark.url)}">${escapeHtml(bookmark.title || host)}</a>
+        <a class="title" href="${escapeHtml(bookmark.url)}">${escapeHtml(title)}</a>
         <span class="host">${escapeHtml(host)}</span>
-        ${actionForm('bookmarks', { remove: bookmark.id, q: query }, '&times;', {
+        <form class="act move" method="post" action="${escapeHtml(internalUrl('bookmarks'))}">
+          <input type="hidden" name="move" value="${escapeHtml(bookmark.id)}">
+          <input type="hidden" name="q" value="${escapeHtml(query)}">
+          <input type="hidden" name="keep" value="${escapeHtml(selected)}">
+          <select name="folder" aria-label="Folder for ${escapeHtml(title)}" data-autosubmit>${options}</select>
+        </form>
+        ${actionForm('bookmarks', { remove: bookmark.id, q: query, keep: selected }, '&times;', {
           className: 'remove',
           title: 'Remove bookmark',
           ariaLabel: 'Remove bookmark',
         })}
       </li>`;
-    })
-    .join('');
+  };
 
+  const sectionFor = (heading, list, folder) => {
+    const controls = folder
+      ? `<form class="act rename" method="post" action="${escapeHtml(internalUrl('bookmarks'))}">
+          <input type="hidden" name="renameFolder" value="${escapeHtml(folder.id)}">
+          <input name="name" type="text" value="${escapeHtml(
+            folder.name,
+          )}" maxlength="${FOLDER_NAME_LIMIT}" aria-label="Rename folder ${escapeHtml(
+            folder.name,
+          )}" spellcheck="false" required>
+          <button type="submit">Rename</button>
+        </form>
+        <form class="act" method="post" action="${escapeHtml(internalUrl('bookmarks'))}">
+          <input type="hidden" name="removeFolder" value="${escapeHtml(folder.id)}">
+          <button type="submit" class="folder-remove" title="Delete this folder. The pages in it are kept.">Delete folder</button>
+        </form>`
+      : '';
+    return `<section class="group" data-group>
+      <div class="group-head">
+        <h2>${escapeHtml(heading)}<span class="count">${list.length}</span></h2>
+        ${controls}
+      </div>
+      ${
+        list.length
+          ? `<ul>${list.map(rowFor).join('')}</ul>`
+          : '<p class="empty">Nothing in this folder yet. A bookmark moves here from its other group.</p>'
+      }
+    </section>`;
+  };
+
+  const inSelected = (bookmark) =>
+    selected === ''
+      ? true
+      : selected === 'none'
+        ? !bookmark.folderId
+        : bookmark.folderId === selected;
+  const shown = bookmarks.filter(inSelected);
+
+  // All: the folders in the order they were made, then the pages that belong to
+  // none. A folder that holds nothing is left to its chip, which is where its
+  // rename and delete controls are.
+  const sections = [];
+  if (selected === '') {
+    for (const folder of folders) {
+      const list = shown.filter((bookmark) => bookmark.folderId === folder.id);
+      if (list.length) sections.push(sectionFor(folder.name, list, folder));
+    }
+    const loose = shown.filter((bookmark) => !bookmark.folderId);
+    if (loose.length) sections.push(sectionFor('No folder', loose, null));
+  } else if (current) {
+    sections.push(
+      sectionFor(
+        current.name,
+        shown.filter((bookmark) => bookmark.folderId === current.id),
+        current,
+      ),
+    );
+  } else {
+    sections.push(sectionFor('No folder', shown, null));
+  }
+
+  const folderWord = `folder${folders.length === 1 ? '' : 's'}`;
   const body = `
     <h1>Bookmarks</h1>
-    <p class="sub">${total} saved on this machine. Nothing leaves this device.</p>
+    <p class="sub">${total} saved on this machine${
+      folders.length ? `, in ${folders.length} ${folderWord}` : ''
+    }. Nothing leaves this device.</p>
     ${notice}
     <div class="pick">
+      <form class="act new-folder" method="post" action="${escapeHtml(internalUrl('bookmarks'))}">
+        <input name="newFolder" type="text" maxlength="${FOLDER_NAME_LIMIT}" placeholder="New folder" aria-label="New folder name" spellcheck="false" required>
+        <button type="submit" class="action">Create folder</button>
+      </form>
       ${actionForm('bookmarks', { import: '1' }, 'Import from another browser…')}
-      <span class="pick-hint">Takes the <code>bookmarks.html</code> that Chrome, Firefox, Edge and Safari export.</span>
+      <span class="pick-hint">Imports the <code>bookmarks.html</code> Chrome, Firefox, Edge and Safari export; imported pages arrive ungrouped.</span>
     </div>
+    <div class="folder-chips">${chips}</div>
     <form class="search" method="get" action="${escapeHtml(internalUrl('bookmarks'))}">
+      ${selected ? `<input type="hidden" name="folder" value="${escapeHtml(selected)}">` : ''}
       <input id="q" name="q" type="search" placeholder="Filter bookmarks" value="${escapeHtml(query)}" aria-label="Filter bookmarks">
     </form>
     ${
-      rows
-        ? `<ul>${rows}</ul>`
-        : `<p class="empty" id="empty">No bookmarks yet. Press <kbd>Ctrl</kbd>+<kbd>D</kbd> on a page to save it.</p>`
+      total === 0
+        ? `<p class="empty" id="empty">No bookmarks yet. Press <kbd>Ctrl</kbd>+<kbd>D</kbd> on a page to save it, and name a folder while you are there.</p>`
+        : sections.join('')
     }
-    <p class="footnote"><span id="shown">${bookmarks.length}</span> shown. Press <kbd>Ctrl</kbd>+<kbd>D</kbd> to bookmark the current page.</p>`;
+    <p class="footnote"><span id="shown">${shown.length}</span> shown. Press <kbd>Ctrl</kbd>+<kbd>D</kbd> to save the page you are on.</p>`;
 
   return layout({
     title: `${brand.name} — Bookmarks`,
@@ -3073,13 +3261,53 @@ function registerInternalPages(
           );
         }
 
+        // The list the reader was looking at, so an action that moves or removes
+        // one row does not also throw away their filter.
+        const keptQuery = (form.get('q') ?? '').trim();
+        const keptFolder = (form.get('keep') ?? '').trim();
+        const back = {
+          ...(keptQuery ? { q: keptQuery } : {}),
+          ...(keptFolder ? { folder: keptFolder } : {}),
+        };
+
+        // Folders are made, renamed and deleted here, as POSTs like every other
+        // action: a link cannot group or ungroup anything.
+        const newFolder = (form.get('newFolder') ?? '').trim();
+        if (newFolder) {
+          const folder = store.addFolder(newFolder);
+          bookmarksChanged();
+          if (!folder) return redirect(internalUrl('bookmarks', { folderError: '1' }));
+          return redirect(internalUrl('bookmarks', { folder: folder.id }));
+        }
+
+        const renameFolder = form.get('renameFolder');
+        if (renameFolder) {
+          store.renameFolder(renameFolder, form.get('name') ?? '');
+          bookmarksChanged();
+          return redirect(internalUrl('bookmarks', { folder: renameFolder }));
+        }
+
+        const removeFolder = form.get('removeFolder');
+        if (removeFolder) {
+          // The pages it held are kept: they come back in the ungrouped list.
+          store.removeFolder(removeFolder);
+          bookmarksChanged();
+          return redirect(internalUrl('bookmarks'));
+        }
+
+        const move = form.get('move');
+        if (move) {
+          store.updateBookmark(move, { folderId: form.get('folder') ?? '' });
+          bookmarksChanged();
+          return redirect(internalUrl('bookmarks', back));
+        }
+
         const remove = form.get('remove');
         if (remove) {
           store.removeBookmark(remove);
           bookmarksChanged();
           // Keep the filter the user was reading, so the list comes back as it was.
-          const query = (form.get('q') ?? '').trim();
-          return redirect(internalUrl('bookmarks', query ? { q: query } : {}));
+          return redirect(internalUrl('bookmarks', back));
         }
         const nonce = newNonce();
         return htmlResponse(bookmarksPage({ store, params, nonce, accent, favicons }), nonce);

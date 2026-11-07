@@ -786,15 +786,70 @@ async function createBrowserWindow({
     return id;
   };
 
-  const toggleBookmark = () => {
+  /** The address the bookmark editor is open for, so a save lands on that page. */
+  let bookmarkEditorUrl = '';
+
+  /**
+   * Ask for the bookmark's name and folder before it is saved. Choosing a group
+   * is part of saving, not a trip to the bookmarks page afterwards, and the same
+   * panel edits an existing bookmark instead of silently removing it.
+   */
+  const editBookmark = () => {
     const url = tabs.contents?.getURL() ?? '';
     if (!isWebUrl(url)) {
       tabs.notify('Only web pages can be bookmarked');
       return;
     }
-    const result = store.toggleBookmark({ url, title: tabs.active?.title ?? '' });
+    const existing = store.bookmarkFor(url);
+    bookmarkEditorUrl = url;
+    // The row is drawn by the chrome, so that view takes focus: the name it
+    // selects on opening has to be the field the next keystroke lands in.
+    win.focus();
+    chrome.focus();
+    send('chrome:bookmark-editor', {
+      url,
+      title: existing?.title ?? (tabs.active?.title || hostFromUrl(url)),
+      folderId: existing?.folderId ?? '',
+      bookmarked: Boolean(existing),
+      folders: store.listFolders().map((folder) => ({ id: folder.id, name: folder.name })),
+    });
+  };
+
+  /**
+   * Save what the editor holds. A name typed into the folder field is made first,
+   * so "new folder" and "save" are one action rather than two dialogs.
+   */
+  const saveBookmark = (payload) => {
+    if (!isWebUrl(bookmarkEditorUrl)) return;
+    let folderId = String(payload?.folderId ?? '');
+    const newFolder = String(payload?.newFolder ?? '').trim();
+    if (newFolder) {
+      const folder = store.addFolder(newFolder);
+      if (folder) folderId = folder.id;
+    }
+    const title = String(payload?.title ?? '');
+    const existing = store.bookmarkFor(bookmarkEditorUrl);
+    const saved = existing
+      ? store.updateBookmark(existing.id, { title, folderId })
+      : store.addBookmark({ url: bookmarkEditorUrl, title, folderId });
+    if (!saved) {
+      tabs.notify('Only web pages can be bookmarked');
+      return;
+    }
     broadcastBookmarks();
-    tabs.notify(result.bookmarked ? 'Bookmarked' : 'Bookmark removed');
+    sendState(tabs.state());
+    const folder = store.listFolders().find((entry) => entry.id === saved.folderId);
+    tabs.notify(folder ? `Saved in ${folder.name}` : 'Bookmarked');
+  };
+
+  const removeBookmarkedPage = () => {
+    if (!isWebUrl(bookmarkEditorUrl)) return;
+    const existing = store.bookmarkFor(bookmarkEditorUrl);
+    if (!existing) return;
+    store.removeBookmark(existing.id);
+    broadcastBookmarks();
+    sendState(tabs.state());
+    tabs.notify('Bookmark removed');
   };
 
   /** Ask before handing an add-on installation privileges inside the browser. */
@@ -1126,7 +1181,7 @@ async function createBrowserWindow({
     fullscreen: () => {
       if (!win.isDestroyed()) win.setFullScreen(!win.isFullScreen());
     },
-    bookmark: toggleBookmark,
+    bookmark: editBookmark,
     history: () => openInternal('history'),
     // The clearing itself is a form on the settings page, so this only takes the
     // user to the right card; no keystroke can wipe cookies on its own.
@@ -1596,7 +1651,13 @@ async function createBrowserWindow({
         tabs.contents?.focus();
         break;
       case 'bookmark':
-        toggleBookmark();
+        editBookmark();
+        break;
+      case 'save-bookmark':
+        saveBookmark(payload);
+        break;
+      case 'remove-bookmark':
+        removeBookmarkedPage();
         break;
       case 'open-bookmark': {
         // The bar sends the address it drew; it is still checked here, because
@@ -1608,7 +1669,7 @@ async function createBrowserWindow({
         break;
       }
       case 'open-bookmarks':
-        openInternal('bookmarks');
+        openInternal('bookmarks', payload.folder ? { folder: String(payload.folder) } : undefined);
         break;
       case 'open-history':
         openInternal('history');
@@ -1999,7 +2060,10 @@ async function createBrowserWindow({
     sendState(tabs.state());
     send('chrome:downloads', listDownloads({ isPrivate }));
     send('chrome:closed-tabs', closedPayload({ isPrivate }));
-    send('chrome:bookmarks', store.listBookmarks());
+    send('chrome:bookmarks', {
+      bookmarks: store.listBookmarks(),
+      folders: store.listFolders(),
+    });
     // A reloaded chrome draws its bar hidden again, so an offer it was already
     // given is re-sent rather than asked for a second time.
     if (defaultPromptShown) send('chrome:default-prompt', { name: brand.name });
@@ -2149,7 +2213,10 @@ function broadcast(channel, payload) {
 
 /** Ask every window's chrome to redraw the bookmarks bar. */
 function broadcastBookmarks() {
-  broadcast('chrome:bookmarks', getStore().listBookmarks());
+  broadcast('chrome:bookmarks', {
+    bookmarks: getStore().listBookmarks(),
+    folders: getStore().listFolders(),
+  });
 }
 
 function windowCount() {

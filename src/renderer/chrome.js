@@ -73,6 +73,15 @@ const authForm = document.getElementById('auth-form');
 const authUser = document.getElementById('auth-user');
 const authPass = document.getElementById('auth-pass');
 const authCancel = document.getElementById('auth-cancel');
+const bookmarkbar = document.getElementById('bookmarkbar');
+const bookmarkTitle = document.getElementById('bookmark-title');
+const bookmarkHost = document.getElementById('bookmark-host');
+const bookmarkForm = document.getElementById('bookmark-form');
+const bookmarkName = document.getElementById('bookmark-name');
+const bookmarkFolder = document.getElementById('bookmark-folder');
+const bookmarkNewFolder = document.getElementById('bookmark-new-folder');
+const bookmarkRemove = document.getElementById('bookmark-remove');
+const bookmarkCancel = document.getElementById('bookmark-cancel');
 
 const isPrivate = new URLSearchParams(window.location.search).get('private') === '1';
 
@@ -88,6 +97,7 @@ let findOpen = false;
 let downloads = [];
 let closedTabs = [];
 let bookmarks = [];
+let bookmarkFolders = [];
 let bookmarksBarEnabled = false;
 let bookmarksSignature = '';
 
@@ -143,21 +153,37 @@ function element(tag, className, text) {
 // ---------- bookmarks bar ----------
 
 /**
- * The optional row of bookmarks under the toolbar. It is rebuilt only when the
- * list itself changes, so a page load does not touch it, and it disappears
- * rather than sitting there empty when there is nothing to show.
+ * The optional row under the toolbar. A folder is one chip that opens its own
+ * pages, and the bookmarks in no folder sit beside it: a grouped bar stays a row
+ * of names instead of a copy of every bookmark in every group.
+ *
+ * It is rebuilt only when the list itself changes, so a page load does not touch
+ * it, and it disappears rather than sitting there empty when there is nothing to
+ * show.
  */
 function renderBookmarksBar() {
-  const show = bookmarksBarEnabled && bookmarks.length > 0;
+  const loose = bookmarks.filter((bookmark) => !bookmark.folderId);
+  const show = bookmarksBarEnabled && (loose.length > 0 || bookmarkFolders.length > 0);
   bookmarksBar.hidden = !show;
   if (!show) return;
 
-  const signature = bookmarks.map((b) => `${b.id}\u0000${b.title}\u0000${b.url}`).join('\u0001');
+  const signature = [
+    ...bookmarkFolders.map((folder) => `f\u0000${folder.id}\u0000${folder.name}`),
+    ...loose.map((b) => `b\u0000${b.id}\u0000${b.title}\u0000${b.url}`),
+  ].join('\u0001');
   if (signature === bookmarksSignature) return;
   bookmarksSignature = signature;
   bookmarksBar.replaceChildren();
 
-  for (const bookmark of bookmarks) {
+  for (const folder of bookmarkFolders) {
+    const chip = element('button', 'bookmark-chip folder-chip', folder.name);
+    chip.type = 'button';
+    chip.title = `Open the ${folder.name} folder`;
+    chip.addEventListener('click', () => api.openBookmarks(folder.id));
+    bookmarksBar.append(chip);
+  }
+
+  for (const bookmark of loose) {
     const label = bookmark.title || bookmark.url;
     const chip = element('button', 'bookmark-chip', label);
     chip.type = 'button';
@@ -632,7 +658,9 @@ function renderToolbar() {
   bookmarkButton.disabled = !active?.canBookmark;
   bookmarkButton.classList.toggle('on', Boolean(active?.bookmarked));
   bookmarkButton.setAttribute('aria-pressed', active?.bookmarked ? 'true' : 'false');
-  bookmarkButton.title = active?.bookmarked ? 'Remove bookmark (Ctrl+D)' : 'Bookmark this page (Ctrl+D)';
+  bookmarkButton.title = active?.bookmarked
+    ? 'Edit bookmark (Ctrl+D)'
+    : 'Bookmark this page (Ctrl+D)';
 
   // Zoom is per site and remembered, so the chip doubles as the way to undo it.
   const zoom = Number(active?.zoom ?? 1);
@@ -1331,6 +1359,119 @@ api.onAuth((prompt) => {
   renderAuth();
 });
 
+// ---------- bookmark editor ----------
+
+/** The payload the editor was opened with: the page it describes, and its groups. */
+let bookmarkDraft = null;
+/** The folder value that means "the reader is typing a new folder name". */
+const NEW_FOLDER = '__new';
+
+function closeBookmarkEditor() {
+  bookmarkDraft = null;
+  bookmarkbar.hidden = true;
+}
+
+function optionFor(value, label) {
+  const option = document.createElement('option');
+  option.value = value;
+  option.textContent = label;
+  return option;
+}
+
+function renderBookmarkEditor() {
+  if (!bookmarkDraft) {
+    bookmarkbar.hidden = true;
+    return;
+  }
+
+  bookmarkTitle.textContent = bookmarkDraft.bookmarked ? 'Edit bookmark' : 'Bookmark this page';
+  bookmarkHost.textContent = ` ${closedHost(bookmarkDraft.url)}`;
+  bookmarkName.value = bookmarkDraft.title;
+  // No folder, the folders that exist, and the one answer that asks for a name.
+  bookmarkFolder.replaceChildren(
+    optionFor('', 'No folder'),
+    ...bookmarkDraft.folders.map((folder) => optionFor(folder.id, folder.name)),
+    optionFor(NEW_FOLDER, 'New folder…'),
+  );
+  bookmarkFolder.value = bookmarkDraft.folderId || '';
+  bookmarkNewFolder.hidden = true;
+  bookmarkNewFolder.value = '';
+  bookmarkRemove.hidden = !bookmarkDraft.bookmarked;
+  bookmarkbar.hidden = false;
+  // The name is what the reader is most likely to change, and Enter saves.
+  bookmarkName.focus();
+  bookmarkName.select();
+}
+
+api.onBookmarkEditor((payload) => {
+  const valid =
+    payload &&
+    typeof payload.url === 'string' &&
+    typeof payload.title === 'string' &&
+    Array.isArray(payload.folders) &&
+    payload.url.startsWith('http');
+  if (!valid) {
+    closeBookmarkEditor();
+    return;
+  }
+  bookmarkDraft = {
+    url: payload.url,
+    title: payload.title,
+    folderId: typeof payload.folderId === 'string' ? payload.folderId : '',
+    bookmarked: payload.bookmarked === true,
+    folders: payload.folders.filter(
+      (folder) => folder && typeof folder.id === 'string' && typeof folder.name === 'string',
+    ),
+  };
+  renderBookmarkEditor();
+});
+
+bookmarkFolder.addEventListener('change', () => {
+  const wantsNew = bookmarkFolder.value === NEW_FOLDER;
+  bookmarkNewFolder.hidden = !wantsNew;
+  if (wantsNew) bookmarkNewFolder.focus();
+  else bookmarkNewFolder.value = '';
+});
+
+bookmarkForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  if (!bookmarkDraft) return;
+  const wantsNew = bookmarkFolder.value === NEW_FOLDER;
+  // "New folder…" with nothing typed yet asks for the name instead of saving a
+  // page into a folder that does not exist.
+  if (wantsNew && !bookmarkNewFolder.value.trim()) {
+    bookmarkNewFolder.focus();
+    return;
+  }
+  api.saveBookmark({
+    title: bookmarkName.value,
+    folderId: wantsNew ? '' : bookmarkFolder.value,
+    newFolder: wantsNew ? bookmarkNewFolder.value : '',
+  });
+  closeBookmarkEditor();
+  api.focusPage();
+});
+
+bookmarkRemove.addEventListener('click', () => {
+  if (!bookmarkDraft?.bookmarked) return;
+  api.removeBookmark();
+  closeBookmarkEditor();
+  api.focusPage();
+});
+
+bookmarkCancel.addEventListener('click', () => {
+  closeBookmarkEditor();
+  api.focusPage();
+});
+
+// Escape leaves the page as it was: nothing has been written until Save.
+bookmarkbar.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape') return;
+  event.preventDefault();
+  closeBookmarkEditor();
+  api.focusPage();
+});
+
 // ---------- render ----------
 
 function render() {
@@ -1372,12 +1513,17 @@ function scheduleRender() {
   renderTimer = setTimeout(run, 50);
 }
 
-api.onBookmarks((list) => {
+api.onBookmarks((payload) => {
+  const list = payload?.bookmarks;
+  const folders = payload?.folders;
   bookmarks = Array.isArray(list)
     ? list.filter(
         (bookmark) =>
           bookmark && typeof bookmark.url === 'string' && typeof bookmark.title === 'string',
       )
+    : [];
+  bookmarkFolders = Array.isArray(folders)
+    ? folders.filter((folder) => folder && typeof folder.id === 'string' && typeof folder.name === 'string')
     : [];
   renderBookmarksBar();
 });
@@ -1386,6 +1532,11 @@ api.onState((next) => {
   state = next ?? { tabs: [], active: null, find: { open: false, matches: 0, active: 0 }, theme: null };
   applyTheme(state.theme);
   if (state.toast) showToast({ kind: 'ok', message: state.toast });
+  // The editor describes one page: once that page is no longer in front, its row
+  // closes rather than saving a name for somewhere the reader has left.
+  if (bookmarkDraft && state.active?.url && state.active.url !== bookmarkDraft.url) {
+    closeBookmarkEditor();
+  }
   scheduleRender();
 });
 

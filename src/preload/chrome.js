@@ -45,6 +45,13 @@ contextBridge.exposeInMainWorld('flint', {
   zoomOut: () => send('zoom-out'),
   zoomReset: () => send('zoom-reset'),
   bookmark: () => send('bookmark'),
+  saveBookmark: (payload = {}) =>
+    send('save-bookmark', {
+      title: String(payload.title ?? ''),
+      folderId: String(payload.folderId ?? ''),
+      newFolder: String(payload.newFolder ?? ''),
+    }),
+  removeBookmark: () => send('remove-bookmark'),
   openBookmark: (url, options = {}) =>
     send('open-bookmark', {
       url: String(url ?? ''),
@@ -58,7 +65,7 @@ contextBridge.exposeInMainWorld('flint', {
   toggleMenu: () => send('toggle-menu'),
   setDefaultBrowser: () => send('set-default-browser'),
   dismissDefaultPrompt: () => send('default-prompt-dismissed'),
-  openBookmarks: () => send('open-bookmarks'),
+  openBookmarks: (folder = '') => send('open-bookmarks', { folder: String(folder ?? '') }),
   openHistory: () => send('open-history'),
   siteSettings: () => send('site-settings'),
   resumeBlocking: () => send('resume-blocking'),
@@ -94,6 +101,7 @@ contextBridge.exposeInMainWorld('flint', {
   reopenClosed: (id) => send('reopen-closed', { id: String(id ?? '') }),
   onState: (callback) => subscribe('chrome:state', callback),
   onBookmarks: (callback) => subscribe('chrome:bookmarks', callback),
+  onBookmarkEditor: (callback) => subscribe('chrome:bookmark-editor', callback),
   onFavicon: (callback) => subscribe('chrome:favicon', callback),
   onDownloads: (callback) => subscribe('chrome:downloads', callback),
   onClosedTabs: (callback) => subscribe('chrome:closed-tabs', callback),

@@ -23,6 +23,8 @@ const { isSettingName, normalizeSettings } = require('./settings');
 
 const MAX_HISTORY = 3000;
 const MAX_BOOKMARKS = 2000;
+const MAX_FOLDERS = 60;
+const FOLDER_NAME_LIMIT = 24;
 const MAX_SITES = 500;
 const MAX_DOWNLOADS = 40;
 const MAX_CLOSED_TABS = 25;
@@ -206,6 +208,44 @@ function normalizeClosedTab(tab) {
   };
 }
 
+/**
+ * A folder name as the UI draws it: one line, no control characters, bounded.
+ * The same rule a hand-edited profile and a typed name both go through.
+ */
+function cleanFolderName(value) {
+  return String(value ?? '')
+    .replace(/[\u0000-\u001f\u007f]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, FOLDER_NAME_LIMIT);
+}
+
+/** One bookmark folder, or null when it has no name to show. */
+function normalizeFolder(folder) {
+  if (!folder || typeof folder !== 'object') return null;
+  const name = cleanFolderName(folder.name);
+  if (!name) return null;
+  return {
+    id:
+      typeof folder.id === 'string' && folder.id
+        ? folder.id.slice(0, 40)
+        : `f-${crypto.randomUUID().slice(0, 8)}`,
+    name,
+    createdAt: Number(folder.createdAt) || Date.now(),
+  };
+}
+
+/** A bookmark's name as the UI draws it: one line, bounded, never empty. */
+function cleanBookmarkTitle(value, url) {
+  return (
+    String(value ?? '')
+      .replace(/[\u0000-\u001f\u007f]/g, ' ')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 300) || hostFromUrl(url)
+  );
+}
+
 /** One bookmark, or null when the entry cannot be listed or opened safely. */
 function normalizeBookmark(bookmark) {
   if (!bookmark || typeof bookmark !== 'object') return null;
@@ -222,6 +262,9 @@ function normalizeBookmark(bookmark) {
       typeof bookmark.title === 'string'
         ? bookmark.title.slice(0, 300)
         : hostFromUrl(bookmark.url),
+    // An empty folder is the ungrouped list; an id naming a folder that is no
+    // longer in the profile is treated the same way, below.
+    folderId: typeof bookmark.folderId === 'string' ? bookmark.folderId.slice(0, 40) : '',
     addedAt: Number(bookmark.addedAt) || Date.now(),
   };
 }
@@ -366,10 +409,24 @@ class Store {
 
   #read() {
     const parsed = this.#readJson(this.file) ?? {};
+    const folders = Array.isArray(parsed.folders)
+      ? parsed.folders.map(normalizeFolder).filter(Boolean).slice(0, MAX_FOLDERS)
+      : [];
+    // A bookmark whose folder is gone (a hand-edited file, or a folder removed
+    // while the write was interrupted) belongs to the ungrouped list rather than
+    // to no list at all.
+    const folderIds = new Set(folders.map((folder) => folder.id));
     const data = {
       version: 1,
+      folders,
       bookmarks: Array.isArray(parsed.bookmarks)
-        ? parsed.bookmarks.map(normalizeBookmark).filter(Boolean).slice(0, MAX_BOOKMARKS)
+        ? parsed.bookmarks
+            .map(normalizeBookmark)
+            .filter(Boolean)
+            .slice(0, MAX_BOOKMARKS)
+            .map((bookmark) =>
+              folderIds.has(bookmark.folderId) ? bookmark : { ...bookmark, folderId: '' },
+            )
         : [],
       sites: normalizeSites(parsed.sites),
       settings: parsed.settings && typeof parsed.settings === 'object' ? parsed.settings : {},
@@ -611,25 +668,49 @@ class Store {
     return this.data.bookmarks.some((bookmark) => bookmark.url === url);
   }
 
-  toggleBookmark({ url, title = '' }) {
-    if (!isWebUrl(url)) return { bookmarked: this.isBookmarked(url) };
+  /** The kept page at this address, or null when it is not bookmarked. */
+  bookmarkFor(url) {
+    return this.data.bookmarks.find((bookmark) => bookmark.url === url) ?? null;
+  }
 
-    const index = this.data.bookmarks.findIndex((bookmark) => bookmark.url === url);
-    if (index !== -1) {
-      this.data.bookmarks.splice(index, 1);
-      this.scheduleSave();
-      return { bookmarked: false };
-    }
+  /** A folder id that exists, or '' for the ungrouped list. */
+  #folderOrNone(folderId) {
+    const id = String(folderId ?? '');
+    return id && this.data.folders.some((folder) => folder.id === id) ? id : '';
+  }
 
-    this.data.bookmarks.unshift({
+  /**
+   * Save a page, into a folder or into the ungrouped list. Returns the new
+   * bookmark, or null for an address a tab may not open — the same rule the tab
+   * strip applies, so nothing here can keep a page that cannot be opened again.
+   */
+  addBookmark({ url, title = '', folderId = '' }) {
+    if (!isWebUrl(url)) return null;
+    const bookmark = {
       id: crypto.randomUUID().slice(0, 8),
       url,
-      title: title || hostFromUrl(url),
+      title: cleanBookmarkTitle(title, url),
+      folderId: this.#folderOrNone(folderId),
       addedAt: Date.now(),
-    });
+    };
+    this.data.bookmarks.unshift(bookmark);
     if (this.data.bookmarks.length > MAX_BOOKMARKS) this.data.bookmarks.length = MAX_BOOKMARKS;
     this.scheduleSave();
-    return { bookmarked: true };
+    return bookmark;
+  }
+
+  /**
+   * Change a kept page's name, its folder, or both. A folder that no longer
+   * exists means the ungrouped list, so a stale id cannot strand a bookmark in a
+   * group the page cannot draw.
+   */
+  updateBookmark(id, { title, folderId } = {}) {
+    const bookmark = this.data.bookmarks.find((entry) => entry.id === id);
+    if (!bookmark) return null;
+    if (title !== undefined) bookmark.title = cleanBookmarkTitle(title, bookmark.url);
+    if (folderId !== undefined) bookmark.folderId = this.#folderOrNone(folderId);
+    this.scheduleSave();
+    return bookmark;
   }
 
   listBookmarks(query = '') {
@@ -645,6 +726,60 @@ class Store {
   removeBookmark(id) {
     this.data.bookmarks = this.data.bookmarks.filter((bookmark) => bookmark.id !== id);
     this.scheduleSave();
+  }
+
+  // ---------- bookmark folders ----------
+
+  /**
+   * The folders, in the order they were made. A bookmark with no folder is not
+   * in any of them, and the page lists those on their own.
+   */
+  listFolders() {
+    return this.data.folders;
+  }
+
+  /**
+   * A new folder, or the one already carrying that name. Typing a name that
+   * exists groups into it rather than failing: someone sorting twenty bookmarks
+   * means the same group when they type the same word again.
+   */
+  addFolder(name) {
+    const clean = cleanFolderName(name);
+    if (!clean) return null;
+    const existing = this.data.folders.find(
+      (folder) => folder.name.toLowerCase() === clean.toLowerCase(),
+    );
+    if (existing) return existing;
+    if (this.data.folders.length >= MAX_FOLDERS) return null;
+    const folder = {
+      id: `f-${crypto.randomUUID().slice(0, 8)}`,
+      name: clean,
+      createdAt: Date.now(),
+    };
+    this.data.folders.push(folder);
+    this.scheduleSave();
+    return folder;
+  }
+
+  renameFolder(id, name) {
+    const folder = this.data.folders.find((entry) => entry.id === id);
+    const clean = cleanFolderName(name);
+    if (!folder || !clean) return false;
+    folder.name = clean;
+    this.scheduleSave();
+    return true;
+  }
+
+  /** Removing a folder keeps its bookmarks: they move to the ungrouped list. */
+  removeFolder(id) {
+    const index = this.data.folders.findIndex((folder) => folder.id === id);
+    if (index === -1) return false;
+    this.data.folders.splice(index, 1);
+    for (const bookmark of this.data.bookmarks) {
+      if (bookmark.folderId === id) bookmark.folderId = '';
+    }
+    this.scheduleSave();
+    return true;
   }
 
   /**
@@ -677,6 +812,9 @@ class Store {
         id: crypto.randomUUID().slice(0, 8),
         url,
         title: String(entry.title ?? '').slice(0, 300) || hostFromUrl(url),
+        // An import has no folders of its own yet: the pages arrive ungrouped
+        // and are grouped afterwards, which is the one place they can be sorted.
+        folderId: '',
         addedAt: Date.now(),
       });
     }
@@ -963,12 +1101,16 @@ class Store {
 
 module.exports = {
   Store,
+  FOLDER_NAME_LIMIT,
+  MAX_FOLDERS,
+  cleanFolderName,
   foldVisit,
   historyFileFor,
   journalFileFor,
   normalizeBookmark,
   normalizeClosedTab,
   normalizeDownload,
+  normalizeFolder,
   normalizeHistoryEntry,
   normalizeSession,
   normalizeSetup,
