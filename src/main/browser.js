@@ -1817,6 +1817,31 @@ async function createBrowserWindow({
         }
         break;
       }
+      case 'retry-download': {
+        const record = downloadRecords.get(String(payload.id ?? ''));
+        if (
+          !record ||
+          (record.state !== 'cancelled' && record.state !== 'failed') ||
+          !record.url ||
+          Boolean(record.private) !== isPrivate
+        ) {
+          break;
+        }
+        const wc = sessionPage();
+        if (!wc) {
+          tabs.notify('That download needs an open page to start again');
+          break;
+        }
+        try {
+          // The stopped row is replaced by the new attempt, which goes through
+          // the same name rule and byte check as the first one did.
+          forgetDownload(record.id);
+          wc.downloadURL(record.url);
+        } catch {
+          tabs.notify('That download could not be started again');
+        }
+        break;
+      }
       case 'cancel-download': {
         const item = downloadItems.get(String(payload.id ?? ''));
         if (!item) {
@@ -2413,6 +2438,9 @@ function setupDownloads(
       id: `d${++downloadSeq}`,
       name,
       host: hostFromUrl(url),
+      // Kept for this session only (persistDownloads drops it), so a stopped
+      // download can be started again from its row.
+      url: isWebUrl(url) ? url : '',
       state: 'progress',
       received: 0,
       total: item.getTotalBytes(),

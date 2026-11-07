@@ -1606,6 +1606,10 @@ button:focus-visible {
   color: var(--accent);
 }
 
+.dl-retry {
+  color: var(--accent);
+}
+
 .dl-why {
   color: var(--faint);
 }

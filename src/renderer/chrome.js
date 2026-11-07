@@ -954,6 +954,15 @@ function downloadRow(record) {
     resume.addEventListener('click', () => api.resumeDownload(record.id));
     actions.append(resume);
   }
+  if ((record.state === 'cancelled' || record.state === 'failed') && record.url) {
+    // Only a download from this session has an address to ask for again; a row
+    // restored after a restart is history.
+    const retry = element('button', 'link dl-retry', 'Retry');
+    retry.type = 'button';
+    retry.title = 'Download this file again';
+    retry.addEventListener('click', () => api.retryDownload(record.id));
+    actions.append(retry);
+  }
   if (record.state === 'progress' || record.state === 'paused') {
     const cancel = element('button', 'link dl-cancel', 'Cancel');
     cancel.type = 'button';
@@ -994,6 +1003,18 @@ function downloadRow(record) {
   return row;
 }
 
+/** What to say about the downloads in the toolbar, with the time left if known. */
+function downloadSummary() {
+  const running = downloads.filter((record) => record.state === 'progress');
+  if (running.length === 0) return '';
+  if (running.length > 1) return `${running.length} files`;
+  const record = running[0];
+  const speed = Number(record.speed) || 0;
+  const left = formatRemaining((Number(record.total) - Number(record.received)) / speed);
+  if (!left) return String(record.name ?? '');
+  return `${record.name} — ${left}`;
+}
+
 function renderDownloadsButton() {
   // A paused download is not moving, so it stops the dot: the dot says
   // "something is arriving", which a pause has made untrue.
@@ -1002,7 +1023,10 @@ function renderDownloadsButton() {
     state.theme?.showDownloadsButton === false || (downloads.length === 0 && !downloadsOpen);
   downloadsButton.classList.toggle('busy', busy);
   downloadsDot.hidden = !busy;
-  downloadsButton.title = busy ? 'Downloading… (Ctrl+J)' : 'Downloads (Ctrl+J)';
+  const summary = busy ? downloadSummary() : '';
+  downloadsButton.title = busy
+    ? `${summary ? `Downloading ${summary}` : 'Downloading…'} (Ctrl+J)`
+    : 'Downloads (Ctrl+J)';
   downloadsButton.setAttribute('aria-expanded', String(downloadsOpen));
 }
 
