@@ -1120,6 +1120,50 @@ class TabManager {
     if (this.active) this.#layout(this.active);
   }
 
+  /**
+   * The strip as restorable records, for a window that is closing.
+   *
+   * Taken while the views still exist, so every tab keeps its own trail and its
+   * place in the strip. Scroll and form state are not captured: the window is
+   * already on its way out and no renderer is going to answer in time, which is
+   * a fair trade for bringing the whole set back.
+   */
+  snapshotWindow() {
+    const activeAt = this.tabs.findIndex((tab) => tab.id === this.activeId);
+    const taken = [];
+    this.tabs.forEach((tab, place) => {
+      const wc = tab.view?.webContents ?? null;
+      const alive = Boolean(wc) && !wc.isDestroyed();
+      // A tab whose page has not committed yet has no address to ask for, so it
+      // comes back as the new tab page it was showing rather than vanishing.
+      const url = (alive ? wc.getURL() : tab.asleep?.url ?? '') || defaultUrl();
+      if (!canLoadInTab(url)) return;
+      const trail =
+        tab.asleep?.trail ??
+        (alive
+          ? {
+              entries: wc.navigationHistory.getAllEntries(),
+              index: Math.max(0, wc.navigationHistory.getActiveIndex()),
+            }
+          : null);
+      taken.push({
+        place,
+        url,
+        title: tab.title ?? '',
+        pinned: tab.pinned === true,
+        trail: trail?.entries?.length ? trail : null,
+      });
+    });
+    const activeIndex = Math.max(
+      0,
+      taken.findIndex((entry) => entry.place === activeAt),
+    );
+    return {
+      tabs: taken.map(({ place, ...entry }) => entry),
+      activeIndex,
+    };
+  }
+
   destroy() {
     clearTimeout(this.toastTimer);
     clearTimeout(this.emitTimer);

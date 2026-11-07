@@ -378,10 +378,14 @@ so it can be read and tested in one place.
   registered `http`/`https` handlers on macOS and Windows — and the answer is
   reported honestly: where the system keeps the choice for itself (Windows,
   usually) the browser says to pick Flint there instead of claiming success.
-- **Recently closed tabs**: a toolbar button (and a section on the history page)
-  that reopens a tab with its back/forward trail, scroll position and filled-in
-  form fields. The list is kept in the profile, so `Ctrl+Shift+T` still works
-  after a restart; a private window keeps its own list and never writes it.
+- **Recently closed tabs and windows**: a toolbar button (and a section on the
+  history page) that reopens a tab with its back/forward trail, scroll position
+  and filled-in form fields. Closing a window with more than one tab in it is one
+  entry, not a pile: `Ctrl+Shift+T` opens the window again with those tabs in the
+  order they were in, and the active one selected. The list of tabs is kept in
+  the profile, so `Ctrl+Shift+T` still works after a restart; a closed window's
+  tabs are kept for the session that can reopen them, and a private window keeps
+  its own list and never writes it.
 - **Sleeping tabs** that give their memory back: a background tab idle past the
   configured time — or the longest-idle ones when the machine is short of memory —
   is released and rebuilt on click with its scroll position, form values and
@@ -463,7 +467,7 @@ so it can be read and tested in one place.
   file — plus pause and resume, a way to cancel one still running, a way to start
   a cancelled or failed one again, and the ones that were refused, naming the
   file, the host and the reason. While something is arriving, the toolbar button
-  says which file and how long is left. A refused installer can be kept from
+  and a new tab page say which file and how long is left. A refused installer can be kept from
   that row: **Download anyway** asks for the same address once, and the file is
   still checked for what it really is when it lands, so a renamed executable is
   deleted even then. Finished downloads are kept in the profile, so the list is
@@ -638,7 +642,7 @@ npm run bench     # Electron startup and memory baseline (needs Xvfb)
 npm test          # 291 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 443 checks against the real browser (needs Xvfb/Linux)
+npm run test:e2e  # 448 checks against the real browser (needs Xvfb/Linux)
 ```
 
 `npm run bench:network` is a network-dependent public-page profile, not part of
@@ -757,7 +761,8 @@ when switched on, the note surviving a POST and reload, the news refresh button
 bypassing the cache, the preset feed picker changing the stored feed,
 `Ctrl+Shift+E` opening a tab list that filters by address and opens the chosen
 tab, a closed tab reopening on `Ctrl+Shift+T` with its back/forward trail,
-scroll position and form values, the
+scroll position and form values, a window closed with two tabs in it listed as
+one entry and restored by `Ctrl+Shift+T` with both tabs, the
 toolbar's recently closed panel reopening a tab by click, that list surviving a
 browser restart but not carrying tabs closed in a private window, the optional
 bookmarks bar appearing with the kept pages and listing them, a bookmark opening
@@ -798,7 +803,8 @@ kept from its row running with the same pause and cancel controls as any other
 download, a running download showing its percentage, its rate and the time left
 before being paused and
 resumed to a complete file, cancelled with its partial file removed and started
-again from the same row, the toolbar button saying what is arriving and how long
+again from the same row, an interrupted transfer failing with the same way back,
+the toolbar button and the new tab page saying what is arriving and how long
 is left, site icons
 reaching the tab strip and the bookmarks list, a
 plain-http host being requested over https first and reaching the page over http
@@ -983,10 +989,12 @@ corporate networks); `FLINT_DNS_MODE=off` disables it entirely.
   no compatibility shim and no AMO catalogue browsing inside the browser.
 - Zoom is remembered per site rather than per tab, so two tabs on the same host
   share a level.
-- No tab groups or whole-window session restore. Closed tabs can be brought
-  back one at a time (`Ctrl+Shift+T`, the toolbar's *Recently closed* panel, or
-  the history page) with their back/forward trail, scroll position and filled-in
-  form fields. Password fields are never read, and moving within a restored
+- No tab groups. A closed window is restored by `Ctrl+Shift+T`, but the window's
+  tabs come back with their back/forward trails only: the scroll position and
+  form values of a window that is already closing are not captured, so those tabs
+  start at the top. A single closed tab can be brought back one at a time
+  (`Ctrl+Shift+T`, the toolbar's *Recently closed* panel, or the history page)
+  with all three. Password fields are never read, and moving within a restored
   trail re-requests those pages rather than replaying them from cache.
 - The recently closed list keeps the last 25 closed tabs (with normal and
   private entries counted separately), and each restored trail its last 30

@@ -241,11 +241,83 @@ function sendToWindows(channel, payload, { isPrivate = false } = {}) {
   }
 }
 
+/** A byte count the way a person reads it, for the start page's download line. */
+function byteLabel(bytes) {
+  const value = Number(bytes);
+  if (!Number.isFinite(value) || value <= 0) return '';
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${Math.round(value / 1024)} KB`;
+  if (value < 1024 * 1024 * 1024) return `${(value / (1024 * 1024)).toFixed(1)} MB`;
+  return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`;
+}
+
+/** A wait the way a person reads it, for the start page's download line. */
+function waitLabel(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  const whole = Math.round(seconds);
+  if (whole < 60) return `${whole}s left`;
+  if (whole < 3600) {
+    return `${Math.floor(whole / 60)}m ${String(whole % 60).padStart(2, '0')}s left`;
+  }
+  return `${Math.floor(whole / 3600)}h ${String(Math.floor((whole % 3600) / 60)).padStart(2, '0')}m left`;
+}
+
+function downloadLineText(running) {
+  if (running.length === 0) return '';
+  if (running.length > 1) return `${running.length} downloads in progress`;
+  const record = running[0];
+  const total = Number(record.total) || 0;
+  const received = Number(record.received) || 0;
+  const speed = Number(record.speed) || 0;
+  const percent = total > 0 ? `${Math.min(100, Math.round((received / total) * 100))}%` : '';
+  return [
+    `Downloading ${record.name}`,
+    percent,
+    speed > 0 ? `${byteLabel(speed)}/s` : '',
+    speed > 0 ? waitLabel((total - received) / speed) : '',
+  ]
+    .filter(Boolean)
+    .join(' · ');
+}
+
+/**
+ * Keep a new tab page's download line in step with the panel.
+ *
+ * Internal pages have no bridge of their own, so the line is written into the
+ * element the page already carries. Only tabs showing a new tab page are
+ * touched, and only for downloads their own window is allowed to see.
+ */
+function updateStartDownloadLines() {
+  for (const created of openWindows) {
+    if (created.chrome.isDestroyed() || created.window.isDestroyed()) continue;
+    const text = downloadLineText(
+      listDownloads({ isPrivate: created.isPrivate }).filter(
+        (record) => record.state === 'progress',
+      ),
+    );
+    for (const tab of created.tabs.tabs) {
+      const wc = tab.view?.webContents ?? null;
+      if (!wc || wc.isDestroyed()) continue;
+      const url = String(wc.getURL?.() ?? '');
+      if (!url.startsWith(internalUrl('newtab'))) continue;
+      wc.executeJavaScript(
+        `(function (text) {
+          var line = document.getElementById('start-download');
+          if (!line) return;
+          line.textContent = text;
+          line.hidden = !text;
+        })(${JSON.stringify(text)})`,
+      ).catch(() => {});
+    }
+  }
+}
+
 function pushDownloads() {
   for (const created of openWindows) {
     if (created.chrome.isDestroyed()) continue;
     created.chrome.send('chrome:downloads', listDownloads({ isPrivate: created.isPrivate }));
   }
+  updateStartDownloadLines();
 }
 
 /** Progress can update dozens of times a second; the UI needs at most a few. */
@@ -398,7 +470,9 @@ function persistClosedTabs() {
   const budget = { left: MAX_SAVED_STATE_TOTAL };
   getStore().saveClosedTabs(
     closedTabs
-      .filter((tab) => !tab.private)
+      // A whole window is not a tab the store knows how to keep; it lives as
+      // long as the session that could reopen it.
+      .filter((tab) => !tab.private && !tab.window)
       .map((tab) => ({ ...tab, trail: savedTrail(tab.trail, budget) })),
   );
 }
@@ -408,7 +482,14 @@ function closedPayload({ isPrivate = false } = {}) {
   restoreClosedTabs();
   return closedTabs
     .filter((tab) => Boolean(tab.private) === Boolean(isPrivate))
-    .map(({ id, url, title, at }) => ({ id, url, title, at }));
+    .map(({ id, url, title, at, window: group }) => ({
+      id,
+      url,
+      title,
+      at,
+      // How many tabs a window entry brings back; a single tab has none.
+      tabs: group ? group.tabs.length : 0,
+    }));
 }
 
 function pushClosedTabs() {
@@ -437,6 +518,45 @@ function recordClosedTab(entry, { isPrivate = false, windowId = 0 } = {}) {
   pushClosedTabs();
 }
 
+/**
+ * Record a window that closed, so Ctrl+Shift+T can bring the whole thing back.
+ *
+ * A window whose last tab was the only tab is recorded as that tab: there is no
+ * set to restore, and reopening it in the window still on screen is what anyone
+ * would expect from closing the last thing they had open.
+ */
+function recordClosedWindow(snapshot, { windowId = 0, isPrivate = false } = {}) {
+  const entries = snapshot?.tabs ?? [];
+  if (!entries.length) return;
+  if (entries.length === 1) {
+    const [tab] = entries;
+    recordClosedTab(
+      { url: tab.url, title: tab.title, index: 0, trail: tab.trail },
+      { isPrivate, windowId },
+    );
+    return;
+  }
+
+  restoreClosedTabs();
+  const active = Math.min(Math.max(0, snapshot.activeIndex ?? 0), entries.length - 1);
+  closedTabs.unshift({
+    id: `w${++closedSeq}`,
+    url: entries[active].url,
+    title: entries[active].title || `${entries.length} tabs`,
+    at: Date.now(),
+    index: active,
+    trail: null,
+    state: null,
+    private: Boolean(isPrivate),
+    windowId,
+    // The one shape in this list that is a whole window rather than a tab.
+    window: { tabs: entries, activeIndex: active },
+  });
+  if (closedTabs.length > MAX_CLOSED_TABS) closedTabs.length = MAX_CLOSED_TABS;
+  persistClosedTabs();
+  pushClosedTabs();
+}
+
 /** A private window takes its closed tabs with it. */
 function forgetClosedTabs(windowId) {
   for (let index = closedTabs.length - 1; index >= 0; index -= 1) {
@@ -448,7 +568,7 @@ function forgetClosedTabs(windowId) {
  * Put a closed tab back in the window that closed it, with its trail. Without an
  * `id` the newest entry of this kind is used (Ctrl+Shift+T).
  */
-function reopenClosedTab(id = null, { isPrivate = false } = {}) {
+async function reopenClosedTab(id = null, { isPrivate = false } = {}) {
   restoreClosedTabs();
   const matches = (tab) => Boolean(tab.private) === Boolean(isPrivate);
   const index = id
@@ -457,6 +577,35 @@ function reopenClosedTab(id = null, { isPrivate = false } = {}) {
   if (index === -1) return false;
 
   const [tab] = closedTabs.splice(index, 1);
+
+  // A window comes back as a window, with its tabs in the order they were in, so
+  // restoring one is not a handful of tabs dropped into whatever is on screen.
+  if (tab.window) {
+    persistClosedTabs();
+    pushClosedTabs();
+    try {
+      const created = await openWindow({
+        restore: false,
+        initialTabs: tab.window.tabs.map((entry) => ({
+          url: entry.url,
+          title: entry.title,
+          pinned: entry.pinned,
+          history: entry.trail,
+        })),
+        activeIndex: tab.window.activeIndex,
+      });
+      if (!created.window.isDestroyed()) created.window.focus();
+      return true;
+    } catch {
+      // A window that could not be opened restored nothing, so the entry is put
+      // back rather than lost.
+      closedTabs.splice(index, 0, tab);
+      persistClosedTabs();
+      pushClosedTabs();
+      return false;
+    }
+  }
+
   const target =
     [...openWindows].find(
       (created) => created.isPrivate === Boolean(isPrivate) && created.windowId === tab.windowId,
@@ -673,6 +822,7 @@ async function createBrowserWindow({
   isPrivate = false,
   restore = null,
   initialTabs = null,
+  activeIndex = 0,
   windowPlacement = null,
 } = {}) {
   const store = getStore();
@@ -1152,9 +1302,9 @@ async function createBrowserWindow({
       if (tabs.active) tabs.close(tabs.active.id);
     },
     reopenTab: () => {
-      if (!reopenClosedTab(null, { isPrivate })) {
-        tabs.notify('No recently closed tab to reopen');
-      }
+      reopenClosedTab(null, { isPrivate }).then((reopened) => {
+        if (!reopened) tabs.notify('No recently closed tab to reopen');
+      });
     },
     nextTab: () => tabs.cycle(1),
     prevTab: () => tabs.cycle(-1),
@@ -1757,7 +1907,7 @@ async function createBrowserWindow({
         break;
       case 'reopen-closed':
         if (typeof payload.id === 'string' && payload.id) {
-          reopenClosedTab(payload.id, { isPrivate });
+          reopenClosedTab(payload.id, { isPrivate }).catch(() => {});
         }
         break;
       case 'show-download': {
@@ -2094,12 +2244,16 @@ async function createBrowserWindow({
   // it as a resize.
   win.on('enter-full-screen', layout);
   win.on('leave-full-screen', layout);
+  // Taken while the views still exist: at `closed` there is nothing left to ask,
+  // and Ctrl+Shift+T should be able to bring the whole window back.
+  let closingTabs = null;
   win.on('close', () => {
     clearTimeout(sessionTimer);
     clearTimeout(geometryTimer);
     // Read the rectangle now: once `closed` fires there is nothing to ask.
     saveGeometry();
     persistSession();
+    closingTabs = tabs.snapshotWindow();
   });
   win.on('closed', () => {
     ipcMain.removeListener('chrome:command', onCommand);
@@ -2122,6 +2276,7 @@ async function createBrowserWindow({
     clearTimeout(menuBlurTimer);
     if (menuView && !menuView.webContents.isDestroyed()) menuView.webContents.close();
     tabs.destroy();
+    if (!isPrivate && closingTabs) recordClosedWindow(closingTabs, { windowId });
     if (isPrivate) {
       forgetClosedTabs(windowId);
       tabSession.clearStorageData().catch(() => {});
@@ -2172,7 +2327,8 @@ async function createBrowserWindow({
         pinned: entry.pinned === true,
       });
     }
-    const target = tabs.tabs[0];
+    const target =
+      tabs.tabs[Math.min(Math.max(0, activeIndex), tabs.tabs.length - 1)] ?? tabs.tabs[0];
     if (target) tabs.activate(target.id, { focus: false });
     if (show) {
       win.show();

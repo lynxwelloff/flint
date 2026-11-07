@@ -551,6 +551,9 @@ const STYLE = `
     margin: 0; color: var(--faint); font-size: 11px; font-weight: 600;
     text-transform: uppercase; letter-spacing: 0.15em;
   }
+  .start-download {
+    margin: 0; color: var(--accent); font-size: 12.5px;
+  }
   .start-stage h1 {
     margin: 13px 0 10px; font-size: clamp(34px, 6vw, 58px); line-height: 1.05;
     font-weight: 600; letter-spacing: -0.045em;
@@ -978,6 +981,11 @@ function newTabPage({
     </div>`
     : '';
 
+  // A running download has a line here as well as a row in the panel. The main
+  // process keeps it in step through the element's own text; the page has no
+  // bridge of its own and the CSP still allows it no network.
+  const downloadLine = '<p class="start-download" id="start-download" hidden></p>';
+
   const newsRows = Array.isArray(news?.items)
     ? news.items
         .filter((item) => item && isWebUrl(item.url))
@@ -1125,6 +1133,7 @@ function newTabPage({
       </header>
       <section class="start-stage">
         ${clock}
+        ${downloadLine}
         ${showDate ? `<p class="start-date">${escapeHtml(dateLabel)}</p>` : ''}
         ${showGreeting ? `<h1>${escapeHtml(greeting)}</h1>` : ''}
         ${showTagline ? `<p class="start-lede">${escapeHtml(brand.tagline)}</p>` : ''}
@@ -1154,6 +1163,7 @@ function newTabPage({
         <span class="start-wordmark">${escapeHtml(brand.name)}</span>
       </a>
       ${search}
+      ${downloadLine}
     </div>`;
   return layout({
     title: brand.name,

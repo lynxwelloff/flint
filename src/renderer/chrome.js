@@ -1089,18 +1089,20 @@ function closedTime(at) {
 
 function closedRow(record) {
   const row = element('li', 'cl-row');
+  // A window brings back every tab it had, so the row says how many.
+  const tabs = Number(record.tabs) || 0;
 
   const main = element('div', 'cl-main');
   const title = element('span', 'cl-title', String(record.title || record.url || 'Untitled'));
   title.title = String(record.url ?? '');
   main.append(
     title,
-    element('span', 'cl-meta', `${closedHost(record.url)} · ${closedTime(record.at)}`),
+    element('span', 'cl-meta', `${tabs > 1 ? `${tabs} tabs · ` : ''}${closedHost(record.url)} · ${closedTime(record.at)}`),
   );
 
   const reopen = element('button', 'link cl-reopen', 'Reopen');
   reopen.type = 'button';
-  reopen.title = 'Reopen this tab (Ctrl+Shift+T)';
+  reopen.title = tabs > 1 ? 'Reopen this window (Ctrl+Shift+T)' : 'Reopen this tab (Ctrl+Shift+T)';
   reopen.addEventListener('click', () => {
     api.reopenClosed(record.id);
     setClosedOpen(false);
