@@ -30,7 +30,7 @@ const { AddonManager, isAddonPackageUrl } = require('./addons');
 const { credentialsFrom, describeAuth } = require('./auth');
 const { getActiveLists, installBlocker, registerBlockedSink } = require('./blocker');
 const { createDefaultBrowser } = require('./default-browser');
-const { removeIfExecutable } = require('./downloads');
+const { InstallerAllowance, removeIfExecutable } = require('./downloads');
 const { FaviconCache } = require('./favicons');
 const { shouldUpgradeRequest } = require('./https');
 const { tabMenuItems } = require('./menu');
@@ -216,28 +216,8 @@ const downloadItems = new Map();
 let downloadSeq = 0;
 let downloadPushTimer = null;
 
-/**
- * One download's permission to skip the installer name rule.
- *
- * It names the session and the exact address it was granted for, is single-use
- * and expires: a retry that never starts must not leave a standing exception
- * behind for the next download from that address.
- */
-const INSTALLER_ALLOWANCE_MS = 30_000;
-let installerAllowance = null;
-
-function grantInstallerAllowance(ses, url) {
-  installerAllowance = { ses, url: String(url), at: Date.now() };
-}
-
-function takeInstallerAllowance(ses, url) {
-  const granted = installerAllowance;
-  // A download from anywhere else must not spend the permission, so it is only
-  // consumed when it names the same session and address.
-  if (!granted || granted.ses !== ses || granted.url !== String(url)) return false;
-  installerAllowance = null;
-  return Date.now() - granted.at <= INSTALLER_ALLOWANCE_MS;
-}
+/** The single-use permission behind a "Download anyway" row. */
+const installerAllowance = new InstallerAllowance();
 
 /**
  * Newest first, scoped to a kind of window.
@@ -339,10 +319,10 @@ function persistDownloads() {
         (record) =>
           !record.private && record.state !== 'progress' && record.state !== 'paused',
       )
-      // The address a refusal can be retried from belongs to this session's
-      // panel, not to the profile: a row restored after a restart is history,
-      // not an offer to try again.
-      .map(({ url, canKeep, ...record }) => record),
+      // The address a refusal can be retried from and the rate it was moving at
+      // belong to this session's panel, not to the profile: a row restored after
+      // a restart is history, not a live download.
+      .map(({ url, canKeep, speed, ...record }) => record),
   );
 }
 
@@ -1830,7 +1810,7 @@ async function createBrowserWindow({
           // The refusal is replaced by the real download rather than left
           // beside it, and the address is allowed exactly once.
           forgetDownload(record.id);
-          grantInstallerAllowance(tabSession, record.url);
+          installerAllowance.grant(tabSession, record.url);
           wc.downloadURL(record.url);
         } catch {
           tabs.notify('That download could not be started again');
@@ -2369,7 +2349,7 @@ function setupDownloads(
     // its own. The one way past it is a refusal the user deliberately retried
     // from the downloads panel, which arrives here with a single-use allowance
     // for this exact address — and the byte check when it finishes still runs.
-    if (isDangerousDownload(rawName) && !takeInstallerAllowance(ses, url)) {
+    if (isDangerousDownload(rawName) && !installerAllowance.take(ses, url)) {
       event.preventDefault();
       item.cancel();
       const name = normalizeDownloadName(rawName);
@@ -2442,10 +2422,27 @@ function setupDownloads(
     });
     downloadItems.set(record.id, item);
 
+    // How fast it is going, measured from the bytes that arrived between two
+    // samples rather than from one interval: a single one is too jittery to show,
+    // so each reading is blended with the one before it.
+    const sampleEvery = 400;
+    let sample = { received: 0, at: Date.now(), speed: 0 };
     item.on('updated', (_event, state) => {
+      const received = item.getReceivedBytes();
+      const total = item.getTotalBytes();
+      const now = Date.now();
+      if (item.isPaused() || state !== 'progressing') {
+        // A pause is not slow, it is stopped; resuming measures from here.
+        sample = { received, at: now, speed: 0 };
+      } else if (now - sample.at >= sampleEvery) {
+        const instant = Math.max(0, (received - sample.received) / ((now - sample.at) / 1000));
+        const speed = sample.speed ? sample.speed * 0.5 + instant * 0.5 : instant;
+        sample = { received, at: now, speed };
+      }
       updateDownloadRecord(record.id, {
-        received: item.getReceivedBytes(),
-        total: item.getTotalBytes(),
+        received,
+        total,
+        speed: Math.round(sample.speed),
         state: state === 'interrupted' ? 'failed' : item.isPaused() ? 'paused' : 'progress',
       });
     });
@@ -2456,6 +2453,7 @@ function setupDownloads(
         settleDownloadRecord(record.id, {
           state: state === 'cancelled' ? 'cancelled' : 'failed',
           received: item.getReceivedBytes(),
+          speed: 0,
           savePath: '',
         });
         if (state === 'interrupted') {
@@ -2470,9 +2468,12 @@ function setupDownloads(
       if (kind) {
         settleDownloadRecord(record.id, {
           state: 'blocked',
-          reason: kind,
+          // What was found, not just that something was: the row says the file
+          // was deleted because it is really this kind.
+          reason: `the file is a ${kind}`,
           savePath: '',
           received: item.getReceivedBytes(),
+          speed: 0,
         });
         notify({
           kind: 'danger',
@@ -2486,6 +2487,7 @@ function setupDownloads(
         savePath: target,
         received: item.getReceivedBytes(),
         total: item.getTotalBytes() || item.getReceivedBytes(),
+        speed: 0,
       });
       notify({ kind: 'ok', message: `Saved ${name}` });
     });

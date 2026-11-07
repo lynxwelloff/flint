@@ -863,7 +863,19 @@ function downloadMeta(record) {
 
   if (record.state === 'progress') {
     const total = formatBytes(record.total);
-    parts.push(total ? `${done || '0 B'} of ${total}` : done || 'Starting…');
+    const percent =
+      Number(record.total) > 0
+        ? `${Math.min(100, Math.round((Number(record.received) / Number(record.total)) * 100))}%`
+        : '';
+    parts.push(
+      total
+        ? `${percent ? `${percent} · ` : ''}${done || '0 B'} of ${total}`
+        : done || 'Starting…',
+    );
+    // How fast it is arriving, as the main process last measured it. A paused
+    // or finished row has no rate to show.
+    const speed = Number(record.speed) || 0;
+    if (speed > 0) parts.push(`${formatBytes(speed)}/s`);
   } else if (record.state === 'paused') {
     parts.push(`Paused at ${done || '0 B'}`);
   } else if (record.state === 'done') {

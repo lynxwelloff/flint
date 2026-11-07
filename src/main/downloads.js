@@ -72,4 +72,33 @@ async function removeIfExecutable(file) {
   return kind;
 }
 
-module.exports = { inspectFile, looksExecutable, removeIfExecutable };
+/**
+ * One download's permission to skip the installer name rule.
+ *
+ * The rule refuses a `.deb`/`.rpm`/`.exe` before anything is written, and the
+ * one way past it is the row in the downloads panel that names the file and the
+ * host. What that row grants is this: exactly one address, in exactly one
+ * session, for a few seconds. A retry that never starts must not leave a
+ * standing exception behind, and a download from anywhere else must not be able
+ * to spend it.
+ */
+class InstallerAllowance {
+  constructor({ ttlMs = 30_000 } = {}) {
+    this.ttlMs = ttlMs;
+    this.granted = null;
+  }
+
+  grant(session, url, now = Date.now()) {
+    this.granted = { session, url: String(url), at: now };
+  }
+
+  /** Consume the permission if it names this session and address. */
+  take(session, url, now = Date.now()) {
+    const granted = this.granted;
+    if (!granted || granted.session !== session || granted.url !== String(url)) return false;
+    this.granted = null;
+    return now - granted.at <= this.ttlMs;
+  }
+}
+
+module.exports = { InstallerAllowance, inspectFile, looksExecutable, removeIfExecutable };

@@ -457,8 +457,9 @@ so it can be read and tested in one place.
   manifest is translated to what Chromium accepts, the add-on is listed with the
   permissions it asked for and every rewrite that was needed, and it can be
   disabled or removed without restarting. Add-ons do not run in private windows.
-- **Downloads** (`Ctrl+J`): a toolbar button opens the list with live progress,
-  size, the site it came from, and a way to open or reveal the file — plus pause
+- **Downloads** (`Ctrl+J`): a toolbar button opens the list with live progress —
+  the percentage, bytes so far, total size and how fast it is arriving — the site
+  it came from, and a way to open or reveal the file — plus pause
   and resume, a way to cancel one still running, and the ones that were refused,
   naming the file, the host and the reason. A refused installer can be kept from
   that row: **Download anyway** asks for the same address once, and the file is
@@ -632,10 +633,10 @@ npm run lint      # every source and test file parses
 npm run check:versions # package.json, the Arch PKGBUILD, the Flatpak metadata and the tag agree
 npm run test:rust # Rust core agrees with the shipping JavaScript on 424 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
-npm test          # 289 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
+npm test          # 291 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 434 checks against the real browser (needs Xvfb/Linux)
+npm run test:e2e  # 436 checks against the real browser (needs Xvfb/Linux)
 ```
 
 `npm run bench:network` is a network-dependent public-page profile, not part of
@@ -681,7 +682,9 @@ quotes, the icon written beside it, a second install replacing the first rather
 than adding one, a missing icon still leaving a usable entry, a desktop without
 `update-desktop-database` not failing the install, and a non-AppImage writing
 nothing at all), the
-zoom step sequence, download-name handling and content sniffing, the recently closed
+zoom step sequence, download-name handling and content sniffing, the single-use
+permission behind a kept installer (one address, one session, one use, and it
+expires), the recently closed
 store (validating addresses, trails and view state, and rejecting malformed
 entries), the tab-sleeping policy (which tabs are eligible, oldest first, the
 one-minute floor under memory pressure, the per-sweep cap, that a timeout of
@@ -788,7 +791,8 @@ disabling and removing it, a package chosen from a file installing and a
 cancelled picker doing nothing, the downloads panel showing a saved file, one
 that can be opened and a refused one, an installer refused by name and then kept
 once from its own row while a disguised one kept the same way is still deleted
-by the byte check, a running download being paused and
+by the byte check and the row says which kind it really was, a running download
+showing its percentage and rate before being paused and
 resumed to a complete file, cancelled with its partial file removed, site icons
 reaching the tab strip and the bookmarks list, a
 plain-http host being requested over https first and reaching the page over http
