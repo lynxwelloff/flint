@@ -856,6 +856,19 @@ function formatBytes(bytes) {
   return `${(value / (1024 * 1024 * 1024)).toFixed(2)} GB`;
 }
 
+/** How long the rest will take at the rate it is arriving, for the panel. */
+function formatRemaining(seconds) {
+  if (!Number.isFinite(seconds) || seconds <= 0) return '';
+  const whole = Math.round(seconds);
+  if (whole < 60) return `${whole}s left`;
+  if (whole < 3600) {
+    const minutes = Math.floor(whole / 60);
+    return `${minutes}m ${String(whole % 60).padStart(2, '0')}s left`;
+  }
+  const hours = Math.floor(whole / 3600);
+  return `${hours}h ${String(Math.floor((whole % 3600) / 60)).padStart(2, '0')}m left`;
+}
+
 /** One line describing where a download stands, assembled from its state. */
 function downloadMeta(record) {
   const parts = record.host ? [record.host] : [];
@@ -875,7 +888,13 @@ function downloadMeta(record) {
     // How fast it is arriving, as the main process last measured it. A paused
     // or finished row has no rate to show.
     const speed = Number(record.speed) || 0;
-    if (speed > 0) parts.push(`${formatBytes(speed)}/s`);
+    if (speed > 0) {
+      parts.push(`${formatBytes(speed)}/s`);
+      // What is left, at that rate. A rate without a total is a rate with no
+      // honest answer to how long it will take, so there is nothing to say.
+      const left = formatRemaining((Number(record.total) - Number(record.received)) / speed);
+      if (left) parts.push(left);
+    }
   } else if (record.state === 'paused') {
     parts.push(`Paused at ${done || '0 B'}`);
   } else if (record.state === 'done') {

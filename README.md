@@ -458,8 +458,9 @@ so it can be read and tested in one place.
   permissions it asked for and every rewrite that was needed, and it can be
   disabled or removed without restarting. Add-ons do not run in private windows.
 - **Downloads** (`Ctrl+J`): a toolbar button opens the list with live progress —
-  the percentage, bytes so far, total size and how fast it is arriving — the site
-  it came from, and a way to open or reveal the file — plus pause
+  the percentage, bytes so far, total size, how fast it is arriving and how long
+  is left at that rate — the site it came from, and a way to open or reveal the
+  file — plus pause
   and resume, a way to cancel one still running, and the ones that were refused,
   naming the file, the host and the reason. A refused installer can be kept from
   that row: **Download anyway** asks for the same address once, and the file is
@@ -636,7 +637,7 @@ npm run bench     # Electron startup and memory baseline (needs Xvfb)
 npm test          # 291 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 436 checks against the real browser (needs Xvfb/Linux)
+npm run test:e2e  # 440 checks against the real browser (needs Xvfb/Linux)
 ```
 
 `npm run bench:network` is a network-dependent public-page profile, not part of
@@ -791,8 +792,10 @@ disabling and removing it, a package chosen from a file installing and a
 cancelled picker doing nothing, the downloads panel showing a saved file, one
 that can be opened and a refused one, an installer refused by name and then kept
 once from its own row while a disguised one kept the same way is still deleted
-by the byte check and the row says which kind it really was, a running download
-showing its percentage and rate before being paused and
+by the byte check and the row says which kind it really was, a slow installer
+kept from its row running with the same pause and cancel controls as any other
+download, a running download showing its percentage, its rate and the time left
+before being paused and
 resumed to a complete file, cancelled with its partial file removed, site icons
 reaching the tab strip and the bookmarks list, a
 plain-http host being requested over https first and reaching the page over http
