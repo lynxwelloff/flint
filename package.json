@@ -69,7 +69,7 @@
         "deb",
         "rpm"
       ],
-      "category": "Network",
+      "category": "Network;WebBrowser",
       "icon": "build/icon.png",
       "mimeTypes": [
         "x-scheme-handler/http",
@@ -78,6 +78,13 @@
       ],
       "executableArgs": [],
       "syncDesktopName": true,
+      "desktop": {
+        "entry": {
+          "GenericName": "Web Browser",
+          "Categories": "Network;WebBrowser;",
+          "Keywords": "Internet;WWW;Browser;Web;Explorer;"
+        }
+      },
       "synopsis": "Fast, security-hardened web browser",
       "maintainer": "Flint <344101452+lynxwelloff@users.noreply.github.com>"
     },

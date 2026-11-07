@@ -257,6 +257,12 @@ case "$MANAGER" in
       note "the menu entry could not be written (an AppImage needs FUSE 2: fuse2 on Arch, libfuse2 on Debian and Ubuntu)"
     fi
     ln -sf "$target" "$bin_dir/flint"
+    # An upgrade writes a new versioned file and points the entry at it; the
+    # previous AppImage is then only disk, and a launcher that still lists it
+    # would open the old build.
+    for old in "$bin_dir"/Flint-*.AppImage; do
+      [ "$old" = "$target" ] || rm -f "$old"
+    done
     note "installed $target"
     note "remove it with: rm -f $target $bin_dir/flint and the flint.desktop entry in ~/.local/share/applications"
     case ":$PATH:" in

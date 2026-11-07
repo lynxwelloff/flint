@@ -48,7 +48,10 @@ function desktopEntry({
   name = brand.name,
   comment = brand.tagline,
   icon = '',
-  wmClass = brand.name,
+  // The class a window reports is the executable's name, not the display name:
+  // `StartupWMClass=Flint` would leave the running window as a second icon in
+  // a taskbar or dash instead of grouping it with the launcher entry.
+  wmClass = brand.slug,
   mimeTypes = MIME_TYPES,
 }) {
   const lines = [
@@ -64,6 +67,7 @@ function desktopEntry({
     'Categories=Network;WebBrowser;',
     `MimeType=${mimeTypes.join(';')};`,
     `StartupWMClass=${wmClass}`,
+    // What a launcher matches on when someone searches "browser" or "web".
     'Keywords=Internet;WWW;Browser;Web;Explorer;',
   ];
   return `${lines.join('\n')}\n`;

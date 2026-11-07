@@ -18,12 +18,12 @@ effort went into the policies layered on top of the engine.
 ## Screenshots
 
 <p align="center">
-  <img src="assets/screenshots/browsing.png" width="49%" alt="Browsing a page with three tabs open and the shield panel listing the hosts it stopped">
-  <img src="assets/screenshots/newtab.png" width="49%" alt="The default start page: the Flint mark and a search field">
+  <img src="assets/screenshots/browsing.png" width="49%" alt="A page open with ten tracker requests stopped, listed by host in the shield panel">
+  <img src="assets/screenshots/newtab.png" width="49%" alt="The start page: the Flint mark and one search field">
 </p>
 <p align="center">
-  <img src="assets/screenshots/settings.png" width="49%" alt="Settings: built-in themes, the theme studio and accent colours">
-  <img src="assets/screenshots/light.png" width="49%" alt="The start page in the light theme">
+  <img src="assets/screenshots/settings.png" width="49%" alt="Settings: the built-in themes, the theme studio and the accent colours">
+  <img src="assets/screenshots/bookmarks.png" width="49%" alt="Bookmarks grouped into folders, in the light theme, with a chip per folder and a selector to move one">
 </p>
 
 ## Install and run
@@ -44,6 +44,12 @@ settles the guess, `--prefix` picks another directory and `--dry-run` prints wha
 it would do without downloading anything. It is a shell script, so it can be read
 before it is piped into a shell, and everything below is the same install done
 by hand.
+
+Whichever way it installs, Flint lands where a desktop looks for an application:
+the `.deb` and `.rpm` put a menu entry and icon in `/usr/share`, the AppImage
+writes them into `~/.local/share`, and all of them register for `http`/`https`
+links. So it appears in the launcher with its own icon, is found by searching for
+its name or for "browser", and can be made the default browser.
 
 The command reads this repository's public releases; while the repository is
 private, use the files below instead.
