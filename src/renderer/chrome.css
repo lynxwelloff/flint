@@ -222,6 +222,28 @@ button:focus-visible {
   color: var(--text);
 }
 
+/* A pinned tab is its icon: the title and the close button are the space that
+   pinning is meant to give back to the other tabs, and the menu or Ctrl+W still
+   close it. It does not take a share of the strip's width, so ten pinned tabs
+   cannot squeeze the tab you are reading. */
+.tab.pinned {
+  flex: 0 0 auto;
+  min-width: 0;
+  max-width: none;
+  padding: 0 8px;
+}
+
+.tab.pinned .tab-title,
+.tab.pinned .tab-close {
+  display: none;
+}
+
+/* Pinned or not, a pinned tab is identified by its icon, so it keeps one even
+   when the strip's icons are switched off. */
+:root[data-tab-icons="off"] .tab.pinned .tab-icon {
+  display: block;
+}
+
 @keyframes tab-in {
   from {
     opacity: 0;

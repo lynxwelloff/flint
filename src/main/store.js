@@ -58,9 +58,10 @@ function journalFileFor(file) {
 /**
  * The tabs a window had open, as much as is worth keeping in a profile.
  *
- * Only addresses and titles: a page restored after a restart is loaded fresh, so
- * there is nothing else truthful to save. The new-tab, error and blocked pages
- * are about other addresses rather than pages of their own, so they are dropped.
+ * Only addresses, titles and whether the tab was pinned: a page restored after a
+ * restart is loaded fresh, so there is nothing else truthful to save. The
+ * new-tab, error and blocked pages are about other addresses rather than pages
+ * of their own, so they are dropped.
  */
 function normalizeSession(session) {
   if (!session || typeof session !== 'object' || !Array.isArray(session.tabs)) return null;
@@ -79,15 +80,26 @@ function normalizeSession(session) {
     if (['newtab', 'error', 'blocked', 'welcome'].includes(internal)) continue;
     if (seen.has(url)) continue;
     seen.add(url);
-    tabs.push({ url, title: typeof entry.title === 'string' ? entry.title.slice(0, 300) : '' });
+    tabs.push({
+      url,
+      title: typeof entry.title === 'string' ? entry.title.slice(0, 300) : '',
+      // Only a real boolean pins: a hand-edited file must not pin one by
+      // writing "yes".
+      pinned: entry.pinned === true,
+    });
     if (tabs.length >= MAX_SESSION_TABS) break;
   }
 
   if (tabs.length === 0) return null;
-  const active = Number.isInteger(session.active) ? session.active : 0;
+  const savedActive = Number.isInteger(session.active) ? session.active : 0;
+  // The tab that was in front is remembered by address, because the pinned block
+  // is put back first and that moves every index after it.
+  const activeUrl =
+    tabs[Math.max(0, Math.min(tabs.length - 1, savedActive))]?.url ?? '';
+  const ordered = [...tabs.filter((tab) => tab.pinned), ...tabs.filter((tab) => !tab.pinned)];
   return {
-    tabs,
-    active: Math.max(0, Math.min(tabs.length - 1, active)),
+    tabs: ordered,
+    active: Math.max(0, ordered.findIndex((tab) => tab.url === activeUrl)),
     at: Number(session.at) || Date.now(),
   };
 }

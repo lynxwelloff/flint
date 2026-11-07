@@ -46,8 +46,10 @@ function underMemoryPressure({ free, total } = {}) {
  *
  * A tab is a candidate when it is not the one on screen, not already asleep,
  * not loading and not making noise — a page playing audio is doing what the
- * user asked for, so its renderer stays. Idle time comes from `lastActiveAt`,
- * set when the tab was last activated.
+ * user asked for, so its renderer stays. A pinned tab is not a candidate
+ * either: it is there because the user asked to keep it, so no idle time and
+ * no amount of pressure releases it. Idle time comes from `lastActiveAt`, set
+ * when the tab was last activated.
  *
  * Under memory pressure the idle timeout is not consulted (only `MIN_IDLE_MS`
  * applies): the point is to make room now, not to enforce a policy.
@@ -67,7 +69,12 @@ function planSleep(
   return (Array.isArray(tabs) ? tabs : [])
     .filter(
       (tab) =>
-        tab && !tab.active && !tab.asleep && !tab.loading && !tab.audible,
+        tab &&
+        !tab.active &&
+        !tab.asleep &&
+        !tab.loading &&
+        !tab.audible &&
+        !tab.pinned,
     )
     .map((tab) => ({
       id: tab.id,

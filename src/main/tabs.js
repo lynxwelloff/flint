@@ -202,6 +202,7 @@ class TabManager {
       viewState = null,
       defer = false,
       title = null,
+      pinned = false,
     } = {},
   ) {
     const target = canLoadInTab(url) ? url : defaultUrl();
@@ -222,13 +223,20 @@ class TabManager {
       sleepToken: null,
       /** What the page was showing, once its renderer has been released. */
       asleep: null,
+      /** Kept at the front of the strip, and never released to save memory. */
+      pinned: pinned === true,
       lastActiveAt: Date.now(),
     };
 
-    // A reopened tab goes back where it was; a new one goes at the end.
+    // Pinned tabs own the front of the strip, so a position outside their block
+    // is clamped into it rather than splitting the group. A reopened tab goes
+    // back where it was; a new one goes at the end of its own block.
+    const pinnedCount = this.#pinnedCount();
+    const lowest = tab.pinned ? 0 : pinnedCount;
+    const highest = tab.pinned ? pinnedCount : this.tabs.length;
     const at = Number.isInteger(index)
-      ? Math.max(0, Math.min(index, this.tabs.length))
-      : this.tabs.length;
+      ? Math.max(lowest, Math.min(index, highest))
+      : highest;
     this.tabs.splice(at, 0, tab);
 
     // A background new-tab page is generated locally and has no network or
@@ -428,12 +436,67 @@ class TabManager {
   moveTo(id, index) {
     const from = this.tabs.findIndex((tab) => tab.id === id);
     if (from === -1 || !Number.isInteger(index)) return false;
-    const to = Math.max(0, Math.min(this.tabs.length - 1, index));
+    // Pinned and unpinned tabs are separate blocks: a move cannot carry one
+    // across the boundary, so it stops at the edge of its own.
+    const tab = this.tabs[from];
+    const pinnedCount = this.#pinnedCount();
+    const lowest = tab.pinned ? 0 : pinnedCount;
+    const highest = tab.pinned ? pinnedCount - 1 : this.tabs.length - 1;
+    const to = Math.max(lowest, Math.min(highest, index));
     if (to === from) return false;
 
-    const [tab] = this.tabs.splice(from, 1);
+    this.tabs.splice(from, 1);
     this.tabs.splice(to, 0, tab);
     this.emit();
+    return true;
+  }
+
+  /** The tabs at the front of the strip: pinned, and never released. */
+  #pinnedCount() {
+    let count = 0;
+    for (const tab of this.tabs) {
+      if (!tab.pinned) break;
+      count += 1;
+    }
+    return count;
+  }
+
+  /**
+   * Pin or unpin one tab.
+   *
+   * A pinned tab sits at the front of the strip, is never released to save
+   * memory, and is restored awake with the session. Unpinning puts it at the
+   * head of the ordinary tabs. Returns whether anything changed.
+   */
+  setPinned(id, pinned = true) {
+    const tab = this.tabs.find((entry) => entry.id === id);
+    if (!tab) return false;
+    const wanted = pinned === true;
+    if (tab.pinned === wanted) return false;
+
+    this.tabs.splice(this.tabs.indexOf(tab), 1);
+    tab.pinned = wanted;
+    // Either way it lands at the end of the pinned block: pinning joins it,
+    // unpinning leaves the block for the head of the rest.
+    this.tabs.splice(this.#pinnedCount(), 0, tab);
+    // A tab being pinned is one the user asked to keep at hand, so it stops
+    // being a sleeping placeholder now rather than on the next click.
+    if (wanted && tab.asleep) this.#wake(tab);
+    this.emit();
+    return true;
+  }
+
+  /**
+   * Close every tab except one, and except the pinned ones — a pin is the user
+   * saying to keep that tab. The tab that was asked for ends up in front,
+   * because closing the one in front activates a neighbour.
+   */
+  closeOthers(id) {
+    if (!this.tabs.some((tab) => tab.id === id)) return false;
+    for (const tab of [...this.tabs]) {
+      if (tab.id !== id && !tab.pinned) this.close(tab.id);
+    }
+    this.activate(id);
     return true;
   }
 
@@ -475,6 +538,7 @@ class TabManager {
       title: tab.title,
       history: trail?.entries?.length ? trail : null,
       viewState,
+      pinned: Boolean(tab.pinned),
     };
   }
 
@@ -535,6 +599,8 @@ class TabManager {
       muted: alive && wc.isAudioMuted(),
       canMute: alive,
       canDuplicate: canLoadInTab(url),
+      pinned: Boolean(tab.pinned),
+      pinnedCount: this.#pinnedCount(),
     };
   }
 
@@ -564,7 +630,8 @@ class TabManager {
    */
   async sleep(id) {
     const tab = this.tabs.find((entry) => entry.id === id);
-    if (!tab || tab.asleep || tab.id === this.activeId) return false;
+    // A pinned tab is exactly what the user said to keep, whatever is pressing.
+    if (!tab || tab.asleep || tab.pinned || tab.id === this.activeId) return false;
     const wc = tab.view?.webContents;
     if (!wc || wc.isDestroyed() || wc.isLoading() || wc.isCurrentlyAudible()) return false;
     // DevTools is attached to that renderer; releasing it would close them.
@@ -627,6 +694,7 @@ class TabManager {
         id: tab.id,
         active: tab.id === this.activeId,
         asleep: Boolean(tab.asleep),
+        pinned: Boolean(tab.pinned),
         loading: live(tab.view?.webContents) && tab.view.webContents.isLoading(),
         audible: live(tab.view?.webContents) && tab.view.webContents.isCurrentlyAudible(),
         lastActiveAt: tab.lastActiveAt,
@@ -742,7 +810,7 @@ class TabManager {
       const internal = parseInternalUrl(url);
       if (internal && ['newtab', 'error', 'blocked'].includes(internal.page)) continue;
       if (!internal && !isWebUrl(url)) continue;
-      entries.push({ url, title: tab.title });
+      entries.push({ url, title: tab.title, pinned: Boolean(tab.pinned) });
     }
     return entries;
   }
@@ -1010,6 +1078,8 @@ class TabManager {
           host: parseInternalUrl(entryUrl) ? '' : hostFromUrl(entryUrl),
           /** Released to save memory: clicking it rebuilds the page. */
           sleeping: Boolean(entry.asleep),
+          /** Kept at the front of the strip, and never released. */
+          pinned: Boolean(entry.pinned),
           /** Playing sound right now, and whether that sound is silenced. */
           audible: alive && entryContents.isCurrentlyAudible(),
           muted: alive && entryContents.isAudioMuted(),

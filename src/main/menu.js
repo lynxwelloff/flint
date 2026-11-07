@@ -116,8 +116,11 @@ function contextMenuItems(params = {}, { canGoBack = false, canGoForward = false
  *
  * `index` and `count` are the tab's place in the strip, so moving it past either
  * end is offered as a disabled row rather than as a click that does nothing.
+ * `pinnedCount` is the size of the pinned block, which is the edge a move
+ * actually stops at: the two blocks never mix.
  * Muting needs a live renderer — a sleeping tab has nothing to silence — while
  * duplicating and closing work from the address the tab keeps either way.
+ * Pinning is always offered: it is the one row here that has no preconditions.
  */
 function tabMenuItems({
   index = 0,
@@ -125,11 +128,16 @@ function tabMenuItems({
   muted = false,
   canMute = false,
   canDuplicate = true,
+  pinned = false,
+  pinnedCount = 0,
 } = {}) {
+  const blockStart = pinned ? 0 : pinnedCount;
+  const blockEnd = pinned ? Math.max(0, pinnedCount - 1) : count - 1;
   return [
     { id: 'duplicate-tab', label: 'Duplicate tab', enabled: Boolean(canDuplicate) },
-    { id: 'move-tab-left', label: 'Move tab left', enabled: index > 0 },
-    { id: 'move-tab-right', label: 'Move tab right', enabled: index < count - 1 },
+    { id: 'move-tab-left', label: 'Move tab left', enabled: index > blockStart },
+    { id: 'move-tab-right', label: 'Move tab right', enabled: index < blockEnd },
+    { id: 'pin-tab', label: pinned ? 'Unpin tab' : 'Pin tab' },
     separator(),
     { id: 'toggle-mute', label: muted ? 'Unmute tab' : 'Mute tab', enabled: Boolean(canMute) },
     separator(),

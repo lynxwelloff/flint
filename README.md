@@ -318,8 +318,15 @@ so it can be read and tested in one place.
   drag-to-reorder, tear-off (drag a tab out to give it its own window) and
   cross-window adoption (drop it on another window's strip to move it there),
   keyboard reordering (`Ctrl+Shift+PageUp`/`PageDown`), a searchable list of the
-  open tabs (`Ctrl+Shift+E`) and a right-click menu for duplicating a tab,
-  moving it, muting it, closing it or closing every other tab.
+  open tabs (`Ctrl+Shift+E`) and a right-click menu for pinning a tab,
+  duplicating it, moving it, muting it, closing it or closing every other tab.
+- **Pinned tabs**: pinning from that menu (`Ctrl+Alt+P` on the tab in front)
+  puts a tab at the front of the strip and drops its title and close button, so
+  it is an icon and cannot squeeze the tabs you are reading; the menu or `Ctrl+W`
+  still closes it, while *close other tabs* leaves it alone. A pinned tab is
+  never released to give memory back, however long it sits idle or however short
+  the machine is, and it is written to the session ahead of the rest, so a
+  restart brings it back pinned and already loaded.
 - **Omnibox** that resolves bare hosts over HTTPS first, visits bare IP addresses
   and ports (routers, NAS boxes, dev servers) instead of searching for them,
   honours `localhost:PORT`, and never executes typed script. While you type it
@@ -378,8 +385,8 @@ so it can be read and tested in one place.
 - **Sleeping tabs** that give their memory back: a background tab idle past the
   configured time — or the longest-idle ones when the machine is short of memory —
   is released and rebuilt on click with its scroll position, form values and
-  back/forward trail. The tab on screen, tabs that are loading, tabs playing sound
-  and tabs with DevTools open are never released.
+  back/forward trail. The tab on screen, tabs that are loading, tabs playing sound,
+  pinned tabs and tabs with DevTools open are never released.
 - **A speaker on tabs that are playing sound**, so the tab making noise in a
   crowded strip is findable; clicking it mutes that tab, and the crossed speaker
   stays as the way back. The flag lives on the tab, so it survives navigation.
@@ -408,9 +415,10 @@ so it can be read and tested in one place.
   entry that flagged it, and offers *Back to safety* or a deliberate *Continue to
   this site anyway*.
 - **Session restore**: the tabs a window had open are saved as you browse and
-  brought back after a restart or a crash, on the tab that was in front. The
-  main window also reopens at the size and place it was left — unless that place
-  is no longer on a display, in which case only the size is kept.
+  brought back after a restart or a crash, on the tab that was in front, with the
+  pinned ones first and loaded rather than left asleep. The main window also
+  reopens at the size and place it was left — unless that place is no longer on a
+  display, in which case only the size is kept.
 - **Fullscreen** (`F11`; `Esc` leaves it), since there is no menu bar to reach it
   through.
 - **Find in page** with live `3/17` counts, closeable with `Esc` from inside page content.
@@ -469,6 +477,7 @@ so it can be read and tested in one place.
 | --- | --- |
 | New tab / close tab | `Ctrl+T` / `Ctrl+W` |
 | Reopen closed tab | `Ctrl+Shift+T` |
+| Pin / unpin this tab | `Ctrl+Alt+P` |
 | New private window | `Ctrl+Shift+N` |
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | Move tab left / right | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` |
@@ -618,10 +627,10 @@ npm run lint      # every source and test file parses
 npm run check:versions # package.json, the Arch PKGBUILD, the Flatpak metadata and the tag agree
 npm run test:rust # Rust core agrees with the shipping JavaScript on 424 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
-npm test          # 284 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
+npm test          # 289 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 414 checks against the real browser (needs Xvfb/Linux)
+npm run test:e2e  # 423 checks against the real browser (needs Xvfb/Linux)
 ```
 
 `npm run bench:network` is a network-dependent public-page profile, not part of
@@ -647,7 +656,8 @@ escape the release URL), settings (including the optional bookmarks bar) and
 accent validation, the shortcut map (including `Ctrl+9` as the last tab,
 `Ctrl+Shift+T` reopening rather than opening, `Ctrl+Shift+PageUp` moving a tab
 rather than cycling, `Ctrl+Shift+E` opening tab search, `Ctrl+P` printing while
-`Ctrl+Shift+P` saves, and `Ctrl+Shift+Del` opening the data card), the sign-in
+`Ctrl+Shift+P` saves and `Ctrl+Alt+P` pins, and `Ctrl+Shift+Del` opening the data
+card), the sign-in
 prompt (the host it names, what a proxy challenge and an empty answer do, the
 caps on typed values), the context-menu descriptions (what a link, an image,
 a field and a selection get, that a `javascript:` link gets nothing, and that a
@@ -669,8 +679,12 @@ nothing at all), the
 zoom step sequence, download-name handling and content sniffing, the recently closed
 store (validating addresses, trails and view state, and rejecting malformed
 entries), the tab-sleeping policy (which tabs are eligible, oldest first, the
-one-minute floor under memory pressure, the per-sweep cap, and that a timeout of
-never means never), homograph detection, the add-on installer (ZIP parsing, manifest translation,
+one-minute floor under memory pressure, the per-sweep cap, that a timeout of
+never means never, and that a pinned tab is never released), the pinned tab's
+place in the saved session (saved ahead of the rest, the pinned block restored
+first, the tab that was in front still in front, and a `pinned: "yes"` in a
+hand-edited file not pinning anything), the tab menu's move rows stopping at the
+edge of the pinned block rather than at the end of the strip, homograph detection, the add-on installer (ZIP parsing, manifest translation,
 the `addons.mozilla.org` allowlist, registry persistence, enable/disable/remove),
 the favicon cache (image sniffing, size cap, bounding, persistence, no writes
 from a private window), the HTTPS upgrade (which requests qualify, the hosts it
@@ -714,7 +728,14 @@ the old action parameters changing nothing, while the same action posted from
 the page's own form still lands, private-session isolation with no history
 recorded, the first page load being filtered, a homograph host being flagged and shown in punycode, a disguised
 executable being deleted after download while a genuine text file survives,
-the tab strip's DOM cost per load, the new-tab button sitting against the last
+the tab strip's DOM cost per load, a pinned tab moving to the front of the strip
+and drawn as an icon with no title or close button, `Ctrl+Alt+P` pinning and
+unpinning the tab in front without disturbing print or save-as-PDF, that pin,
+staying pinned in
+the saved session ahead of the rest, coming back loaded in a restored window,
+surviving a memory-pressure sweep that releases the tabs beside it, and staying
+open when every other tab is closed,
+the new-tab button sitting against the last
 tab right after its close button rather than at the far end of the strip, a new
 tab starting with the cursor in the address bar, `Ctrl+9` reaching the last tab,
 `Ctrl+Shift+PageUp`/`PageDown` moving the active tab and leaving it active, a
@@ -916,7 +937,8 @@ corporate networks); `FLINT_DNS_MODE=off` disables it entirely.
 - Session restore covers one window: the window that saved last is the one that
   comes back, on the same machine, and each restored tab is loaded fresh rather
   than replayed (no back/forward trail or scroll position). Only the saved active
-  tab loads at startup; the others keep their titles until selected.
+  tab and the pinned ones load at startup; the others keep their titles until
+  selected.
 - Chromium's location provider needs a Google API key at build time, so a page
   that asks for `navigator.geolocation` gets no answer at all rather than a
   permission prompt. Camera, microphone and notification prompts work.

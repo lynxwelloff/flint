@@ -48,6 +48,9 @@ function attachShortcuts(webContents, actions) {
     else if (mod && (key === '=' || key === '+')) actions.zoomIn?.();
     else if (mod && (key === '-' || key === '_')) actions.zoomOut?.();
     else if (mod && key === '0') actions.zoomReset?.();
+    // P is print and Shift+P is save-as-PDF, so the pin gets the third variant.
+    // It is checked before them because Alt+Shift+P is still a pin.
+    else if (mod && input.alt && lower === 'p') actions.togglePin?.();
     else if (mod && input.shift && lower === 'p') actions.printToPdf?.();
     else if (mod && !input.shift && lower === 'p') actions.print?.();
     else if (mod && key === ',') actions.settings?.();

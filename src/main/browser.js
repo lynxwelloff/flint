@@ -1145,6 +1145,9 @@ async function createBrowserWindow({
     prevTab: () => tabs.cycle(-1),
     selectIndex: (index) => tabs.selectIndex(index),
     moveTab: (delta) => tabs.move(tabs.activeId, delta),
+    togglePin: () => {
+      if (tabs.active) tabs.setPinned(tabs.active.id, !tabs.active.pinned);
+    },
     tabSearch: openTabSearch,
     focusAddress,
     find: openFind,
@@ -1361,16 +1364,10 @@ async function createBrowserWindow({
       },
       'move-tab-left': () => tabs.move(id, -1),
       'move-tab-right': () => tabs.move(id, 1),
+      'pin-tab': () => tabs.setPinned(id, !details.pinned),
       'toggle-mute': () => tabs.toggleMute(id),
       'close-tab': () => tabs.close(id),
-      'close-other-tabs': () => {
-        for (const tab of [...tabs.tabs]) {
-          if (tab.id !== id) tabs.close(tab.id);
-        }
-        // Closing the tab that was in front activated a neighbour; the tab the
-        // menu belonged to is the one the user chose to keep.
-        tabs.activate(id);
-      },
+      'close-other-tabs': () => tabs.closeOthers(id),
     };
 
     const template = tabMenuItems(details).map((item) =>
@@ -1536,6 +1533,7 @@ async function createBrowserWindow({
       viewState: snapshot.viewState,
       title: snapshot.title,
       focusPage: false,
+      pinned: snapshot.pinned === true,
     });
     source.tabs.removeDetached(id);
     if (wasOnly && !source.window.isDestroyed()) source.window.close();
@@ -2092,6 +2090,7 @@ async function createBrowserWindow({
         history: entry.history ?? null,
         viewState: entry.viewState ?? null,
         title: entry.title ?? null,
+        pinned: entry.pinned === true,
       });
     }
     const target = tabs.tabs[0];
@@ -2112,11 +2111,14 @@ async function createBrowserWindow({
     // pay that cost up front can ask for every restored tab to be loaded.
     const awake = store.settings().restoreTabsAwake;
     for (const entry of savedSession.tabs) {
+      // A pinned tab is the one the user asked to keep at hand, so it comes back
+      // loaded: it is never released once the window is running.
       tabs.add(entry.url, {
         activate: false,
         focusPage: false,
-        defer: !awake,
+        defer: !awake && entry.pinned !== true,
         title: entry.title,
+        pinned: entry.pinned === true,
       });
     }
     const target = tabs.tabs[Math.min(savedSession.active, tabs.tabs.length - 1)];

@@ -320,7 +320,11 @@ function updateTabNode(node, tab) {
   node.classList.toggle('active', Boolean(tab.active));
   node.classList.toggle('loading', Boolean(tab.loading));
   node.classList.toggle('sleeping', Boolean(tab.sleeping));
+  node.classList.toggle('pinned', Boolean(tab.pinned));
   node.setAttribute('aria-selected', tab.active ? 'true' : 'false');
+  // A pinned tab draws no title, so its name has to come from somewhere.
+  if (tab.pinned) node.setAttribute('aria-label', `${label}, pinned`);
+  else node.removeAttribute('aria-label');
 
   const audio = node.querySelector('.tab-audio');
   const muted = Boolean(tab.muted);
