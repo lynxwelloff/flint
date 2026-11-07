@@ -21,19 +21,36 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
-const { app, dialog, protocol } = require('electron');
+const { app, dialog, nativeTheme, net, protocol } = require('electron');
 
 const { parseBookmarksHtml } = require('./bookmarks');
 const brand = require('./brand');
+const { NEWS_FEEDS, fetchNews } = require('./news');
+const { fetchWeather } = require('./weather');
 const {
   AD_LISTS,
+  CUSTOM_THEME_LIMIT,
+  DEFAULT_NEWS_FEED,
   DENSITIES,
   DNS_MODES,
   HTTPS_MODES,
+  NEW_TAB_BACKGROUNDS,
+  NEW_TAB_POSITIONS,
   SLEEP_MINUTES,
+  START_PAGE_MODES,
   STARTUP_MODES,
+  cleanThemeName,
 } = require('./settings');
-const { ACCENTS, accentHue, accentTokens, SURFACES } = require('./theme');
+const {
+  ACCENTS,
+  THEMES,
+  THEME_PRESETS,
+  accentHue,
+  accentTokens,
+  resolveTheme,
+  themeStyleCss,
+  SURFACES,
+} = require('./theme');
 const {
   SEARCH_ENGINES,
   formatZoom,
@@ -61,6 +78,17 @@ function registerInternalScheme() {
 }
 
 // ---------- helpers ----------
+
+/** Tests and future providers can replace the network fetch; parsing stays here. */
+let newsFetcher = null;
+function setNewsFetcher(fetcher) {
+  newsFetcher = typeof fetcher === 'function' ? fetcher : null;
+}
+
+let weatherFetcher = null;
+function setWeatherFetcher(fetcher) {
+  weatherFetcher = typeof fetcher === 'function' ? fetcher : null;
+}
 
 function escapeHtml(value) {
   return String(value ?? '').replace(
@@ -404,6 +432,250 @@ const STYLE = `
   .cards .card .notice { margin: 0 0 12px; }
   .cards .card .pick-hint { margin: 10px 0 0; }
 
+  /* Start page: its own full-height surface, with no internal-page header. */
+  body.start-page main.start-main { max-width: none; margin: 0; padding: 0; min-height: 100vh; }
+  body.start-bg-plain { background: var(--bg); }
+  body.start-bg-glow {
+    background:
+      radial-gradient(900px 560px at 16% -10%, var(--accent-soft), transparent 68%),
+      radial-gradient(760px 500px at 92% 108%, color-mix(in srgb, var(--accent) 10%, transparent), transparent 70%),
+      var(--bg);
+    background-attachment: fixed;
+  }
+  body.start-bg-grid {
+    background-color: var(--bg);
+    background-image:
+      linear-gradient(var(--line) 1px, transparent 1px),
+      linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: 34px 34px;
+    background-attachment: fixed;
+  }
+  body.start-bg-ember {
+    background:
+      radial-gradient(900px 600px at 82% -14%, rgba(255, 151, 94, 0.2), transparent 66%),
+      radial-gradient(700px 500px at 6% 106%, rgba(255, 207, 120, 0.12), transparent 70%),
+      var(--bg);
+    background-attachment: fixed;
+  }
+  .start-wrap {
+    display: flex; flex-direction: column; min-height: 100vh; width: 100%;
+    max-width: 1080px; margin: 0 auto; padding: 22px 28px 20px;
+  }
+  .start-minimal {
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    gap: 34px; min-height: 100vh; width: 100%; padding: 32px;
+  }
+  .start-emblem {
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    color: var(--text); text-decoration: none;
+  }
+  .start-emblem svg {
+    width: 92px; height: 92px;
+    filter: drop-shadow(0 18px 32px color-mix(in srgb, var(--accent) 22%, transparent));
+  }
+  .start-wordmark {
+    font-size: 28px; font-weight: 600; letter-spacing: -0.035em;
+  }
+  .start-minimal .start-search { margin: 0; max-width: 600px; }
+  .start-top {
+    position: static; display: flex; align-items: center; gap: 16px;
+    padding: 0; border: 0; background: none; backdrop-filter: none;
+  }
+  .start-customize {
+    margin-left: auto; padding: 6px 13px; border: 1px solid var(--line-strong);
+    border-radius: 999px; color: var(--muted); font-size: 12px; text-decoration: none;
+    background: color-mix(in srgb, var(--panel) 70%, transparent); backdrop-filter: blur(8px);
+  }
+  .start-customize:hover { border-color: var(--accent-border); color: var(--accent-text); }
+  .start-stage {
+    flex: 1; display: flex; flex-direction: column; justify-content: center;
+    width: 100%; max-width: 800px; margin: 0 auto; padding: 54px 0 64px; text-align: center;
+  }
+  .start-date {
+    margin: 0; color: var(--faint); font-size: 11px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.15em;
+  }
+  .start-stage h1 {
+    margin: 13px 0 10px; font-size: clamp(34px, 6vw, 58px); line-height: 1.05;
+    font-weight: 600; letter-spacing: -0.045em;
+  }
+  .start-lede { margin: 0 auto; max-width: 34em; color: var(--muted); font-size: 14.5px; }
+  .start-search {
+    display: flex; align-items: center; gap: 10px; width: 100%; max-width: 620px;
+    margin: 32px auto 0; padding: 6px 6px 6px 16px; border: 1px solid var(--line-strong);
+    border-radius: 16px; background: color-mix(in srgb, var(--panel) 86%, transparent);
+    box-shadow: 0 22px 60px -42px var(--shadow); backdrop-filter: blur(14px); text-align: left;
+  }
+  .start-search:focus-within {
+    border-color: var(--accent); box-shadow: 0 0 0 4px var(--accent-soft), 0 22px 60px -42px var(--shadow);
+  }
+  .start-search > svg { width: 18px; height: 18px; flex: none; color: var(--faint); }
+  .start-search input {
+    flex: 1; min-width: 0; height: 44px; padding: 0; border: 0; outline: none;
+    background: transparent; color: var(--text); font: inherit; font-size: 15px;
+  }
+  .start-search input::placeholder { color: var(--faint); }
+  .start-search button {
+    width: 40px; height: 40px; flex: none; display: grid; place-items: center;
+    border-radius: 11px; background: var(--accent-soft); color: var(--accent-text);
+  }
+  .start-search button:hover { background: var(--accent); color: var(--panel); }
+  .start-search button svg { width: 18px; height: 18px; }
+  .cards.start-links {
+    grid-template-columns: repeat(4, minmax(0, 1fr)); margin-top: 30px; text-align: left;
+  }
+  .cards.start-links a {
+    display: flex; align-items: flex-start; gap: 10px; padding: 13px;
+    background: color-mix(in srgb, var(--panel) 76%, transparent); backdrop-filter: blur(8px);
+  }
+  .start-link-icon {
+    display: grid; place-items: center; width: 31px; height: 31px; flex: none;
+    border-radius: 9px; background: var(--accent-soft); color: var(--accent-text);
+  }
+  .start-link-icon svg { width: 16px; height: 16px; }
+  .start-link-copy { min-width: 0; }
+  .cards.start-links strong { margin-bottom: 2px; font-size: 12.5px; }
+  .cards.start-links span span { font-size: 11.5px; line-height: 1.45; }
+  .start-import { display: flex; align-items: center; justify-content: center; gap: 8px; flex-wrap: wrap; margin: 18px 0 0; color: var(--faint); font-size: 11.5px; }
+  .start-import .action { margin-left: 0; }
+  .start-tips { max-width: 640px; margin: 22px auto 0; }
+  .start-clock {
+    display: flex; flex-direction: column; align-items: center; gap: 5px;
+    margin: 0 0 24px;
+  }
+  .start-clock time {
+    color: var(--text); font-size: clamp(44px, 7vw, 76px); font-weight: 500;
+    line-height: 1; letter-spacing: -0.055em; font-variant-numeric: tabular-nums;
+  }
+  .start-clock span {
+    color: var(--faint); font-size: 11px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.13em;
+  }
+  .start-clock + .start-date { margin-top: 2px; }
+  .start-news {
+    margin: 28px auto 0; padding: 13px 16px; width: 100%; text-align: left;
+    border: 1px solid var(--line); border-radius: 15px;
+    background: color-mix(in srgb, var(--panel) 82%, transparent);
+    box-shadow: 0 22px 60px -50px var(--shadow); backdrop-filter: blur(12px);
+  }
+  .start-news-head { display: flex; align-items: baseline; gap: 12px; }
+  .start-news-head h2 {
+    flex: 1; margin: 0; color: var(--faint); font-size: 10.5px; font-weight: 600;
+    text-transform: uppercase; letter-spacing: 0.1em;
+  }
+  .start-news-head a { color: var(--accent-text); font-size: 11px; text-decoration: none; }
+  .start-news-head a:hover { text-decoration: underline; }
+  .start-news ul { margin: 7px 0 0; padding: 0; }
+  .start-news li + li { border-top: 1px solid var(--line); }
+  .start-news li a {
+    display: flex; align-items: baseline; gap: 16px; padding: 9px 0;
+    color: var(--text); font-size: 12.5px; text-decoration: none;
+  }
+  .start-news li a:hover span:first-child { color: var(--accent-text); }
+  .start-news li a > span:first-child { min-width: 0; flex: 1; }
+  .start-news-host { color: var(--faint); font-size: 10.5px; white-space: nowrap; }
+  .start-news-empty { margin: 8px 0 3px; color: var(--faint); font-size: 12px; }
+  .start-weather, .start-note {
+    margin: 12px auto 0; padding: 13px 16px; width: 100%; text-align: left;
+    border: 1px solid var(--line); border-radius: 15px;
+    background: color-mix(in srgb, var(--panel) 82%, transparent);
+    box-shadow: 0 22px 60px -50px var(--shadow); backdrop-filter: blur(12px);
+  }
+  .start-weather-now { display: flex; align-items: center; gap: 15px; padding: 7px 0 0; }
+  .start-weather-now strong {
+    color: var(--text); font-size: 38px; font-weight: 500;
+    line-height: 1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums;
+  }
+  .start-weather-now div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+  .start-weather-now div span:first-child { color: var(--text); font-size: 13px; }
+  .start-weather-now div span:last-child { color: var(--faint); font-size: 11.5px; }
+  .start-weather-detail { margin: 6px 0 2px; color: var(--faint); font-size: 11.5px; }
+  .start-note-hint { margin-left: auto; color: var(--faint); font-size: 10.5px; }
+  .start-note-form { display: flex; flex-direction: column; align-items: flex-start; gap: 8px; margin-top: 9px; }
+  .start-note-form textarea {
+    width: 100%; min-height: 64px; resize: vertical; padding: 9px 11px;
+    border: 1px solid var(--line-strong); border-radius: 10px;
+    background: var(--field); color: var(--text); font: inherit; font-size: 12.5px;
+    line-height: 1.5; outline: none;
+  }
+  .start-note-form textarea:focus {
+    border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .start-note-form textarea::placeholder { color: var(--faint); }
+  .start-note-form .action { cursor: pointer; }
+  .feed-picker { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 0 2px; }
+  .feed-picker .action[aria-current="true"] {
+    border-color: var(--accent); background: var(--accent-soft);
+  }
+  .start-foot {
+    display: flex; justify-content: space-between; gap: 20px; padding-top: 18px;
+    border-top: 1px solid var(--line); color: var(--faint); font-size: 11px;
+  }
+  @media (max-width: 760px) {
+    .cards.start-links { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .start-news-host { display: none; }
+  }
+  @media (max-width: 500px) {
+    .start-wrap { padding: 18px 18px 16px; }
+    .start-stage { padding: 40px 0 48px; }
+    .cards.start-links { grid-template-columns: 1fr; }
+    .start-foot span:last-child { display: none; }
+  }
+
+  /* Background previews in Settings. */
+  .setting-label {
+    display: block; margin: 18px 0 0; color: var(--faint); font-size: 11px;
+    font-weight: 600; text-transform: uppercase; letter-spacing: 0.08em;
+  }
+  .backgrounds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+  .bg-choice {
+    display: flex; flex-direction: column; gap: 7px; padding: 7px; border: 1px solid var(--line);
+    border-radius: 10px; background: var(--raised); color: var(--text); text-align: left;
+  }
+  .bg-choice:hover { border-color: var(--line-strong); }
+  .bg-choice[aria-current="true"] { border-color: var(--accent); background: var(--accent-soft); }
+  .bg-preview {
+    display: block; width: 100%; height: 44px; border: 1px solid var(--line); border-radius: 6px;
+  }
+  .bg-preview.plain { background: var(--panel); }
+  .bg-preview.glow {
+    background: radial-gradient(circle at 22% 0%, var(--accent-soft), transparent 72%), var(--panel);
+  }
+  .bg-preview.grid {
+    background-color: var(--panel);
+    background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px);
+    background-size: 9px 9px;
+  }
+  .bg-preview.ember {
+    background: radial-gradient(circle at 78% 0%, rgba(255, 151, 94, 0.38), transparent 70%), var(--panel);
+  }
+  .bg-choice .bg-name { font-size: 11.5px; font-weight: 500; }
+  @media (max-width: 560px) { .backgrounds { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
+  .theme-form { margin-top: 10px; }
+  .theme-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
+  .theme-field { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 11.5px; }
+  .theme-field .text-field { width: 100%; }
+  .theme-field select {
+    height: 32px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: 8px;
+    background: var(--field); color: var(--text); font: inherit; outline: none;
+  }
+  .theme-field select:focus { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
+  .colour-input { display: flex; align-items: center; gap: 8px; }
+  .colour-input input[type="color"] {
+    width: 40px; height: 32px; padding: 2px; border: 1px solid var(--line-strong);
+    border-radius: 8px; background: var(--field); cursor: pointer;
+  }
+  .colour-input code { font-size: 10.5px; }
+  .theme-actions { display: flex; align-items: center; gap: 10px; margin-top: 13px; }
+  .theme-actions button { cursor: pointer; }
+  .custom-theme-row {
+    display: flex; align-items: center; gap: 9px; margin-top: 10px;
+    padding-top: 10px; border-top: 1px solid var(--line);
+  }
+  .custom-theme-row .name { flex: 1; font-size: 12.5px; }
+  @media (max-width: 560px) { .theme-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+
   kbd, code {
     padding: 1px 6px; border: 1px solid var(--line-strong); border-radius: 5px;
     background: var(--raised); color: var(--muted); font: inherit; font-size: 11px;
@@ -438,7 +710,19 @@ function accentCss(accent) {
   return `:root{${block('dark')}}@media (prefers-color-scheme: light){:root{${block('light')}}}`;
 }
 
-function layout({ title, body, nonce, script, section, accent }) {
+function layout({
+  title,
+  body,
+  nonce,
+  script,
+  section,
+  accent,
+  bare = false,
+  bodyClass = '',
+  mainClass = '',
+}) {
+  const accentHueValue = typeof accent === 'string' ? accent : accent?.hue;
+  const themeOverride = typeof accent === 'object' ? (accent?.style ?? '') : '';
   const navLink = (page, label) =>
     page === section
       ? `<span>${label}</span>`
@@ -450,10 +734,13 @@ function layout({ title, body, nonce, script, section, accent }) {
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>${escapeHtml(title)}</title>
-<style>${STYLE}${accentCss(accent)}</style>
+<style>${STYLE}${accentCss(accentHueValue)}${themeOverride}</style>
 </head>
-<body>
-<header>
+<body${bodyClass ? ` class="${escapeHtml(bodyClass)}"` : ''}>
+${
+  bare
+    ? ''
+    : `<header>
   <a class="brand" href="${escapeHtml(internalUrl('newtab'))}">${markMarkup('nav')}${escapeHtml(brand.name)}</a>
   <nav>
     ${navLink('bookmarks', 'Bookmarks')}
@@ -462,8 +749,9 @@ function layout({ title, body, nonce, script, section, accent }) {
     ${navLink('addons', 'Add-ons')}
     ${navLink('settings', 'Settings')}
   </nav>
-</header>
-<main>${body}</main>
+</header>`
+}
+<main${mainClass ? ` class="${escapeHtml(mainClass)}"` : ''}>${body}</main>
 ${nonce && script ? `<script nonce="${nonce}">${script}</script>` : ''}
 </body>
 </html>`;
@@ -517,45 +805,295 @@ const SETTINGS_SCRIPT = `
 })();
 `;
 
-function newTabPage({ accent, settings, bookmarkCount = 0 }) {
-  const showCards = settings?.newTabCards !== false;
-  const showTips = settings?.newTabTips !== false;
+const START_ICONS = {
+  bookmarks: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M6 3.5h12v17l-6-4-6 4z"/></svg>',
+  history: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="8.5"/><path d="M12 7.5V12l3 2"/></svg>',
+  sites: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"><path d="M12 3 5 6v5c0 4.4 2.8 8.1 7 10 4.2-1.9 7-5.6 7-10V6z"/><path d="m9 12 2 2 4-4"/></svg>',
+  settings: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"><path d="M4 7h9M17 7h3M4 17h4M12 17h8"/><circle cx="15" cy="7" r="2"/><circle cx="10" cy="17" r="2"/></svg>',
+};
+
+const START_SEARCH_SCRIPT = `
+(function () {
+  var form = document.getElementById('start-search');
+  var input = document.getElementById('start-query');
+  if (!form || !input) return;
+  form.addEventListener('submit', function (event) {
+    event.preventDefault();
+    var query = input.value.trim();
+    if (!query) { input.focus(); return; }
+    var template = form.getAttribute('data-template') || '';
+    if (template.indexOf('%s') === -1) return;
+    window.location.href = template.replace('%s', encodeURIComponent(query));
+  });
+})();
+`;
+
+const START_CLOCK_SCRIPT = `
+(function () {
+  var time = document.getElementById('start-clock-time');
+  if (!time) return;
+  var date = document.getElementById('start-clock-date');
+  var timeFormat = new Intl.DateTimeFormat(undefined, { hour: 'numeric', minute: '2-digit' });
+  var dateFormat = new Intl.DateTimeFormat(undefined, { weekday: 'long', month: 'long', day: 'numeric' });
+  function tick() {
+    var now = new Date();
+    time.textContent = timeFormat.format(now);
+    if (date) date.textContent = dateFormat.format(now);
+  }
+  tick();
+  window.setInterval(tick, 1000);
+})();
+`;
+
+function greetingForHour(hour) {
+  if (hour < 5) return 'Good night';
+  if (hour < 12) return 'Good morning';
+  if (hour < 18) return 'Good afternoon';
+  return 'Good evening';
+}
+
+function startLink(page, icon, title, detail) {
+  return `<a href="${escapeHtml(internalUrl(page))}">
+    <span class="start-link-icon" aria-hidden="true">${START_ICONS[icon]}</span>
+    <span class="start-link-copy"><strong>${escapeHtml(title)}</strong><span>${escapeHtml(
+      detail,
+    )}</span></span>
+  </a>`;
+}
+
+function newTabPage({
+  accent,
+  settings,
+  bookmarkCount = 0,
+  nonce,
+  now = new Date(),
+  news = null,
+  newsError = false,
+  weather = null,
+  weatherError = false,
+}) {
+  const custom = settings?.newTabMode === 'custom';
+  const showSearch = settings?.newTabSearch !== false;
+  const showClock = custom && settings?.newTabClock === true;
+  const showNews = custom && settings?.newTabNews === true;
+  const showWeather = custom && settings?.newTabWeather === true;
+  const showScratchpad = custom && settings?.newTabScratchpad === true;
+  const showCards = custom && settings?.newTabCards === true;
+  const showTips = custom && settings?.newTabTips === true;
+  const showGreeting = custom && settings?.newTabGreetingShow === true;
+  const showDate = custom && settings?.newTabDate === true;
+  const showTagline = custom && settings?.newTabTagline === true;
+  const showCustomize = custom && settings?.newTabCustomize === true;
+  const showImport = custom && settings?.newTabImport === true;
+  const showFooter = custom && settings?.newTabFooter === true;
+  const background = NEW_TAB_BACKGROUNDS.includes(settings?.newTabBackground)
+    ? settings.newTabBackground
+    : 'plain';
+  const customGreeting = (settings?.newTabGreeting ?? '').trim();
+  const greeting = customGreeting || greetingForHour(now.getHours());
+  const dateLabel = now.toLocaleDateString(undefined, {
+    weekday: 'long',
+    month: 'long',
+    day: 'numeric',
+  });
+  const clockLabel = now.toLocaleTimeString(undefined, { hour: 'numeric', minute: '2-digit' });
+  const clock = showClock
+    ? `<div class="start-clock">
+      <time id="start-clock-time" datetime="${escapeHtml(now.toISOString())}">${escapeHtml(
+        clockLabel,
+      )}</time>
+      <span id="start-clock-date">${escapeHtml(dateLabel)}</span>
+    </div>`
+    : '';
+
+  const newsRows = Array.isArray(news?.items)
+    ? news.items
+        .filter((item) => item && isWebUrl(item.url))
+        .slice(0, 8)
+        .map((item) => {
+          const host = hostFromUrl(item.url);
+          return `<li><a href="${escapeHtml(item.url)}"><span>${escapeHtml(
+            item.title,
+          )}</span><span class="start-news-host">${escapeHtml(host)}</span></a></li>`;
+        })
+        .join('')
+    : '';
+  const newsCard = showNews
+    ? `<section class="start-news" aria-label="News feed">
+      <header class="start-news-head">
+        <h2>${escapeHtml(String(news?.title || 'Top stories').slice(0, 80))}</h2>
+        ${actionForm('newtab', { refreshNews: '1' }, 'Refresh', { className: 'action' })}
+        <a href="${escapeHtml(internalUrl('settings'))}">Change</a>
+      </header>
+      ${
+        newsRows
+          ? `<ul>${newsRows}</ul>`
+          : `<p class="start-news-empty">${
+              newsError
+                ? 'That feed could not be loaded. Check the address in Settings.'
+                : 'No stories in the feed right now.'
+            }</p>`
+      }
+    </section>`
+    : '';
+  const weatherCard = showWeather
+    ? `<section class="start-weather" aria-label="Weather">
+      <header class="start-news-head">
+        <h2>Weather</h2>
+        ${actionForm('newtab', { refreshWeather: '1' }, 'Refresh', { className: 'action' })}
+        <a href="${escapeHtml(internalUrl('settings'))}">Change</a>
+      </header>
+      ${
+        weather
+          ? `<div class="start-weather-now">
+            <strong>${escapeHtml(String(weather.temperature))}\u00b0C</strong>
+            <div><span>${escapeHtml(weather.condition)}</span><span>${escapeHtml(
+              [weather.place, weather.country].filter(Boolean).join(', '),
+            )}</span></div>
+          </div>
+          <p class="start-weather-detail">
+            ${weather.high === null || weather.low === null ? '' : `High ${escapeHtml(String(weather.high))}\u00b0 \u00b7 Low ${escapeHtml(String(weather.low))}\u00b0`}
+            ${weather.wind === null ? '' : `\u00b7 Wind ${escapeHtml(String(weather.wind))} km/h`}
+          </p>`
+          : `<p class="start-news-empty">${
+              weatherError
+                ? 'That weather could not be loaded. Check the place in Settings.'
+                : settings?.weatherPlace
+                  ? 'Weather is unavailable right now.'
+                  : 'Add a place in Settings to show the weather.'
+            }</p>`
+      }
+    </section>`
+    : '';
+  const noteCard = showScratchpad
+    ? `<section class="start-note" aria-label="Scratch note">
+      <header class="start-news-head">
+        <h2>Scratch note</h2>
+        <span class="start-note-hint">Only on this machine</span>
+      </header>
+      <form class="start-note-form" method="post" action="${escapeHtml(internalUrl('newtab'))}">
+        <textarea name="note" maxlength="1000" rows="3"
+          placeholder="Write something to keep here…">${escapeHtml(settings?.newTabNote ?? '')}</textarea>
+        <button class="action" type="submit">Save note</button>
+      </form>
+    </section>`
+    : '';
+
+  const engine =
+    settings?.searchEngine === 'custom' && isSearchTemplate(settings.searchTemplate)
+      ? null
+      : SEARCH_ENGINES[settings?.searchEngine] ?? SEARCH_ENGINES.duckduckgo;
+  const searchTemplate =
+    settings?.searchEngine === 'custom' && isSearchTemplate(settings.searchTemplate)
+      ? settings.searchTemplate
+      : engine.template;
+  const searchLabel = engine ? `Search with ${engine.label}` : 'Search the web';
+  const search = showSearch
+    ? `<form class="start-search" id="start-search" data-template="${escapeHtml(
+        searchTemplate,
+      )}">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" aria-hidden="true"><circle cx="10.5" cy="10.5" r="6.5"/><path d="m15.5 15.5 4.5 4.5"/></svg>
+      <input id="start-query" name="q" type="search" placeholder="${escapeHtml(
+        searchLabel,
+      )}" autocomplete="off" spellcheck="false" aria-label="${escapeHtml(searchLabel)}">
+      <button type="submit" aria-label="Search">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" aria-hidden="true"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      </button>
+    </form>`
+    : '';
   const cards = showCards
-    ? `<div class="cards">
-      <a href="${escapeHtml(internalUrl('bookmarks'))}"><strong>Bookmarks</strong><span>Pages you kept, saved on this machine</span></a>
-      <a href="${escapeHtml(internalUrl('history'))}"><strong>History</strong><span>Search everything you visited</span></a>
-      <a href="${escapeHtml(internalUrl('sites'))}"><strong>Site exceptions</strong><span>Every permission and allow-rule you granted</span></a>
-      <a href="${escapeHtml(internalUrl('settings'))}"><strong>Settings</strong><span>Theme, accent, search engine and DNS</span></a>
+    ? `<div class="cards start-links">
+      ${startLink(
+        'bookmarks',
+        'bookmarks',
+        'Bookmarks',
+        bookmarkCount > 0
+          ? `${bookmarkCount} page${bookmarkCount === 1 ? '' : 's'} kept`
+          : 'Pages you keep',
+      )}
+      ${startLink('history', 'history', 'History', 'Everything you visited')}
+      ${startLink('settings', 'settings', 'Customize', 'Make this page yours')}
+      ${startLink('sites', 'sites', 'Site exceptions', 'Permissions and filters')}
     </div>`
     : '';
   // A browser with nothing in it is a browser people try once, so the empty
-  // state says where the bookmarks can come from and opens the picker in one
-  // click. It goes away as soon as there is something kept.
+  // state can offer where bookmarks come from. It is opt-in like every other
+  // section, because the default page is only the mark and the search field.
   const importNote =
-    bookmarkCount === 0
-      ? `<p class="footnote">Coming from another browser? ${actionForm(
+    showImport && bookmarkCount === 0
+      ? `<div class="start-import"><span>Coming from another browser?</span>${actionForm(
           'bookmarks',
           { import: '1' },
           'Import your bookmarks',
-        )}</p>`
+        )}</div>`
       : '';
   const tips = showTips
-    ? `<p class="footnote">
-      Type a URL or a search above, or press <kbd>Ctrl</kbd>+<kbd>L</kbd> to jump to the address bar.
-      <kbd>Ctrl</kbd>+<kbd>F</kbd> finds text, <kbd>Ctrl</kbd>+<kbd>,</kbd> opens settings,
-      <kbd>Ctrl</kbd>+<kbd>+</kbd> zooms the page (remembered per site).
-      Trackers, ads and known malicious hosts are blocked before they load.
+    ? `<p class="start-tips footnote">
+      Press <kbd>Ctrl</kbd>+<kbd>L</kbd> to jump to the address bar. <kbd>Ctrl</kbd>+<kbd>F</kbd>
+      finds text, <kbd>Ctrl</kbd>+<kbd>,</kbd> opens settings, and
+      <kbd>Ctrl</kbd>+<kbd>+</kbd> zooms the page. Trackers, ads and known malicious
+      hosts are blocked before they load.
     </p>`
     : '';
 
-  const body = `
-    <div class="hero">
-      ${markMarkup('hero')}
-      <h1>${escapeHtml(brand.name)}</h1>
-      <p>${escapeHtml(brand.tagline)}</p>
-    </div>
-    ${cards}${importNote}${tips}`;
-  return layout({ title: brand.name, body, section: 'newtab', accent });
+  const body = custom
+    ? `
+    <div class="start-wrap">
+      <header class="start-top">
+        <a class="brand" href="${escapeHtml(internalUrl('newtab'))}">${markMarkup(
+          'start',
+        )}${escapeHtml(brand.name)}</a>
+        ${
+          showCustomize
+            ? `<a class="start-customize" href="${escapeHtml(
+                internalUrl('settings'),
+              )}">Customize</a>`
+            : ''
+        }
+      </header>
+      <section class="start-stage">
+        ${clock}
+        ${showDate ? `<p class="start-date">${escapeHtml(dateLabel)}</p>` : ''}
+        ${showGreeting ? `<h1>${escapeHtml(greeting)}</h1>` : ''}
+        ${showTagline ? `<p class="start-lede">${escapeHtml(brand.tagline)}</p>` : ''}
+        ${search}
+        ${cards}
+        ${weatherCard}
+        ${newsCard}
+        ${noteCard}
+        ${importNote}
+        ${tips}
+      </section>
+      ${
+        showFooter
+          ? `<footer class="start-foot">
+        <span>Private by default. Nothing here is synced.</span>
+        <span>Trackers and known malicious hosts are blocked before they load.</span>
+      </footer>`
+          : ''
+      }
+    </div>`
+    : `
+    <div class="start-minimal">
+      <a class="start-emblem" href="${escapeHtml(internalUrl('newtab'))}" aria-label="${escapeHtml(
+        brand.name,
+      )}">
+        ${markMarkup('start')}
+        <span class="start-wordmark">${escapeHtml(brand.name)}</span>
+      </a>
+      ${search}
+    </div>`;
+  return layout({
+    title: brand.name,
+    body,
+    section: 'newtab',
+    accent,
+    bare: true,
+    bodyClass: `start-page start-bg-${background} ${custom ? 'start-custom-page' : 'start-minimal-page'}`,
+    mainClass: 'start-main',
+    nonce: showSearch || showClock ? nonce : undefined,
+    script: `${showSearch ? START_SEARCH_SCRIPT : ''}${showClock ? START_CLOCK_SCRIPT : ''}`,
+  });
 }
 
 /**
@@ -683,7 +1221,7 @@ function bookmarksPage({ store, params, nonce, accent, favicons }) {
 
   const body = `
     <h1>Bookmarks</h1>
-    <p class="sub">${total} saved on this machine. Nothing is synced anywhere.</p>
+    <p class="sub">${total} saved on this machine. Nothing leaves this device.</p>
     ${notice}
     <div class="pick">
       ${actionForm('bookmarks', { import: '1' }, 'Import from another browser…')}
@@ -1100,12 +1638,6 @@ function addonsPage({ addons, params, accent, blocking = true }) {
   return layout({ title: `${brand.name} — Add-ons`, body, section: 'addons', accent });
 }
 
-const THEME_LABELS = {
-  system: { label: 'System', hint: 'Follow the operating system' },
-  light: { label: 'Light', hint: 'Always light' },
-  dark: { label: 'Dark', hint: 'Always dark' },
-};
-
 const DENSITY_LABELS = {
   comfortable: { label: 'Comfortable', hint: 'Tab strip and toolbar at full height' },
   compact: { label: 'Compact', hint: 'Shorter chrome, more page' },
@@ -1115,6 +1647,23 @@ const STARTUP_COPY = {
   restore: { label: 'Continue where you left off', hint: 'Restore the last window’s tabs' },
   newtab: { label: 'Open the new tab page', hint: 'Start with a clean tab' },
   homepage: { label: 'Open my homepage', hint: 'The address below' },
+};
+
+const NEW_TAB_BACKGROUND_COPY = {
+  plain: 'Plain',
+  glow: 'Glow',
+  grid: 'Grid',
+  ember: 'Ember',
+};
+
+const START_PAGE_COPY = {
+  minimal: { label: 'Minimal', hint: 'The mark and search field only' },
+  custom: { label: 'Custom', hint: 'Choose the sections below' },
+};
+
+const NEW_TAB_POSITION_COPY = {
+  end: { label: 'At the end of the strip', hint: 'The next tab joins the last one' },
+  'after-current': { label: 'After the current tab', hint: 'Keep related tabs together' },
 };
 
 const DNS_COPY = {
@@ -1161,9 +1710,14 @@ function settingsPage({
   cleared = '',
   defaultStatus = null,
   activeLists = '',
+  resolvedTheme = null,
 }) {
   const settings = store.settings();
   const bookmarks = store.listBookmarks('').length;
+  const editingTheme = settings.customThemes.find((theme) => theme.id === params.get('edit'));
+  const currentTheme =
+    resolvedTheme ||
+    resolveTheme(settings.theme, settings.customThemes, false);
 
   const imported = params.get('imported');
   const skipped = Number(params.get('skipped')) || 0;
@@ -1211,9 +1765,96 @@ function settingsPage({
       { className: 'choice', current: selected },
     );
 
-  const themeChoices = Object.entries(THEME_LABELS)
-    .map(([value, copy]) => choice({ theme: value }, copy, settings.theme === value))
+  const themeChoices = [
+    ...THEMES.map((value) => ({
+      id: value,
+      label: THEME_PRESETS[value].label,
+      hint: THEME_PRESETS[value].hint,
+    })),
+    ...settings.customThemes.map((theme) => ({
+      id: theme.id,
+      label: theme.name,
+      hint: `Saved theme · ${theme.mode}`,
+    })),
+  ]
+    .map((theme) =>
+      choice(
+        { theme: theme.id },
+        { label: theme.label, hint: theme.hint },
+        settings.theme === theme.id,
+      ),
+    )
     .join('');
+
+  const customThemeRows = settings.customThemes
+    .map(
+      (theme) => `<div class="custom-theme-row">
+        <span class="name">${escapeHtml(theme.name)}<br><span class="note">${escapeHtml(
+          theme.mode,
+        )} · ${escapeHtml(theme.bg)} background</span></span>
+        <a class="action" href="${escapeHtml(
+          internalUrl('settings', { edit: theme.id }),
+        )}">Edit</a>
+        ${actionForm('settings', { themeDelete: theme.id }, 'Delete', {
+          className: 'action deny',
+        })}
+      </div>`,
+    )
+    .join('');
+
+  const themeSource = editingTheme || {
+    name: '',
+    mode: currentTheme.mode,
+    bg: currentTheme.surfaces['--bg'],
+    panel: currentTheme.surfaces['--panel'],
+    text: currentTheme.surfaces['--text'],
+    muted: currentTheme.surfaces['--muted'],
+  };
+  const themeEditor = `
+    <form class="theme-form" method="post" action="${escapeHtml(internalUrl('settings'))}">
+      <input type="hidden" name="themeSave" value="1">
+      ${
+        editingTheme
+          ? `<input type="hidden" name="themeEdit" value="${escapeHtml(editingTheme.id)}">`
+          : ''
+      }
+      <div class="theme-grid">
+        <label class="theme-field">Name
+          <input class="text-field" name="themeName" type="text" maxlength="24" required
+            spellcheck="false" autocomplete="off" value="${escapeHtml(themeSource.name)}"
+            placeholder="My theme">
+        </label>
+        <label class="theme-field">Base
+          <select name="themeMode" aria-label="Theme base mode">
+            <option value="dark" ${themeSource.mode === 'dark' ? 'selected' : ''}>Dark surfaces</option>
+            <option value="light" ${themeSource.mode === 'light' ? 'selected' : ''}>Light surfaces</option>
+          </select>
+        </label>
+        ${['bg', 'panel', 'text', 'muted']
+          .map(
+            (key) => `<label class="theme-field">${
+              { bg: 'Background', panel: 'Panel', text: 'Text', muted: 'Muted text' }[key]
+            }
+              <span class="colour-input">
+                <input type="color" name="theme${key[0].toUpperCase()}${key.slice(1)}" value="${escapeHtml(
+                  themeSource[key],
+                )}" aria-label="Theme ${key} colour">
+                <code>${escapeHtml(themeSource[key])}</code>
+              </span>
+            </label>`,
+          )
+          .join('')}
+      </div>
+      <div class="theme-actions">
+        <button class="action" type="submit">${editingTheme ? 'Save changes' : 'Save theme'}</button>
+        ${
+          editingTheme
+            ? `<a class="action deny" href="${escapeHtml(internalUrl('settings'))}">Cancel</a>`
+            : '<span class="pick-hint">Starts from the colours currently on screen.</span>'
+        }
+      </div>
+    </form>
+    ${customThemeRows}`;
 
   const swatches = Object.entries(ACCENTS)
     .map(([value, hex]) =>
@@ -1273,6 +1914,38 @@ function settingsPage({
     choice({ startup: mode }, STARTUP_COPY[mode], settings.startupMode === mode),
   ).join('');
 
+  const newTabPositionChoices = NEW_TAB_POSITIONS.map((value) =>
+    choice(
+      { tabPosition: value },
+      NEW_TAB_POSITION_COPY[value],
+      settings.newTabPosition === value,
+    ),
+  ).join('');
+
+  const startPageChoices = START_PAGE_MODES.map((value) =>
+    choice({ startStyle: value }, START_PAGE_COPY[value], settings.newTabMode === value),
+  ).join('');
+
+  const backgroundChoices = NEW_TAB_BACKGROUNDS.map((value) =>
+    actionForm(
+      'settings',
+      { background: value },
+      `<span class="bg-preview ${value}" aria-hidden="true"></span>
+      <span class="bg-name">${escapeHtml(NEW_TAB_BACKGROUND_COPY[value])}</span>`,
+      { className: 'bg-choice', current: settings.newTabBackground === value },
+    ),
+  ).join('');
+
+  const greetingRow = `
+      <form class="kv" method="post" action="${escapeHtml(internalUrl('settings'))}">
+        <span class="name">Greeting<br><span class="note">Leave blank for a greeting that follows the time of day</span></span>
+        <input class="text-field" id="new-tab-greeting" name="greeting" type="text"
+          maxlength="40" spellcheck="false" autocomplete="off" aria-label="Start page greeting"
+          value="${escapeHtml(settings.newTabGreeting)}"
+          placeholder="Good evening">
+        <button class="action" id="new-tab-greeting-save" type="submit">Save</button>
+      </form>`;
+
   const homepageRow = `
       <form class="kv" method="post" action="${escapeHtml(internalUrl('settings'))}">
         <span class="name">Homepage<br><span class="note">Used when Flint opens your homepage</span></span>
@@ -1297,6 +1970,36 @@ function settingsPage({
           value="${escapeHtml(settings.searchTemplate)}"
           placeholder="https://search.example/?q=%s">
         <button class="action" id="search-template-save" type="submit">Save</button>
+      </form>`;
+
+  const newsFeedRow = `
+      <form class="kv" method="post" action="${escapeHtml(internalUrl('settings'))}">
+        <span class="name">News feed URL<br><span class="note">An HTTPS RSS or Atom feed, read only while the news widget is on</span></span>
+        <input class="text-field" id="news-feed" name="newsFeed" type="url"
+          spellcheck="false" autocomplete="off" aria-label="News feed address"
+          value="${escapeHtml(settings.newsFeed)}"
+          placeholder="${escapeHtml(DEFAULT_NEWS_FEED)}">
+        <button class="action" id="news-feed-save" type="submit">Save</button>
+      </form>
+      <div class="feed-picker" aria-label="News feed presets">
+        ${NEWS_FEEDS.map((feed) =>
+          actionForm(
+            'settings',
+            { newsFeed: feed.url },
+            escapeHtml(feed.label),
+            { className: 'action', current: settings.newsFeed === feed.url },
+          ),
+        ).join('')}
+      </div>`;
+
+  const weatherPlaceRow = `
+      <form class="kv" method="post" action="${escapeHtml(internalUrl('settings'))}">
+        <span class="name">Weather place<br><span class="note">A city or postal code; sent to Open-Meteo only while the weather widget is on</span></span>
+        <input class="text-field" id="weather-place" name="weatherPlace" type="text"
+          spellcheck="false" autocomplete="off" aria-label="Weather place" maxlength="80"
+          value="${escapeHtml(settings.weatherPlace)}"
+          placeholder="Berlin">
+        <button class="action" id="weather-place-save" type="submit">Save</button>
       </form>`;
 
   const toggleRow = (label, note, param, shown, labels = {}) => {
@@ -1360,7 +2063,11 @@ function settingsPage({
     ${
       params.get('bad') === 'homepage'
         ? '<p class="notice error" role="status">Homepage must be a full http:// or https:// address.</p>'
-        : ''
+        : params.get('bad') === 'theme'
+          ? '<p class="notice error" role="status">That theme needs a name and four valid colours.</p>'
+          : params.get('bad') === 'news'
+            ? '<p class="notice error" role="status">The news feed must be an HTTPS address.</p>'
+            : ''
     }
 
     <div class="card">
@@ -1374,6 +2081,9 @@ function settingsPage({
 
     <div class="card">
       <h2>Appearance</h2>
+      <p class="footnote" style="margin-top:0">
+        A theme sets the page surfaces. The accent is chosen separately and works with every theme.
+      </p>
       <div class="choices">${themeChoices}</div>
       <div class="accent-row">
         <span class="caption">Accent</span>
@@ -1382,6 +2092,8 @@ function settingsPage({
           settings.accent === 'custom' ? settings.accentCustom : '',
         )}</span>
       </div>
+      <span class="setting-label">Theme studio</span>
+      ${themeEditor}
     </div>
 
     <div class="card">
@@ -1417,6 +2129,30 @@ function settingsPage({
         'Show it whenever there is a tab to reopen',
         'toolbarClosed',
         settings.showClosedButton,
+      )}
+      ${toggleRow(
+        'Home button',
+        'Open your homepage, or a new tab when none is set',
+        'toolbarHome',
+        settings.showHomeButton,
+      )}
+      ${toggleRow(
+        'Bookmarks button',
+        'Open the bookmarks page from the toolbar',
+        'toolbarBookmarks',
+        settings.showBookmarksButton,
+      )}
+      ${toggleRow(
+        'Bookmarks bar',
+        'Show a row of bookmarks under the toolbar',
+        'bookmarksBar',
+        settings.showBookmarksBar,
+      )}
+      ${toggleRow(
+        'History button',
+        'Open the history page from the toolbar',
+        'toolbarHistory',
+        settings.showHistoryButton,
       )}
       ${toggleRow(
         'Reduce motion',
@@ -1457,10 +2193,47 @@ function settingsPage({
     </div>
 
     <div class="card">
-      <h2>New tab</h2>
-      ${toggleRow('Shortcut cards', 'Links to bookmarks, history and settings', 'cards', settings.newTabCards)}
-      ${toggleRow('Keyboard hints', 'The shortcut reminder under the cards', 'tips', settings.newTabTips)}
+      <h2>Start page</h2>
+      <p class="footnote" style="margin-top:0">
+        Minimal is the default: the mark and search field, nothing else. Custom adds only
+        the sections you turn on. Changes appear the next time the page is opened.
+      </p>
+      <div class="choices">${startPageChoices}</div>
+      <span class="setting-label">Background</span>
+      <div class="backgrounds">${backgroundChoices}</div>
+      <span class="setting-label">Custom sections</span>
+      ${greetingRow}
+      ${toggleRow('Greeting', 'Show the greeting above the search field', 'greetingShow', settings.newTabGreetingShow)}
+      ${toggleRow('Date', 'Show today’s weekday and date', 'startDate', settings.newTabDate)}
+      ${toggleRow('Tagline', 'Show the Flint tagline', 'startTagline', settings.newTabTagline)}
+      ${toggleRow('Search bar', 'Search the web without leaving the start page', 'startSearch', settings.newTabSearch)}
+      ${toggleRow('Quick links', 'Bookmarks, history, customization and site exceptions', 'cards', settings.newTabCards)}
+      ${toggleRow('Customize link', 'A shortcut to Settings in the top corner', 'startCustomize', settings.newTabCustomize)}
+      ${toggleRow('Bookmark import', 'Offer to import bookmarks while the list is empty', 'startImport', settings.newTabImport)}
+      ${toggleRow('Keyboard hints', 'The shortcut reminder under the quick links', 'tips', settings.newTabTips)}
+      ${toggleRow('Footer', 'Privacy and blocking notes along the bottom', 'startFooter', settings.newTabFooter)}
+      <span class="setting-label">Optional widgets</span>
+      ${toggleRow('Clock', 'Show a live clock above the search field', 'startClock', settings.newTabClock)}
+      ${toggleRow('Weather', 'Current conditions and today’s range for one place', 'startWeather', settings.newTabWeather)}
+      ${weatherPlaceRow}
+      ${toggleRow('News feed', 'Show headlines from one RSS or Atom feed', 'startNews', settings.newTabNews)}
+      ${newsFeedRow}
+      ${toggleRow('Scratch note', 'A small note that stays on this machine', 'startScratchpad', settings.newTabScratchpad)}
+      <p class="footnote" style="margin-top:8px">
+        Weather and feeds are fetched in the browser process only while their widget is on;
+        the page itself still makes no network requests. Weather data is provided by
+        Open-Meteo. The scratch note is stored in the local profile and is never sent
+        anywhere.
+      </p>
+      <span class="setting-label">Spelling</span>
       ${toggleRow('Check spelling', 'Underline misspelled words and offer suggestions in the right-click menu', 'spelling', settings.spellcheck, { on: 'On', off: 'Off' })}
+    </div>
+
+    <div class="card">
+      <h2>Tabs</h2>
+      <div class="choices">${newTabPositionChoices}</div>
+      ${toggleRow('Site icons', 'Show each site’s icon in the tab strip', 'tabIcons', settings.showTabIcons, { on: 'Shown', off: 'Hidden' })}
+      ${toggleRow('Close buttons on every tab', 'Turn off to show them only on the active tab', 'tabCloseAll', settings.showAllTabCloseButtons, { on: 'Every tab', off: 'Active tab' })}
     </div>
 
     <div class="card">
@@ -1801,6 +2574,7 @@ function registerInternalPages(
     store,
     siteContext = () => ({ blockedHosts: [] }),
     onChangeSetting = () => {},
+    bookmarksChanged = () => {},
     addons = null,
     favicons = null,
     version = '',
@@ -1828,7 +2602,23 @@ function registerInternalPages(
     const form = request.method === 'POST' ? await readActionForm(request) : new URLSearchParams();
 
     const settings = store.settings();
-    const accent = accentHue(settings.accent, settings.accentCustom);
+    const resolvedTheme = resolveTheme(
+      settings.theme,
+      settings.customThemes,
+      nativeTheme.shouldUseDarkColors,
+    );
+    // Page functions pass this through to layout; the extra generated block is
+    // only present for a named or saved theme with its own palette.
+    const accent = {
+      hue: accentHue(settings.accent, settings.accentCustom),
+      style: themeStyleCss(
+        settings.theme,
+        settings.customThemes,
+        settings.accent,
+        settings.accentCustom,
+        nativeTheme.shouldUseDarkColors,
+      ),
+    };
 
     /** What the platform says about being the default browser, or null. */
     const readDefaultBrowser = async () => {
@@ -1861,7 +2651,9 @@ function registerInternalPages(
       const file = await chooseBookmarksFile(ownerWindow);
       if (!file) return null;
       try {
-        return store.addBookmarks(parseBookmarksHtml(readBookmarksFile(file)));
+        const result = store.addBookmarks(parseBookmarksHtml(readBookmarksFile(file)));
+        if (result.added > 0) bookmarksChanged();
+        return result;
       } catch (error) {
         console.error(`[${brand.slug}] bookmark import failed:`, error.message);
         return { error: true };
@@ -1936,6 +2728,98 @@ function registerInternalPages(
           return redirect(internalUrl('settings'));
         }
 
+        if (form.has('greeting')) {
+          // The normalizer also trims this, but doing it here keeps a pasted
+          // newline from looking as though it was saved.
+          onChangeSetting(
+            'newTabGreeting',
+            (form.get('greeting') ?? '').replace(/\s+/g, ' ').trim().slice(0, 40),
+          );
+          return redirect(internalUrl('settings'));
+        }
+
+        if (form.has('themeSave')) {
+          const name = cleanThemeName(form.get('themeName'));
+          const mode = String(form.get('themeMode') ?? '');
+          const colours = {
+            bg: String(form.get('themeBg') ?? '').toLowerCase(),
+            panel: String(form.get('themePanel') ?? '').toLowerCase(),
+            text: String(form.get('themeText') ?? '').toLowerCase(),
+            muted: String(form.get('themeMuted') ?? '').toLowerCase(),
+          };
+          const validColours = Object.values(colours).every((colour) =>
+            /^#[0-9a-f]{6}$/.test(colour),
+          );
+          if (!name || !['dark', 'light'].includes(mode) || !validColours) {
+            return redirect(internalUrl('settings', { bad: 'theme' }));
+          }
+
+          const editing = settings.customThemes.find(
+            (theme) => theme.id === form.get('themeEdit'),
+          );
+          if (!editing && settings.customThemes.length >= CUSTOM_THEME_LIMIT) {
+            return redirect(internalUrl('settings', { bad: 'theme' }));
+          }
+          const slug =
+            name
+              .toLowerCase()
+              .replace(/[^a-z0-9]+/g, '-')
+              .replace(/^-+|-+$/g, '')
+              .slice(0, 32) || 'theme';
+          let id = editing?.id;
+          if (!id) {
+            const used = new Set(settings.customThemes.map((theme) => theme.id));
+            id = `custom:${slug}`;
+            for (let suffix = 2; used.has(id); suffix += 1) id = `custom:${slug}-${suffix}`;
+          }
+          const saved = { id, name, mode, ...colours };
+          const customThemes = [
+            ...settings.customThemes.filter((theme) => theme.id !== id),
+            saved,
+          ];
+          onChangeSetting('customThemes', customThemes);
+          onChangeSetting('theme', id);
+          return redirect(internalUrl('settings'));
+        }
+
+        if (form.get('themeDelete')) {
+          const id = form.get('themeDelete');
+          onChangeSetting(
+            'customThemes',
+            settings.customThemes.filter((theme) => theme.id !== id),
+          );
+          if (settings.theme === id) onChangeSetting('theme', 'system');
+          return redirect(internalUrl('settings'));
+        }
+
+        if (form.has('newsFeed')) {
+          const value = String(form.get('newsFeed') ?? '')
+            .trim()
+            .slice(0, 500);
+          if (!value) {
+            onChangeSetting('newsFeed', DEFAULT_NEWS_FEED);
+            return redirect(internalUrl('settings'));
+          }
+          try {
+            const feed = new URL(value);
+            if (feed.protocol !== 'https:' || feed.username || feed.password) throw new Error();
+          } catch {
+            return redirect(internalUrl('settings', { bad: 'news' }));
+          }
+          onChangeSetting('newsFeed', value);
+          return redirect(internalUrl('settings'));
+        }
+
+        if (form.has('weatherPlace')) {
+          onChangeSetting(
+            'weatherPlace',
+            String(form.get('weatherPlace') ?? '')
+              .trim()
+              .slice(0, 80),
+          );
+          return redirect(internalUrl('settings'));
+        }
+
         const action = [
           ['theme', 'theme'],
           ['accent', 'accent'],
@@ -1946,6 +2830,9 @@ function registerInternalPages(
           ['https', 'httpsMode'],
           ['sleep', 'sleepMinutes'],
           ['startup', 'startupMode'],
+          ['tabPosition', 'newTabPosition'],
+          ['startStyle', 'newTabMode'],
+          ['background', 'newTabBackground'],
         ].find(([param]) => form.get(param));
         if (action) {
           onChangeSetting(action[1], form.get(action[0]));
@@ -1955,14 +2842,31 @@ function registerInternalPages(
         // Booleans get their own branch: a value of `off` is a truthy string and
         // would be rejected by the settings validator, not stored as `false`.
         const toggles = [
+          ['startSearch', 'newTabSearch'],
           ['cards', 'newTabCards'],
           ['tips', 'newTabTips'],
+          ['greetingShow', 'newTabGreetingShow'],
+          ['startDate', 'newTabDate'],
+          ['startTagline', 'newTabTagline'],
+          ['startCustomize', 'newTabCustomize'],
+          ['startImport', 'newTabImport'],
+          ['startFooter', 'newTabFooter'],
+          ['startClock', 'newTabClock'],
+          ['startNews', 'newTabNews'],
+          ['startWeather', 'newTabWeather'],
+          ['startScratchpad', 'newTabScratchpad'],
           ['ads', 'adBlocking'],
           ['restore', 'restoreTabsAwake'],
           ['toolbarAddons', 'showAddonsButton'],
           ['toolbarSettings', 'showSettingsButton'],
           ['toolbarDownloads', 'showDownloadsButton'],
           ['toolbarClosed', 'showClosedButton'],
+          ['toolbarHome', 'showHomeButton'],
+          ['toolbarBookmarks', 'showBookmarksButton'],
+          ['bookmarksBar', 'showBookmarksBar'],
+          ['toolbarHistory', 'showHistoryButton'],
+          ['tabIcons', 'showTabIcons'],
+          ['tabCloseAll', 'showAllTabCloseButtons'],
           ['motion', 'reduceMotion'],
           ['spelling', 'spellcheck'],
           ['askDownloads', 'downloadAsk'],
@@ -2005,6 +2909,7 @@ function registerInternalPages(
             cleared: params.get('cleared') ?? '',
             defaultStatus: await readDefaultBrowser(),
             activeLists: activeLists(),
+            resolvedTheme,
           }),
           nonce,
         );
@@ -2047,8 +2952,83 @@ function registerInternalPages(
       }
 
       if (page === 'newtab') {
+        const readNews = (fresh = false) => {
+          // Chromium's network stack keeps feeds on the same proxy, DNS policy
+          // and certificate rules as the rest of the browser.
+          const read = newsFetcher || ((url, options) =>
+            fetchNews(url, { fetchImpl: (...args) => net.fetch(...args), ...options }));
+          return read(settings.newsFeed, { fresh });
+        };
+        const readWeather = (fresh = false) => {
+          const read = weatherFetcher || ((place, options) =>
+            fetchWeather(place, { fetchImpl: (...args) => net.fetch(...args), ...options }));
+          return read(settings.weatherPlace, { fresh });
+        };
+
+        if (form.has('note')) {
+          onChangeSetting('newTabNote', form.get('note') ?? '');
+          return redirect(internalUrl('newtab'));
+        }
+        if (form.get('refreshNews')) {
+          try {
+            await readNews(true);
+          } catch {
+            return redirect(internalUrl('newtab', { news: 'error' }));
+          }
+          return redirect(internalUrl('newtab'));
+        }
+        if (form.get('refreshWeather')) {
+          try {
+            await readWeather(true);
+          } catch {
+            return redirect(internalUrl('newtab', { weather: 'error' }));
+          }
+          return redirect(internalUrl('newtab'));
+        }
+
+        const nonce = newNonce();
+        // Only a widget that is switched on reaches the network, and only from
+        // this process. A failed fetch renders the rest of the page unchanged.
+        let news = null;
+        let newsError = params.get('news') === 'error';
+        let weather = null;
+        let weatherError = params.get('weather') === 'error';
+        const reads = [];
+        if (settings.newTabMode === 'custom' && settings.newTabNews) {
+          reads.push(
+            readNews()
+              .then((value) => {
+                news = value;
+              })
+              .catch(() => {
+                newsError = true;
+              }),
+          );
+        }
+        if (settings.newTabMode === 'custom' && settings.newTabWeather) {
+          reads.push(
+            readWeather()
+              .then((value) => {
+                weather = value;
+              })
+              .catch(() => {
+                weatherError = true;
+              }),
+          );
+        }
+        await Promise.all(reads);
         return htmlResponse(
-          newTabPage({ accent, settings, bookmarkCount: store.listBookmarks('').length }),
+          newTabPage({
+            accent,
+            settings,
+            bookmarkCount: store.listBookmarks('').length,
+            nonce,
+            news,
+            newsError,
+            weather,
+            weatherError,
+          }),
+          nonce,
         );
       }
 
@@ -2096,6 +3076,7 @@ function registerInternalPages(
         const remove = form.get('remove');
         if (remove) {
           store.removeBookmark(remove);
+          bookmarksChanged();
           // Keep the filter the user was reading, so the list comes back as it was.
           const query = (form.get('q') ?? '').trim();
           return redirect(internalUrl('bookmarks', query ? { q: query } : {}));
@@ -2210,6 +3191,8 @@ function registerInternalPages(
 
 module.exports = {
   registerInternalPages,
+  setNewsFetcher,
+  setWeatherFetcher,
   registerInternalScheme,
   setAddonFilePicker,
   setBookmarksFilePicker,

@@ -35,6 +35,10 @@ const privateBadge = document.getElementById('private-badge');
 const riskBadge = document.getElementById('host-risk');
 const settingsButton = document.getElementById('settings');
 const addonsButton = document.getElementById('addons');
+const homeButton = document.getElementById('home');
+const bookmarksButton = document.getElementById('bookmarks');
+const bookmarksBar = document.getElementById('bookmarks-bar');
+const historyButton = document.getElementById('history');
 const zoomButton = document.getElementById('zoom');
 const downloadsButton = document.getElementById('downloads');
 const downloadsDot = document.getElementById('downloads-dot');
@@ -83,6 +87,9 @@ let tabSearchIndex = 0;
 let findOpen = false;
 let downloads = [];
 let closedTabs = [];
+let bookmarks = [];
+let bookmarksBarEnabled = false;
+let bookmarksSignature = '';
 
 /** Icons arrive per host, once, instead of riding along in every state message. */
 const favicons = new Map();
@@ -105,12 +112,25 @@ function applyTheme(theme) {
   // new height, so the page view is re-offset when this changes.
   document.documentElement.dataset.density = theme.density === 'compact' ? 'compact' : 'comfortable';
   document.documentElement.dataset.motion = theme.reduceMotion ? 'reduced' : '';
+  document.documentElement.dataset.tabIcons = theme.showTabIcons === false ? 'off' : 'on';
+  document.documentElement.dataset.tabClose =
+    theme.showAllTabCloseButtons === false ? 'active' : 'all';
   settingsButton.hidden = theme.showSettingsButton === false;
   addonsButton.hidden = theme.showAddonsButton === false;
+  homeButton.hidden = theme.showHomeButton === false;
+  bookmarksButton.hidden = theme.showBookmarksButton !== true;
+  historyButton.hidden = theme.showHistoryButton !== true;
+  // Surfaces come from the active theme (including a saved palette), then the
+  // accent is computed against those surfaces so its tints stay in step.
+  for (const [name, value] of Object.entries(theme.surfaces ?? {})) {
+    document.documentElement.style.setProperty(name, value);
+  }
   for (const [name, value] of Object.entries(theme.accentTokens ?? {})) {
     document.documentElement.style.setProperty(name, value);
   }
   if (theme.searchLabel) address.placeholder = `Search ${theme.searchLabel} or type a URL`;
+  bookmarksBarEnabled = theme.showBookmarksBar === true;
+  renderBookmarksBar();
 }
 
 function element(tag, className, text) {
@@ -118,6 +138,38 @@ function element(tag, className, text) {
   if (className) node.className = className;
   if (text != null) node.textContent = text;
   return node;
+}
+
+// ---------- bookmarks bar ----------
+
+/**
+ * The optional row of bookmarks under the toolbar. It is rebuilt only when the
+ * list itself changes, so a page load does not touch it, and it disappears
+ * rather than sitting there empty when there is nothing to show.
+ */
+function renderBookmarksBar() {
+  const show = bookmarksBarEnabled && bookmarks.length > 0;
+  bookmarksBar.hidden = !show;
+  if (!show) return;
+
+  const signature = bookmarks.map((b) => `${b.id}\u0000${b.title}\u0000${b.url}`).join('\u0001');
+  if (signature === bookmarksSignature) return;
+  bookmarksSignature = signature;
+  bookmarksBar.replaceChildren();
+
+  for (const bookmark of bookmarks) {
+    const label = bookmark.title || bookmark.url;
+    const chip = element('button', 'bookmark-chip', label);
+    chip.type = 'button';
+    chip.title = `${label}\n${bookmark.url}`;
+    chip.addEventListener('click', () => api.openBookmark(bookmark.url));
+    chip.addEventListener('auxclick', (event) => {
+      if (event.button !== 1) return;
+      event.preventDefault();
+      api.openBookmark(bookmark.url, { background: true });
+    });
+    bookmarksBar.append(chip);
+  }
 }
 
 // ---------- tabs ----------
@@ -299,6 +351,9 @@ function renderTabs() {
 const tabStrip = document.getElementById('tabstrip');
 let draggingTabId = null;
 let dropTarget = null;
+let dragDropped = false;
+let foreignDrag = false;
+const TAB_DRAG_TYPE = 'application/x-flint-tab';
 
 function clearDropMarker() {
   dropTarget?.node.classList.remove('drop-before', 'drop-after');
@@ -322,13 +377,22 @@ tabStrip.addEventListener('dragstart', (event) => {
   const node = event.target.closest?.('.tab');
   if (!node || !tabsEl.contains(node)) return;
   draggingTabId = Number(node.dataset.id);
+  dragDropped = false;
+  foreignDrag = false;
   node.classList.add('dragging');
-  event.dataTransfer?.setData('text/plain', node.dataset.id);
-  if (event.dataTransfer) event.dataTransfer.effectAllowed = 'move';
+  if (event.dataTransfer) {
+    event.dataTransfer.setData(
+      TAB_DRAG_TYPE,
+      JSON.stringify({ windowId: state.windowId, id: draggingTabId }),
+    );
+    event.dataTransfer.effectAllowed = 'move';
+  }
 });
 
 tabStrip.addEventListener('dragover', (event) => {
-  if (draggingTabId == null) return;
+  const types = event.dataTransfer?.types;
+  foreignDrag = draggingTabId == null && Boolean(types?.includes(TAB_DRAG_TYPE));
+  if (draggingTabId == null && !foreignDrag) return;
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
   const node = event.target.closest?.('.tab');
@@ -345,10 +409,27 @@ tabStrip.addEventListener('dragleave', (event) => {
 });
 
 tabStrip.addEventListener('drop', (event) => {
-  if (draggingTabId == null) return;
+  const target = dropTarget;
+  if (draggingTabId == null) {
+    if (!foreignDrag) return;
+    event.preventDefault();
+    foreignDrag = false;
+    let data = null;
+    try {
+      data = JSON.parse(event.dataTransfer?.getData(TAB_DRAG_TYPE) || '');
+    } catch {
+      data = null;
+    }
+    endTabDrag();
+    if (!data || !Number.isInteger(data.windowId) || !Number.isInteger(data.id)) return;
+    const targetIndex = target ? state.tabs.findIndex((tab) => tab.id === Number(target.node.dataset.id)) : -1;
+    const to = targetIndex === -1 ? state.tabs.length : targetIndex + (target.before ? 0 : 1);
+    api.adoptTab(data.windowId, data.id, to);
+    return;
+  }
   event.preventDefault();
   const fromId = draggingTabId;
-  const target = dropTarget;
+  dragDropped = true;
   endTabDrag();
   if (!target) return;
 
@@ -363,7 +444,16 @@ tabStrip.addEventListener('drop', (event) => {
   if (to !== fromIndex) api.moveTabTo(fromId, to);
 });
 
-tabStrip.addEventListener('dragend', endTabDrag);
+tabStrip.addEventListener('dragend', () => {
+  const detachedId = draggingTabId;
+  const dropped = dragDropped;
+  foreignDrag = false;
+  endTabDrag();
+  // A drag with no drop in the strip is the tear-off gesture. The main process
+  // checks the pointer is actually outside the window, so releasing over the
+  // toolbar or page area remains a cancelled drag.
+  if (!dropped && detachedId != null) api.detachTab(detachedId);
+});
 
 // ---------- tab search ----------
 
@@ -664,6 +754,10 @@ document.addEventListener('click', (event) => {
     setTabSearchOpen(false);
   }
 });
+
+homeButton.addEventListener('click', () => api.home());
+bookmarksButton.addEventListener('click', () => api.openBookmarks());
+historyButton.addEventListener('click', () => api.openHistory());
 
 // ---------- browser menu ----------
 
@@ -1277,6 +1371,16 @@ function scheduleRender() {
   renderFrame = requestAnimationFrame(run);
   renderTimer = setTimeout(run, 50);
 }
+
+api.onBookmarks((list) => {
+  bookmarks = Array.isArray(list)
+    ? list.filter(
+        (bookmark) =>
+          bookmark && typeof bookmark.url === 'string' && typeof bookmark.title === 'string',
+      )
+    : [];
+  renderBookmarksBar();
+});
 
 api.onState((next) => {
   state = next ?? { tabs: [], active: null, find: { open: false, matches: 0, active: 0 }, theme: null };

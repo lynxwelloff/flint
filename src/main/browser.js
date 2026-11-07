@@ -56,14 +56,20 @@ const { attachShortcuts } = require('./shortcuts');
 const { timeoutMs: sleepTimeout, underMemoryPressure } = require('./sleep');
 const { Store } = require('./store');
 const { DEFAULT_CHROME_HEIGHT, TabManager } = require('./tabs');
-const { accentHue, accentTokens, resolveMode, windowBackground } = require('./theme');
+const {
+  accentHue,
+  accentTokens,
+  resolveTheme,
+  themeMode,
+  windowBackgroundFor,
+} = require('./theme');
 
 const CHROME_HTML = path.join(__dirname, '..', 'renderer', 'index.html');
 const CHROME_PRELOAD = path.join(__dirname, '..', 'preload', 'chrome.js');
 const MENU_HTML = path.join(__dirname, '..', 'renderer', 'menu.html');
 const MENU_PRELOAD = path.join(__dirname, '..', 'preload', 'menu.js');
 const MENU_WIDTH = 324;
-const MENU_HEIGHT = 620;
+const MENU_HEIGHT = 650;
 const MENU_GAP = 8;
 const APP_ICON = path.join(__dirname, '..', '..', 'assets', brand.iconFile);
 
@@ -537,7 +543,11 @@ function startSleeper() {
  * ready-made CSS variables instead of a bare colour.
  */
 function themePayload(settings) {
-  const mode = resolveMode(settings.theme, nativeTheme.shouldUseDarkColors);
+  const resolved = resolveTheme(
+    settings.theme,
+    settings.customThemes,
+    nativeTheme.shouldUseDarkColors,
+  );
   // A custom engine is named after the host it searches, so the address bar
   // placeholder says the truth in both cases.
   const custom = settings.searchEngine === 'custom' && isSearchTemplate(settings.searchTemplate);
@@ -547,10 +557,18 @@ function themePayload(settings) {
     : engine.label;
   return {
     theme: settings.theme,
-    mode,
+    themeLabel: resolved.label,
+    mode: resolved.mode,
+    surfaces: resolved.surfaces,
+    background: resolved.surfaces['--bg'],
     density: settings.density,
     accent: settings.accent,
-    accentTokens: accentTokens(mode, settings.accent, settings.accentCustom),
+    accentTokens: accentTokens(
+      resolved.mode,
+      settings.accent,
+      settings.accentCustom,
+      resolved.surfaces,
+    ),
     searchEngine: settings.searchEngine,
     searchLabel,
     dnsMode: settings.dnsMode,
@@ -558,6 +576,12 @@ function themePayload(settings) {
     showSettingsButton: settings.showSettingsButton,
     showDownloadsButton: settings.showDownloadsButton,
     showClosedButton: settings.showClosedButton,
+    showHomeButton: settings.showHomeButton,
+    showBookmarksButton: settings.showBookmarksButton,
+    showBookmarksBar: settings.showBookmarksBar,
+    showHistoryButton: settings.showHistoryButton,
+    showTabIcons: settings.showTabIcons,
+    showAllTabCloseButtons: settings.showAllTabCloseButtons,
     reduceMotion: settings.reduceMotion,
   };
 }
@@ -568,10 +592,11 @@ function refreshTheme() {
   broadcast('chrome:settings', payload);
   for (const created of openWindows) {
     if (!created.window.isDestroyed()) {
-      const background = windowBackground(payload.mode);
-      created.window.setBackgroundColor(background);
-      created.chromeView.setBackgroundColor(background);
-      created.tabs.setBackground(background);
+      created.window.setBackgroundColor(payload.background);
+      created.chromeView.setBackgroundColor(payload.background);
+      created.tabs.setBackground(payload.background);
+      const menu = created.getMenuView?.();
+      if (menu && !menu.webContents.isDestroyed()) menu.setBackgroundColor(payload.background);
     }
   }
 }
@@ -583,7 +608,8 @@ function refreshTheme() {
  * change restyles open chrome and internal pages without a reload.
  */
 function applySettings(settings = getStore().settings(), { dns = true } = {}) {
-  if (nativeTheme.themeSource !== settings.theme) nativeTheme.themeSource = settings.theme;
+  const source = themeMode(settings.theme, settings.customThemes);
+  if (nativeTheme.themeSource !== source) nativeTheme.themeSource = source;
   if (dns) configureEncryptedDns({ mode: settings.dnsMode });
   // Dictionaries are session-wide, so this takes effect in open tabs too.
   for (const created of openWindows) {
@@ -627,20 +653,32 @@ function rememberedPlacement(bounds) {
   return onScreen ? { x: bounds.x, y: bounds.y, ...size } : size;
 }
 
-async function createBrowserWindow({ show = true, isPrivate = false, restore = null } = {}) {
+async function createBrowserWindow({
+  show = true,
+  isPrivate = false,
+  restore = null,
+  initialTabs = null,
+  windowPlacement = null,
+} = {}) {
   const store = getStore();
   const settings = store.settings();
   // Only the first normal window is offered the saved session; a second window
   // opened by hand should not be a duplicate of the first. The startup choice
-  // decides whether that first window restores at all.
-  const wantsRestore =
-    restore ??
-    (isPrivate ? false : !sessionRestored && settings.startupMode === 'restore');
+  // decides whether that first window restores at all. A tear-off already says
+  // exactly which tab to open, so it ignores both.
+  const wantsRestore = initialTabs?.length
+    ? false
+    : restore ??
+      (isPrivate ? false : !sessionRestored && settings.startupMode === 'restore');
   if (!isPrivate && restore !== true) sessionRestored = true;
   const windowId = ++windowSeq;
   restoreDownloads();
   restoreClosedTabs();
-  const mode = resolveMode(settings.theme, nativeTheme.shouldUseDarkColors);
+  const background = windowBackgroundFor(
+    settings.theme,
+    settings.customThemes,
+    nativeTheme.shouldUseDarkColors,
+  );
 
   // Private windows get a brand-new non-persistent partition: no cookies,
   // storage, cache or service workers survive the window.
@@ -656,7 +694,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
   // The window that picks up the last session also picks up where it was left.
   // A second window is placed by the platform, not on top of the first one.
   const remembered = wantsRestore && !isPrivate ? store.windowBounds() : null;
-  const placement = rememberedPlacement(remembered);
+  const placement = windowPlacement ?? rememberedPlacement(remembered);
 
   const win = new BaseWindow({
     width: 1280,
@@ -665,7 +703,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     minWidth: 720,
     minHeight: 480,
     show: false,
-    backgroundColor: windowBackground(mode),
+    backgroundColor: background,
     title: brand.name,
     icon: APP_ICON,
     autoHideMenuBar: true,
@@ -684,7 +722,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
   });
   // The shell is its own view, so it has its own default white canvas before
   // chrome.css lands. Paint it the window colour for the same reason as tabs.
-  chromeView.setBackgroundColor(windowBackground(mode));
+  chromeView.setBackgroundColor(background);
   win.contentView.addChildView(chromeView);
   const chrome = chromeView.webContents;
 
@@ -755,6 +793,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
       return;
     }
     const result = store.toggleBookmark({ url, title: tabs.active?.title ?? '' });
+    broadcastBookmarks();
     tabs.notify(result.bookmarked ? 'Bookmarked' : 'Bookmark removed');
   };
 
@@ -1024,9 +1063,18 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     // A new tab starts with the address bar focused, so the first thing typed
     // goes where the user meant it to go.
     newTab: () => {
+      const afterCurrent = getStore().settings().newTabPosition === 'after-current';
+      const index =
+        afterCurrent && tabs.active
+          ? tabs.tabs.findIndex((tab) => tab.id === tabs.active.id) + 1
+          : null;
       tabs.requestAddressFocus();
-      tabs.add(undefined, { focusPage: false });
+      tabs.add(undefined, { focusPage: false, index });
       focusAddress();
+    },
+    home: () => {
+      const url = getStore().settings().homepage;
+      tabs.navigate(url || internalUrl('newtab'));
     },
     settings: () => openInternal('settings'),
     newPrivateWindow: () => openWindow({ isPrivate: true }),
@@ -1108,6 +1156,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
    */
   const BROWSER_MENU_ACTIONS = {
     'new-tab': actions.newTab,
+    home: () => actions.home(),
     'search-tabs': openTabSearch,
     'new-private-window': actions.newPrivateWindow,
     history: () => openInternal('history'),
@@ -1136,6 +1185,8 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
    * menu itself, instead of hiding it and immediately opening it again.
    */
   let menuBlurTimer = null;
+  /** When the current menu was opened, so the opening click's blur is ignored. */
+  let menuShownAt = 0;
 
   const hideMenu = ({ focusPage = false } = {}) => {
     clearTimeout(menuBlurTimer);
@@ -1155,7 +1206,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
         backgroundThrottling: false,
       }),
     });
-    menuView.setBackgroundColor(windowBackground(mode));
+    menuView.setBackgroundColor(background);
     menuView.setVisible(false);
     const contents = menuView.webContents;
     contents.setWindowOpenHandler(() => ({ action: 'deny' }));
@@ -1163,9 +1214,10 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     // A click on the page or the toolbar takes focus away from the menu. The
     // click is the dismissal, so focus must stay where the user put it.
     contents.on('blur', () => {
-      // In a headless test window no view ever holds focus; a real window that
-      // lost focus because the user clicked elsewhere is the case to handle.
-      if (!win.isFocused()) return;
+      // The press that opens the menu can move focus through the chrome before
+      // the menu gets it, which arrives here as a blur. Ignore that transient
+      // loss; a real click elsewhere happens after the window is settled.
+      if (!menuOpen || !win.isFocused() || Date.now() - menuShownAt < 500) return;
       clearTimeout(menuBlurTimer);
       menuBlurTimer = setTimeout(hideMenu, 220);
     });
@@ -1188,6 +1240,10 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
       hideMenu({ focusPage: true });
       return;
     }
+    // A pending blur from the previous close must not fire into this opening.
+    clearTimeout(menuBlurTimer);
+    menuBlurTimer = null;
+    menuShownAt = Date.now();
     const view = ensureMenuView();
     menuOpen = true;
     // Re-adding moves it above the page after another tab has been added.
@@ -1195,11 +1251,20 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     view.setVisible(true);
     layout();
     const settings = getStore().settings();
+    const resolved = resolveTheme(
+      settings.theme,
+      settings.customThemes,
+      nativeTheme.shouldUseDarkColors,
+    );
     view.webContents
       .loadFile(MENU_HTML, {
         query: {
           zoom: String(Math.round(Number(tabs.active?.zoom ?? 1) * 100)),
           accent: accentHue(settings.accent, settings.accentCustom),
+          surfaceTokens: JSON.stringify(resolved.surfaces),
+          accentTokens: JSON.stringify(
+            accentTokens(resolved.mode, settings.accent, settings.accentCustom, resolved.surfaces),
+          ),
         },
       })
       .then(() => {
@@ -1315,7 +1380,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
   };
 
   const sendState = (state) => {
-    send('chrome:state', { ...state, theme: themePayload(store.settings()) });
+    send('chrome:state', { ...state, windowId, theme: themePayload(store.settings()) });
     if (win.isDestroyed()) return;
     win.setTitle(windowTitle(state.tabs.find((tab) => tab.active)?.title, isPrivate));
     persistSessionSoon();
@@ -1328,7 +1393,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     window: win,
     chromeView,
     session: tabSession,
-    background: windowBackground(mode),
+    background,
     onChange: sendState,
     onContents: (webContents) => attachShortcuts(webContents, actions),
     onVisit: isPrivate ? undefined : (entry) => store.recordVisit(entry),
@@ -1350,6 +1415,81 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
 
   attachShortcuts(chrome, actions);
 
+  /**
+   * Turn a tab dragged beyond this window into a window of its own. The new
+   * window opens first, so a failure leaves the original tab untouched.
+   */
+  const detachTab = async (id) => {
+    if (!Number.isInteger(id)) return;
+    const bounds = win.getBounds();
+    const point = screen.getCursorScreenPoint();
+    const inside =
+      point.x >= bounds.x &&
+      point.x <= bounds.x + bounds.width &&
+      point.y >= bounds.y &&
+      point.y <= bounds.y + bounds.height;
+    if (inside) return; // released over the page or toolbar: a cancelled drag
+
+    // A drop into another window is handled there and removes this tab. Give
+    // that command a moment to arrive before opening a window of our own: native
+    // drag-and-drop delivers the target's drop before the source's dragend, but
+    // the two cross the process boundary in either order.
+    await new Promise((resolve) => setTimeout(resolve, 120));
+    if (!tabs.tabs.some((tab) => tab.id === id)) return;
+
+    const snapshot = await tabs.snapshotForDetach(id);
+    if (!snapshot) return;
+    const wasOnly = tabs.tabs.length === 1;
+    const area = screen.getDisplayNearestPoint(point).workArea;
+    const width = Math.min(1280, area.width);
+    const height = Math.min(860, area.height);
+    const placement = {
+      width,
+      height,
+      x: Math.max(area.x, Math.min(point.x - 80, area.x + area.width - width)),
+      y: Math.max(area.y, Math.min(point.y - 24, area.y + area.height - height)),
+    };
+    try {
+      await openWindow({
+        isPrivate,
+        restore: false,
+        initialTabs: [snapshot],
+        windowPlacement: placement,
+      });
+    } catch {
+      return;
+    }
+    tabs.removeDetached(id);
+    if (wasOnly && !win.isDestroyed()) win.close();
+  };
+
+  /** Move a tab dragged from another window into this window's strip. */
+  const adoptTab = async ({ sourceWindowId, id, to } = {}) => {
+    if (!Number.isInteger(sourceWindowId) || !Number.isInteger(id) || !Number.isInteger(to)) {
+      return;
+    }
+    if (sourceWindowId === windowId) return;
+    const source = [...openWindows].find((created) => created.windowId === sourceWindowId);
+    if (!source || source.isPrivate !== isPrivate || source.window.isDestroyed()) return;
+
+    const snapshot = await source.tabs.snapshotForDetach(id);
+    if (!snapshot) return;
+    const wasOnly = source.tabs.tabs.length === 1;
+    tabs.add(snapshot.url, {
+      index: to,
+      history: snapshot.history,
+      viewState: snapshot.viewState,
+      title: snapshot.title,
+      focusPage: false,
+    });
+    source.tabs.removeDetached(id);
+    if (wasOnly && !source.window.isDestroyed()) source.window.close();
+    if (!win.isDestroyed()) {
+      win.focus();
+      tabs.contents?.focus();
+    }
+  };
+
   const onCommand = (event, payload) => {
     // Only this window's browser UI may command this window.
     if (event.sender !== chrome) return;
@@ -1357,9 +1497,10 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
 
     switch (payload.cmd) {
       case 'new-tab':
-        tabs.requestAddressFocus();
-        tabs.add(undefined, { focusPage: false });
-        focusAddress();
+        actions.newTab();
+        break;
+      case 'home':
+        actions.home();
         break;
       case 'new-private-window':
         openWindow({ isPrivate: true });
@@ -1377,6 +1518,16 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
         if (Number.isInteger(payload.id) && Number.isInteger(payload.to)) {
           tabs.moveTo(payload.id, payload.to);
         }
+        break;
+      case 'detach-tab':
+        detachTab(payload.id).catch(() => {});
+        break;
+      case 'adopt-tab':
+        adoptTab({
+          sourceWindowId: payload.sourceWindowId,
+          id: payload.id,
+          to: payload.to,
+        }).catch(() => {});
         break;
       case 'search-tabs':
         openTabSearch();
@@ -1447,6 +1598,15 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
       case 'bookmark':
         toggleBookmark();
         break;
+      case 'open-bookmark': {
+        // The bar sends the address it drew; it is still checked here, because
+        // a browser command must never load something a tab could not.
+        const url = String(payload.url ?? '');
+        if (!isWebUrl(url)) break;
+        if (payload.background === true) tabs.add(url, { activate: false });
+        else tabs.navigate(url);
+        break;
+      }
       case 'open-bookmarks':
         openInternal('bookmarks');
         break;
@@ -1681,6 +1841,9 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
       ownerWindow: win,
       siteContext,
       onChangeSetting: changeSetting,
+      // A bookmark added, removed or imported on an internal page reaches the
+      // bar in every window, not only the one that changed it.
+      bookmarksChanged: broadcastBookmarks,
       // The engine reads its list set once, at startup; the settings page uses
       // this to show a restart only when the stored choice is not the live one.
       activeLists: () => getActiveLists() ?? 'standard',
@@ -1836,6 +1999,7 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
     sendState(tabs.state());
     send('chrome:downloads', listDownloads({ isPrivate }));
     send('chrome:closed-tabs', closedPayload({ isPrivate }));
+    send('chrome:bookmarks', store.listBookmarks());
     // A reloaded chrome draws its bar hidden again, so an offer it was already
     // given is re-sent rather than asked for a second time.
     if (defaultPromptShown) send('chrome:default-prompt', { name: brand.name });
@@ -1854,10 +2018,25 @@ async function createBrowserWindow({ show = true, isPrivate = false, restore = n
   // the two questions worth asking — the pages you already have, and whether
   // links should come here — are asked once and then left alone. It comes before
   // the startup choice, so a new profile still gets its onboarding.
-  const firstRun = !isPrivate && isFirstRun(store);
+  const firstRun = !initialTabs?.length && !isPrivate && isFirstRun(store);
   const homepage = settings.startupMode === 'homepage' ? settings.homepage : '';
 
-  if (firstRun) {
+  if (initialTabs?.length) {
+    for (const entry of initialTabs) {
+      tabs.add(entry.url, {
+        focusPage: false,
+        history: entry.history ?? null,
+        viewState: entry.viewState ?? null,
+        title: entry.title ?? null,
+      });
+    }
+    const target = tabs.tabs[0];
+    if (target) tabs.activate(target.id, { focus: false });
+    if (show) {
+      win.show();
+      tabs.contents?.focus();
+    }
+  } else if (firstRun) {
     store.markWelcomed();
     tabs.add(internalUrl('welcome'), { focusPage: false });
     if (show) win.show();
@@ -1966,6 +2145,11 @@ function broadcast(channel, payload) {
   for (const created of openWindows) {
     if (!created.chrome.isDestroyed()) created.chrome.send(channel, payload);
   }
+}
+
+/** Ask every window's chrome to redraw the bookmarks bar. */
+function broadcastBookmarks() {
+  broadcast('chrome:bookmarks', getStore().listBookmarks());
 }
 
 function windowCount() {

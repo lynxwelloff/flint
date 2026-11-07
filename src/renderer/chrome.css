@@ -256,6 +256,16 @@ button:focus-visible {
   object-fit: contain;
 }
 
+/* The tab-strip appearance settings. Hiding icons gives the title the space;
+   hiding non-active close buttons keeps the active tab's way out. */
+:root[data-tab-icons="off"] .tab-icon {
+  display: none;
+}
+
+:root[data-tab-close="active"] .tab:not(.active) .tab-close {
+  display: none;
+}
+
 /* No icon yet: a neutral chip holds the space instead of a blank gap. */
 .tab-icon.placeholder {
   background: var(--line-strong);
@@ -1164,6 +1174,60 @@ button:focus-visible {
   border-color: var(--accent-border);
   outline: none;
   box-shadow: 0 0 0 3px var(--accent-soft);
+}
+
+/* ---------- bookmarks bar ---------- */
+
+.bookmarks-bar {
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  height: 34px;
+  padding: 0 10px;
+  border-top: 1px solid var(--line);
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+}
+
+.bookmarks-bar[hidden] {
+  display: none;
+}
+
+.bookmarks-bar::-webkit-scrollbar {
+  display: none;
+}
+
+.bookmark-chip {
+  flex: none;
+  max-width: 190px;
+  overflow: hidden;
+  padding: 4px 9px;
+  border: 0;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 12px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition:
+    background var(--ease),
+    color var(--ease),
+    transform var(--ease);
+}
+
+.bookmark-chip:hover {
+  background: var(--tab-active);
+  color: var(--text);
+}
+
+.bookmark-chip:active {
+  transform: scale(0.97);
+}
+
+:root[data-density="compact"] .bookmarks-bar {
+  height: 30px;
 }
 
 /* ---------- blocked requests panel ---------- */

@@ -438,6 +438,82 @@ class TabManager {
   }
 
   /**
+   * Everything a new window needs to open the dragged tab again, captured while
+   * its renderer still exists. The tab stays where it is until the new window is
+   * ready, so a failed window does not lose the page.
+   */
+  async snapshotForDetach(id) {
+    const tab = this.tabs.find((entry) => entry.id === id);
+    if (!tab) return null;
+    const wc = tab.view?.webContents ?? null;
+    const alive = Boolean(wc) && !wc.isDestroyed();
+    const url =
+      tab.failed?.url ||
+      tab.phishing?.url ||
+      tab.asleep?.url ||
+      (alive ? wc.getURL() : '') ||
+      defaultUrl();
+    if (!canLoadInTab(url)) return null;
+    const trail =
+      tab.failed || tab.phishing
+        ? null
+        : tab.asleep?.trail ??
+          (alive
+            ? {
+                entries: wc.navigationHistory.getAllEntries(),
+                index: Math.max(0, wc.navigationHistory.getActiveIndex()),
+              }
+            : null);
+    let viewState = tab.asleep?.viewState ?? null;
+    if (!viewState && alive && isWebUrl(url) && trail?.entries?.length) {
+      viewState = await wc
+        .executeJavaScript(`(${captureViewState.toString()})()`, true)
+        .catch(() => null);
+    }
+    return {
+      url,
+      title: tab.title,
+      history: trail?.entries?.length ? trail : null,
+      viewState,
+    };
+  }
+
+  /**
+   * Remove a tab that a new window has taken over. It is not a close: there is
+   * nothing for the recently-closed list, and no replacement tab is opened in a
+   * window that is about to disappear.
+   */
+  removeDetached(id) {
+    const index = this.tabs.findIndex((tab) => tab.id === id);
+    if (index === -1) return false;
+    const [tab] = this.tabs.splice(index, 1);
+    const wasActive = this.activeId === id;
+
+    if (tab.view) {
+      setPageHost(tab.webContentsId, '');
+      try {
+        this.window.contentView.removeChildView(tab.view);
+      } catch {
+        /* already detached */
+      }
+      if (!tab.view.webContents.isDestroyed()) tab.view.webContents.close();
+    }
+
+    if (this.tabs.length === 0) {
+      this.activeId = null;
+      this.emit();
+    } else if (wasActive) {
+      // The new window owns focus now; selecting the next tab here is only so
+      // the old window has something on screen, not so it can take it back.
+      const next = this.tabs[Math.min(index, this.tabs.length - 1)];
+      this.activate(next.id, { focus: false });
+    } else {
+      this.emit();
+    }
+    return true;
+  }
+
+  /**
    * What a tab's right-click menu needs to know. `url` is the address the tab
    * stands for, including the one an error or warning page is standing in for,
    * so duplicating a tab that failed retries the address rather than reopening

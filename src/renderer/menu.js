@@ -16,6 +16,21 @@ if (/^#[0-9a-f]{6}$/i.test(accent ?? '')) {
   );
 }
 
+/** Theme values come from the main process; keep them to CSS-shaped strings. */
+for (const key of ['surfaceTokens', 'accentTokens']) {
+  let values = {};
+  try {
+    values = JSON.parse(params.get(key) || '{}');
+  } catch {
+    values = {};
+  }
+  for (const [name, value] of Object.entries(values)) {
+    if (!/^--[a-z-]+$/.test(name)) continue;
+    if (typeof value !== 'string' || value.length > 80 || /[;{}]/.test(value)) continue;
+    document.documentElement.style.setProperty(name, value);
+  }
+}
+
 const zoom = Number(params.get('zoom'));
 if (Number.isFinite(zoom) && zoom > 0) {
   document.getElementById('zoom-reset').textContent = `Reset zoom (${Math.round(zoom)}%)`;

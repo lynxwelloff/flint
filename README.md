@@ -19,11 +19,11 @@ effort went into the policies layered on top of the engine.
 
 <p align="center">
   <img src="assets/screenshots/browsing.png" width="49%" alt="Browsing a page with three tabs open and the shield panel listing the hosts it stopped">
-  <img src="assets/screenshots/newtab.png" width="49%" alt="New tab page">
+  <img src="assets/screenshots/newtab.png" width="49%" alt="The default start page: the Flint mark and a search field">
 </p>
 <p align="center">
-  <img src="assets/screenshots/settings.png" width="49%" alt="Settings: theme, accent, search engine and DNS mode">
-  <img src="assets/screenshots/light.png" width="49%" alt="The new tab page in the light theme">
+  <img src="assets/screenshots/settings.png" width="49%" alt="Settings: built-in themes, the theme studio and accent colours">
+  <img src="assets/screenshots/light.png" width="49%" alt="The start page in the light theme">
 </p>
 
 ## Install and run
@@ -276,7 +276,19 @@ so it can be read and tested in one place.
   over the page instead of pushing it down, and dismisses on `Esc` or the next
   click outside it. The keyboard shortcuts are still there, and the menu shows
   them.
-- **Tabs** with per-tab blocking counters, middle-click close, drag-to-reorder,
+- **A minimal start page that grows only when asked** (`flint://newtab`): by
+  default it is just the Flint mark and a search field for the chosen engine.
+  Custom mode can add a time-aware or handwritten greeting, the date, the
+  tagline, quick links, an import prompt, keyboard hints, a footer, a live clock,
+  current weather for one place, an RSS/Atom news feed and a local scratch note,
+  one at a time. Four locally drawn backdrops sit behind it — no image downloads —
+  and changes apply the next time the page opens. All four widgets are off by
+  default. Weather and feeds are fetched by the browser process only while their
+  widget is on; the note never leaves the local profile. The news widget has a
+  refresh button and a preset feed picker, with a custom URL field still available.
+- **Tabs** with per-tab blocking counters, middle-click close, Firefox-style
+  drag-to-reorder, tear-off (drag a tab out to give it its own window) and
+  cross-window adoption (drop it on another window's strip to move it there),
   keyboard reordering (`Ctrl+Shift+PageUp`/`PageDown`), a searchable list of the
   open tabs (`Ctrl+Shift+E`) and a right-click menu for duplicating a tab,
   moving it, muting it, closing it or closing every other tab.
@@ -299,7 +311,11 @@ so it can be read and tested in one place.
 - **Page zoom** (`Ctrl`+`+` / `Ctrl`+`-` / `Ctrl`+`0`) remembered per site, with a
   click-to-reset chip in the toolbar while the page is zoomed.
 - **Bookmarks** (`Ctrl+D`, `flint://bookmarks`) and **history**
-  (`Ctrl+H`, `flint://history`) with search, delete and clear-all.
+  (`Ctrl+H`, `flint://history`) with search, delete and clear-all. An optional
+  **bookmarks bar** under the toolbar keeps the saved pages one click away — it
+  is off until switched on in Settings, stays out of the way when nothing is
+  kept, scrolls sideways instead of pushing the toolbar around, and opens a
+  bookmark in a background tab on a middle-click.
 - **First run** opens `flint://welcome`: the two questions worth asking once —
   the bookmarks you already have, and whether links from other apps should come
   here — each with a button, and `Start browsing` as a plain link. It is shown
@@ -371,18 +387,27 @@ so it can be read and tested in one place.
   the reload link restarts it, instead of a blank tab that asks for `Ctrl+R`.
 - **Private windows** (`Ctrl+Shift+N`): separate non-persistent session, no
   history, storage cleared on close.
-- **Settings** (`Ctrl+,`, `flint://settings`): light/dark/system theme, eight
-  preset accents plus any custom colour from a picker, search engine, startup
+- **Settings** (`Ctrl+,`, `flint://settings`): seven built-in themes — System,
+  Light, Dark, Midnight, Forest, Sand and Rose — with eight preset accents plus
+  any custom colour. The Theme studio edits the four base colours of the theme
+  on screen and saves them under a new name; saved themes can be switched,
+  edited or deleted, and the active palette reaches the chrome, internal pages
+  and new-tab surfaces. Settings also covers the search engine, startup
   behaviour — continue the last session, open a new tab, or open a homepage —
   how long a background tab may idle before it sleeps, whether a restored
   session loads every tab at startup, DNS mode and whether plain-http pages are
-  upgraded to HTTPS first. Spelling can be turned off, and downloads can ask
-  where to save each file. The Toolbar card can hide the Add-ons, Settings,
-  Downloads and Recently closed buttons (the menu still reaches those pages),
-  and Reduce motion turns off chrome animation. Changes apply immediately — the
-  theme follows the OS through `prefers-color-scheme`, so an open window
-  restyles without a reload, and accent tokens are re-derived for the mode that
-  is on screen.
+  upgraded to HTTPS first. The Start page card chooses Minimal or Custom, the
+  backdrop, exactly which sections appear in Custom mode, whether the clock,
+  weather, news feed or scratch note is added, and the weather place. Spelling can be
+  turned off, and downloads can ask where to save each file. The Toolbar card
+  can show or hide Home, Bookmarks, History, Add-ons, Settings, Downloads and
+  Recently closed buttons, and adds the bookmarks bar under it; hidden pages
+  remain in the menu. Tabs can open at the
+  end or after the current tab, and their site icons and close buttons can be
+  simplified. Reduce motion turns off chrome animation. Changes apply
+  immediately — System follows the OS through `prefers-color-scheme`, while a
+  named or saved theme fixes its own mode, so an open window restyles without a
+  reload.
 - **Add-ons** (`Ctrl+Shift+A`, `flint://addons`): browse the Mozilla catalogue in
   one click, then install its "Add to Firefox" package, paste an add-on page or
   `.xpi` URL, or choose a file already on the machine with a native picker. The
@@ -437,12 +462,13 @@ On macOS `Cmd` replaces `Ctrl`.
 ## Internal pages
 
 `flint://welcome`, `flint://newtab`, `flint://bookmarks`, `flint://history`,
-`flint://sites`, `flint://addons`, `flint://settings`, `flint://error?url=…`,
-`flint://blocked?url=…` and `flint://site?site=host` are served by the main process over
+`flint://sites`, `flint://addons`, `flint://settings`,
+`flint://error?url=…`, `flint://blocked?url=…` and `flint://site?site=host` are served by the main process over
 a privileged scheme. They are rendered as inert HTML with a strict response CSP,
-no preload and no bridge: the only script is a per-response nonce'd handler over
-rows that are already on the page (row filtering on the lists, the colour picker
-on settings).
+no preload and no bridge: the only scripts are per-response nonce'd handlers over
+what is already on the page (row filtering on the lists, the colour picker on
+settings, and the start page's search field, which navigates to the configured
+engine after the query is encoded).
 
 An action on one of those pages is a **form, and a POST** (`flint://history`
 with `clear=1`, `flint://sites` with `clear=all`, `flint://settings` with
@@ -554,10 +580,10 @@ npm run lint      # every source and test file parses
 npm run check:versions # package.json, the Arch PKGBUILD, the Flatpak metadata and the tag agree
 npm run test:rust # Rust core agrees with the shipping JavaScript on 424 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
-npm test          # 253 unit tests: policy, settings, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
+npm test          # 277 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 368 checks against the real browser (needs Xvfb/Linux)
+npm run test:e2e  # 403 checks against the real browser (needs Xvfb/Linux)
 ```
 
 `npm run bench:network` is a network-dependent public-page profile, not part of
@@ -576,8 +602,8 @@ actually ran, so adding a test means updating the README in the same change.
 The release workflow calls that same file, so a tag is gated on exactly what a
 pull request is.
 
-The unit suite covers URL resolution, permission decisions, settings and accent
-validation, the shortcut map (including `Ctrl+9` as the last tab,
+The unit suite covers URL resolution, permission decisions, settings (including
+the optional bookmarks bar) and accent validation, the shortcut map (including `Ctrl+9` as the last tab,
 `Ctrl+Shift+T` reopening rather than opening, `Ctrl+Shift+PageUp` moving a tab
 rather than cycling, `Ctrl+Shift+E` opening tab search, `Ctrl+P` printing while
 `Ctrl+Shift+P` saves, and `Ctrl+Shift+Del` opening the data card), the sign-in
@@ -643,19 +669,36 @@ the tab strip's DOM cost per load, the new-tab button sitting against the last
 tab right after its close button rather than at the far end of the strip, a new
 tab starting with the cursor in the address bar, `Ctrl+9` reaching the last tab,
 `Ctrl+Shift+PageUp`/`PageDown` moving the active tab and leaving it active, a
-tab dragged onto another moving there without changing the tab in front,
+tab dragged onto another moving there without changing the tab in front, a tab
+dragged out opening the same address in a new window and leaving the old one,
+a tab dropped on another window's strip being adopted there and leaving the old
+window, the optional clock, weather, news and scratch-note widgets appearing only
+when switched on, the note surviving a POST and reload, the news refresh button
+bypassing the cache, the preset feed picker changing the stored feed,
 `Ctrl+Shift+E` opening a tab list that filters by address and opens the chosen
 tab, a closed tab reopening on `Ctrl+Shift+T` with its back/forward trail,
 scroll position and form values, the
 toolbar's recently closed panel reopening a tab by click, that list surviving a
-browser restart but not carrying tabs closed in a private window, a 401 opening a sign-in prompt that names the host, re-asks after a wrong
+browser restart but not carrying tabs closed in a private window, the optional
+bookmarks bar appearing with the kept pages and listing them, a bookmark opening
+on a click, a middle-click opening it in a background tab without changing the
+tab in front, and the bar hiding again when switched off,
+a 401 opening a sign-in prompt that names the host, re-asks after a wrong
 password and loads the page with the right one, the browsing-data card clearing
 cookies and history only when its own form is posted, an idle
 background tab being released and its renderer process leaving, the strip marking
 it, a click waking it with scroll position, form values and trail intact, low
 memory releasing tabs with the timeout switched off, the timeout being chosen and
-marked on the settings page, and a released tab still closing cleanly, a tab's
-speaker muting and unmuting that tab, `F11` filling the screen and `Esc` leaving
+marked on the settings page, a released tab still closing cleanly, the redesigned start page
+rendering its search field and quick links, its form sending an encoded query,
+that it starts with only the mark and search field, Custom mode adding each
+chosen section, a fake RSS feed filling the news widget with safe links, a failed
+feed saying so instead of looking empty, a fake weather response filling its
+widget, the
+search field sending an encoded query, a named theme
+reaching the chrome, internal pages and tab backgrounds, a theme being saved,
+edited and deleted through the studio, a tab's speaker muting and unmuting that
+tab, `F11` filling the screen and `Esc` leaving
 it, the window rectangle being written to the profile, a deliberately crashed
 renderer becoming an error page that reloads its address, the history
 page listing and reopening a recently closed tab, a finished download being kept in the profile,

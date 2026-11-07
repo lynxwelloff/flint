@@ -26,6 +26,13 @@ contextBridge.exposeInMainWorld('flint', {
   selectTab: (id) => send('select-tab', { id }),
   tabMenu: (id) => send('tab-menu', { id: Number(id) }),
   moveTabTo: (id, index) => send('move-tab', { id: Number(id), to: Number(index) }),
+  detachTab: (id) => send('detach-tab', { id: Number(id) }),
+  adoptTab: (sourceWindowId, id, index) =>
+    send('adopt-tab', {
+      sourceWindowId: Number(sourceWindowId),
+      id: Number(id),
+      to: Math.max(0, Number(index) || 0),
+    }),
   openTabSearch: () => send('search-tabs'),
   setTabSearchState: (open) => send('tab-search-state', { open: open === true }),
   navigate: (text) => send('navigate', { text: String(text ?? '') }),
@@ -38,10 +45,16 @@ contextBridge.exposeInMainWorld('flint', {
   zoomOut: () => send('zoom-out'),
   zoomReset: () => send('zoom-reset'),
   bookmark: () => send('bookmark'),
+  openBookmark: (url, options = {}) =>
+    send('open-bookmark', {
+      url: String(url ?? ''),
+      background: options.background === true,
+    }),
   openFind: () => send('open-find'),
   toggleDownloads: () => send('toggle-downloads'),
   openClearData: () => send('open-clear-data'),
   fullscreen: () => send('fullscreen'),
+  home: () => send('home'),
   toggleMenu: () => send('toggle-menu'),
   setDefaultBrowser: () => send('set-default-browser'),
   dismissDefaultPrompt: () => send('default-prompt-dismissed'),
@@ -80,6 +93,7 @@ contextBridge.exposeInMainWorld('flint', {
   clearDownloads: () => send('clear-downloads'),
   reopenClosed: (id) => send('reopen-closed', { id: String(id ?? '') }),
   onState: (callback) => subscribe('chrome:state', callback),
+  onBookmarks: (callback) => subscribe('chrome:bookmarks', callback),
   onFavicon: (callback) => subscribe('chrome:favicon', callback),
   onDownloads: (callback) => subscribe('chrome:downloads', callback),
   onClosedTabs: (callback) => subscribe('chrome:closed-tabs', callback),

@@ -5,12 +5,15 @@
  *
  * Neutral surfaces are defined per mode; accent colours are single hues that get
  * mixed into the neutral surfaces, so the chrome UI and the internal pages can
- * share one table instead of drifting apart. Mixing happens here (not in CSS)
- * because the internal pages are generated HTML and need concrete values.
+ * share one table instead of drifting apart. Named themes supply a four-colour
+ * palette and a fixed mode; saved themes use the same shape. Mixing happens here
+ * (not in CSS) because the internal pages are generated HTML and need concrete
+ * values.
  *
  * Light/dark is driven by `prefers-color-scheme`, which Electron's
  * `nativeTheme.themeSource` controls for every renderer — so a theme change
- * applies to open pages without reloading them.
+ * applies to open pages without reloading them. The resolved surface table is
+ * sent to the chrome and menu, where it overrides the built-in stylesheet.
  */
 
 /**
@@ -28,8 +31,6 @@ const ACCENTS = {
   rose: '#ff7bb0',
   graphite: '#9fb2c9',
 };
-
-const THEMES = ['system', 'light', 'dark'];
 
 const SURFACES = {
   dark: {
@@ -67,6 +68,44 @@ const SURFACES = {
     '--shadow': 'rgb(15 23 42 / 14%)',
   },
 };
+
+/** Built-in names. A saved theme adds `custom:<slug>` to this list. */
+const THEME_PRESETS = {
+  system: {
+    label: 'System',
+    hint: 'Flint colours, following the operating system',
+    mode: 'system',
+  },
+  light: { label: 'Light', hint: 'Flint colours, always light', mode: 'light' },
+  dark: { label: 'Dark', hint: 'Flint colours, always dark', mode: 'dark' },
+  midnight: {
+    label: 'Midnight',
+    hint: 'Deep blue, always dark',
+    mode: 'dark',
+    colors: { bg: '#070b16', panel: '#0b1322', text: '#dbe8ff', muted: '#8192ad' },
+  },
+  forest: {
+    label: 'Forest',
+    hint: 'Deep green, always dark',
+    mode: 'dark',
+    colors: { bg: '#080f0b', panel: '#0d1711', text: '#dcebe0', muted: '#819b8a' },
+  },
+  sand: {
+    label: 'Sand',
+    hint: 'Warm paper, always light',
+    mode: 'light',
+    colors: { bg: '#f3ede1', panel: '#fffaf0', text: '#2c251b', muted: '#6f6557' },
+  },
+  rose: {
+    label: 'Rose',
+    hint: 'Soft rose, always light',
+    mode: 'light',
+    colors: { bg: '#f7edf2', panel: '#fff8fb', text: '#2c1f27', muted: '#7b6772' },
+  },
+};
+
+const THEMES = Object.keys(THEME_PRESETS);
+const CUSTOM_THEME_MODES = ['dark', 'light'];
 
 function parseHex(hex) {
   const value = String(hex).replace('#', '');
@@ -111,6 +150,70 @@ function resolveMode(theme, systemPrefersDark) {
   return systemPrefersDark ? 'dark' : 'light';
 }
 
+/** Why a custom theme needs a fixed mode: its four colours describe one palette. */
+function buildPalette(mode, colors) {
+  const base = SURFACES[mode === 'light' ? 'light' : 'dark'];
+  const dark = mode !== 'light';
+  return {
+    ...base,
+    '--bg': colors.bg,
+    '--panel': colors.panel,
+    '--raised': mix(colors.panel, colors.text, dark ? 0.045 : 0.02),
+    '--field': colors.panel,
+    '--tab': mix(colors.bg, colors.panel, 0.55),
+    '--tab-active': mix(colors.panel, colors.text, 0.025),
+    '--line': mix(colors.bg, colors.text, dark ? 0.12 : 0.08),
+    '--line-strong': mix(colors.bg, colors.text, dark ? 0.21 : 0.14),
+    '--text': colors.text,
+    '--muted': colors.muted,
+    '--faint': mix(colors.muted, colors.bg, 0.28),
+  };
+}
+
+/** The chosen theme plus any saved themes, with a safe fallback. */
+function themeDefinition(themeId, customThemes = []) {
+  const id = String(themeId ?? '');
+  if (id.startsWith('custom:')) {
+    const custom = customThemes.find((theme) => theme && theme.id === id);
+    if (custom) {
+      return {
+        id,
+        label: custom.name,
+        hint: `Saved theme · ${custom.mode}`,
+        mode: custom.mode,
+        colors: { bg: custom.bg, panel: custom.panel, text: custom.text, muted: custom.muted },
+      };
+    }
+  }
+  const preset = THEME_PRESETS[id] ?? THEME_PRESETS.system;
+  return { id: THEME_PRESETS[id] ? id : 'system', ...preset };
+}
+
+/**
+ * Resolve a theme name to a mode, palette and label. A fixed built-in or saved
+ * theme always uses its own mode; `system` remains the one that follows the OS.
+ */
+function resolveTheme(themeId, customThemes = [], systemPrefersDark = false) {
+  const definition = themeDefinition(themeId, customThemes);
+  const mode =
+    definition.mode === 'system' ? (systemPrefersDark ? 'dark' : 'light') : definition.mode;
+  const surfaces = definition.colors
+    ? buildPalette(definition.mode, definition.colors)
+    : SURFACES[mode];
+  return {
+    id: definition.id,
+    label: definition.label,
+    hint: definition.hint,
+    mode,
+    surfaces,
+  };
+}
+
+/** `themeSource` for nativeTheme: only the three modes, never a theme id. */
+function themeMode(themeId, customThemes = []) {
+  return themeDefinition(themeId, customThemes).mode;
+}
+
 /**
  * The hue to paint with. `accentName` may be one of the presets or a bare
  * `#rrggbb`; `custom` is the user's saved colour, used when the name is
@@ -126,9 +229,9 @@ function accentHue(accentName, custom) {
 }
 
 /** Accent tokens derived from one hue plus the neutral surfaces it sits on. */
-function accentTokens(mode, accentName, custom) {
+function accentTokens(mode, accentName, custom, surfaces = null) {
   const hue = accentHue(accentName, custom);
-  const surface = SURFACES[mode];
+  const surface = surfaces ?? SURFACES[mode];
   return {
     '--accent': hue,
     '--accent-hover': mode === 'dark' ? mix(hue, '#000000', 0.16) : mix(hue, '#000000', 0.2),
@@ -139,8 +242,9 @@ function accentTokens(mode, accentName, custom) {
 }
 
 /** Every CSS variable one page needs for a mode + accent. */
-function tokensFor(mode, accentName, custom) {
-  return { ...SURFACES[mode], ...accentTokens(mode, accentName, custom) };
+function tokensFor(mode, accentName, custom, surfaces = null) {
+  const palette = surfaces ?? SURFACES[mode];
+  return { ...palette, ...accentTokens(mode, accentName, custom, palette) };
 }
 
 /** Render tokens as a `:root { … }` block for the generated internal pages. */
@@ -157,15 +261,48 @@ function windowBackground(mode) {
   return SURFACES[mode]['--bg'];
 }
 
+/** The same, for a named or saved theme. */
+function windowBackgroundFor(themeId, customThemes = [], systemPrefersDark = false) {
+  return resolveTheme(themeId, customThemes, systemPrefersDark).surfaces['--bg'];
+}
+
+/**
+ * Extra generated CSS for a fixed theme. The built-in system/light/dark palettes
+ * already live in the stylesheets, so only named and saved themes need a block.
+ */
+function themeStyleCss(
+  themeId,
+  customThemes,
+  accentName,
+  accentCustom,
+  systemPrefersDark = false,
+) {
+  const theme = resolveTheme(themeId, customThemes, systemPrefersDark);
+  if (['system', 'light', 'dark'].includes(theme.id)) return '';
+  const tokens = {
+    ...theme.surfaces,
+    ...accentTokens(theme.mode, accentName, accentCustom, theme.surfaces),
+  };
+  return styleBlock(tokens, theme.mode);
+}
+
 module.exports = {
   ACCENTS,
+  CUSTOM_THEME_MODES,
   SURFACES,
   THEMES,
+  THEME_PRESETS,
   accentHue,
   accentTokens,
+  buildPalette,
   mix,
   resolveMode,
+  resolveTheme,
   styleBlock,
+  themeDefinition,
+  themeMode,
+  themeStyleCss,
   tokensFor,
   windowBackground,
+  windowBackgroundFor,
 };
