@@ -217,6 +217,29 @@ let downloadSeq = 0;
 let downloadPushTimer = null;
 
 /**
+ * One download's permission to skip the installer name rule.
+ *
+ * It names the session and the exact address it was granted for, is single-use
+ * and expires: a retry that never starts must not leave a standing exception
+ * behind for the next download from that address.
+ */
+const INSTALLER_ALLOWANCE_MS = 30_000;
+let installerAllowance = null;
+
+function grantInstallerAllowance(ses, url) {
+  installerAllowance = { ses, url: String(url), at: Date.now() };
+}
+
+function takeInstallerAllowance(ses, url) {
+  const granted = installerAllowance;
+  // A download from anywhere else must not spend the permission, so it is only
+  // consumed when it names the same session and address.
+  if (!granted || granted.ses !== ses || granted.url !== String(url)) return false;
+  installerAllowance = null;
+  return Date.now() - granted.at <= INSTALLER_ALLOWANCE_MS;
+}
+
+/**
  * Newest first, scoped to a kind of window.
  *
  * A download made in a private window is browsing data: it must never appear in
@@ -274,6 +297,13 @@ function updateDownloadRecord(id, patch) {
   pushDownloadsSoon();
 }
 
+/** Drop one record, e.g. the refusal a retry replaces with the real download. */
+function forgetDownload(id) {
+  if (!downloadRecords.delete(id)) return;
+  pushDownloads();
+  persistDownloads();
+}
+
 /** A record that has reached its final state: tell the UI at once, and keep it. */
 function settleDownloadRecord(id, patch) {
   const record = downloadRecords.get(id);
@@ -304,10 +334,15 @@ function restoreDownloads() {
 
 function persistDownloads() {
   getStore().saveDownloads(
-    [...downloadRecords.values()].filter(
-      (record) =>
-        !record.private && record.state !== 'progress' && record.state !== 'paused',
-    ),
+    [...downloadRecords.values()]
+      .filter(
+        (record) =>
+          !record.private && record.state !== 'progress' && record.state !== 'paused',
+      )
+      // The address a refusal can be retried from belongs to this session's
+      // panel, not to the profile: a row restored after a restart is history,
+      // not an offer to try again.
+      .map(({ url, canKeep, ...record }) => record),
   );
 }
 
@@ -1543,6 +1578,19 @@ async function createBrowserWindow({
     }
   };
 
+  /**
+   * A live page in this window's session. A refused download was cancelled, so
+   * the item is gone; asking again is a fresh request, and it has to come from a
+   * page in the same session (and therefore the same cookies and privacy mode).
+   */
+  const sessionPage = () => {
+    for (const tab of tabs.tabs) {
+      const wc = tab.view?.webContents;
+      if (wc && !wc.isDestroyed() && wc.session === tabSession) return wc;
+    }
+    return null;
+  };
+
   const onCommand = (event, payload) => {
     // Only this window's browser UI may command this window.
     if (event.sender !== chrome) return;
@@ -1761,6 +1809,32 @@ async function createBrowserWindow({
             if (error) tabs.notify(`Could not open the file: ${error}`);
           })
           .catch((error) => tabs.notify(`Could not open the file: ${error.message}`));
+        break;
+      }
+      case 'keep-download': {
+        const record = downloadRecords.get(String(payload.id ?? ''));
+        if (
+          !record ||
+          record.state !== 'blocked' ||
+          !record.canKeep ||
+          Boolean(record.private) !== isPrivate
+        ) {
+          break;
+        }
+        const wc = sessionPage();
+        if (!wc) {
+          tabs.notify('That download needs an open page to start again');
+          break;
+        }
+        try {
+          // The refusal is replaced by the real download rather than left
+          // beside it, and the address is allowed exactly once.
+          forgetDownload(record.id);
+          grantInstallerAllowance(tabSession, record.url);
+          wc.downloadURL(record.url);
+        } catch {
+          tabs.notify('That download could not be started again');
+        }
         break;
       }
       case 'cancel-download': {
@@ -2291,8 +2365,11 @@ function setupDownloads(
       return;
     }
 
-    // This browser never hands an executable or a macro document to the OS.
-    if (isDangerousDownload(rawName)) {
+    // This browser never hands an executable or a macro document to the OS on
+    // its own. The one way past it is a refusal the user deliberately retried
+    // from the downloads panel, which arrives here with a single-use allowance
+    // for this exact address — and the byte check when it finishes still runs.
+    if (isDangerousDownload(rawName) && !takeInstallerAllowance(ses, url)) {
       event.preventDefault();
       item.cancel();
       const name = normalizeDownloadName(rawName);
@@ -2300,6 +2377,10 @@ function setupDownloads(
         id: `d${++downloadSeq}`,
         name,
         host: hostFromUrl(url),
+        // Kept so the row can ask again; a refusal with no address to retry
+        // cannot be offered.
+        url: isWebUrl(url) ? url : '',
+        canKeep: isWebUrl(url),
         state: 'blocked',
         reason: 'executable or macro document',
         received: 0,

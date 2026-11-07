@@ -930,6 +930,27 @@ function downloadRow(record) {
     cancel.addEventListener('click', () => api.cancelDownload(record.id));
     actions.append(cancel);
   }
+  // A refusal the user can decide about: the row already names the file, the
+  // host it came from and why it was stopped, and this is the one way past it.
+  // The byte check still runs when the file arrives, so this is not a promise
+  // that the file is what its name says.
+  if (record.state === 'blocked' && record.canKeep) {
+    const keep = element('button', 'link dl-keep', 'Download anyway');
+    keep.type = 'button';
+    keep.title =
+      'Download this installer once anyway — the file is still checked for what it really is';
+    keep.addEventListener('click', () => api.keepDownload(record.id));
+    actions.append(keep);
+  }
+  // The rule and the one exception to it are explained on the settings page.
+  if (record.state === 'blocked') {
+    const why = element('button', 'link dl-why', 'Settings');
+    why.type = 'button';
+    why.title = 'Download settings';
+    why.setAttribute('aria-label', 'Download settings');
+    why.addEventListener('click', () => api.openSettings());
+    actions.append(why);
+  }
   if (record.savePath) {
     const show = element('button', 'link dl-show', 'Show');
     show.type = 'button';

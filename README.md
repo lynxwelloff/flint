@@ -286,7 +286,7 @@ If `npm start` does nothing useful:
 | Windows | `window.open` becomes a managed tab with no attacker-controlled geometry; `did-create-window` children are closed |
 | Certificates | `certificate-error` is always cancelled — expired, misissued and self-signed certs never render |
 | Transport | Every plain-`http` page request is rewritten to `https` before it is sent, so the unencrypted request never leaves the browser. A host with no working TLS falls back to `http` once per hour; a certificate failure is never a reason to fall back |
-| Downloads | Executables, installers and macro-enabled Office documents are cancelled by name; every saved file's first bytes are then checked, so a `.pdf` that is really a PE/ELF/Mach-O binary or a script is deleted on arrival |
+| Downloads | Executables, installers and macro-enabled Office documents are cancelled by name; every saved file's first bytes are then checked, so a `.pdf` that is really a PE/ELF/Mach-O binary or a script is deleted on arrival. **Keep anyway** on a refused row retries that one address, once, and the byte check still runs when it arrives |
 | Phishing | Hosts that mix Latin with a confusable script (`аpple.com`) are flagged in the address bar, and hostnames are always shown in punycode so a spoofed name cannot be read as the real one. Cited hosts (from a maintained malware/phishing hosts list, refreshed weekly) are never loaded at all: a top-level navigation or a redirect to one is replaced by a full-page warning |
 | DNS | Queries go through DNS-over-HTTPS (`secure` mode, two independent resolvers) instead of the plaintext system resolver |
 | Browsing data | Kept locally as JSON; the UI runs in a separate in-memory session, so page cookies are unreachable from the shell |
@@ -460,10 +460,15 @@ so it can be read and tested in one place.
 - **Downloads** (`Ctrl+J`): a toolbar button opens the list with live progress,
   size, the site it came from, and a way to open or reveal the file — plus pause
   and resume, a way to cancel one still running, and the ones that were refused,
-  and why. Finished downloads are kept in the profile, so the list is still
-  there after a restart; a download that was still running when the browser quit
-  is not, because its file is incomplete. Files save to the system Downloads
-  folder under the safety rules above.
+  naming the file, the host and the reason. A refused installer can be kept from
+  that row: **Download anyway** asks for the same address once, and the file is
+  still checked for what it really is when it lands, so a renamed executable is
+  deleted even then. Finished downloads are kept in the profile, so the list is
+  still there after a restart — the retry offer is not, because a restored row is
+  history rather than a page you just asked for. A download that was still
+  running when the browser quit is not kept either, because its file is
+  incomplete. Files save to the system Downloads folder under the safety rules
+  above.
 - **Site icons** in the tab strip and on bookmarks. Icons are fetched once per
   host through the page's own session (so the connection rules apply), checked
   to be a real image, capped at 64 KB and cached in the profile; a private
@@ -630,7 +635,7 @@ npm run bench     # Electron startup and memory baseline (needs Xvfb)
 npm test          # 289 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 423 checks against the real browser (needs Xvfb/Linux)
+npm run test:e2e  # 434 checks against the real browser (needs Xvfb/Linux)
 ```
 
 `npm run bench:network` is a network-dependent public-page profile, not part of
@@ -781,7 +786,9 @@ being remembered per site and reset by `Ctrl+0`, a Firefox add-on package
 installing with its content script actually running, the add-ons page listing,
 disabling and removing it, a package chosen from a file installing and a
 cancelled picker doing nothing, the downloads panel showing a saved file, one
-that can be opened and a refused one, a running download being paused and
+that can be opened and a refused one, an installer refused by name and then kept
+once from its own row while a disguised one kept the same way is still deleted
+by the byte check, a running download being paused and
 resumed to a complete file, cancelled with its partial file removed, site icons
 reaching the tab strip and the bookmarks list, a
 plain-http host being requested over https first and reaching the page over http
@@ -926,6 +933,13 @@ corporate networks); `FLINT_DNS_MODE=off` disables it entirely.
 ## Honest limits
 
 - No profiles, sync, password manager or reading list.
+- Installer downloads (`.deb`, `.rpm`, `.AppImage`, `.exe`, `.msi`, …) are refused
+  by name. The retry on a refused row is one file, once, and still subject to the
+  byte check; there is no setting that turns the rule off. It governs what the
+  browser hands the OS, so the way to install something like Steam is its package
+  — `sudo pacman -S steam` on Arch and the distributions built on it, `dnf`, `apt`
+  or Flatpak elsewhere — or a file fetched with `curl`, neither of which this
+  rule touches.
 - Suggestions come only from this machine's history and bookmarks: no Google
   Suggest, no popularity ranking, and no search-engine completions. A page is
   suggested once, matched on host, title and path, not fuzzy-matched on typos.

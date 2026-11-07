@@ -1600,6 +1600,16 @@ button:focus-visible {
   justify-self: end;
 }
 
+/* The deliberate way past a refused download is the only coloured action on a
+   row: it is a decision, not a routine tidy-up. */
+.dl-keep {
+  color: var(--accent);
+}
+
+.dl-why {
+  color: var(--faint);
+}
+
 /* ---------- recently closed panel ---------- */
 
 .closed-list {

@@ -95,6 +95,7 @@ contextBridge.exposeInMainWorld('flint', {
   showDownload: (id) => send('show-download', { id: String(id ?? '') }),
   openDownload: (id) => send('open-download', { id: String(id ?? '') }),
   cancelDownload: (id) => send('cancel-download', { id: String(id ?? '') }),
+  keepDownload: (id) => send('keep-download', { id: String(id ?? '') }),
   pauseDownload: (id) => send('pause-download', { id: String(id ?? '') }),
   resumeDownload: (id) => send('resume-download', { id: String(id ?? '') }),
   clearDownloads: () => send('clear-downloads'),
