@@ -460,10 +460,13 @@ function normalizeDownloadName(name) {
 /** True when saving the file would hand the OS an executable. */
 function isDangerousDownload(name) {
   const base = normalizeDownloadName(name);
-  const parts = base.toLowerCase().split('.');
-  if (parts.length < 2) return false;
-  // Check every suffix, so `report.pdf.exe` and `notes.txt.js` both trip.
-  return parts.slice(1).some((part) => DANGEROUS_EXTENSIONS.has(part.trim()));
+  const dot = base.lastIndexOf('.');
+  if (dot < 1) return false;
+  // Only the last suffix decides what the OS will do with the file. An earlier
+  // dot is part of the name: `app.js.map` is a source map, not a script, and
+  // `photo.app.png` is an image. A file that really is executable under such a
+  // name is caught by the byte check after it lands, whatever it is called.
+  return DANGEROUS_EXTENSIONS.has(base.slice(dot + 1).toLowerCase().trim());
 }
 
 module.exports = {

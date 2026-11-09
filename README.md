@@ -652,10 +652,10 @@ npm run check:versions # package.json, the Arch PKGBUILD, the Flatpak metadata a
 npm run test:rust # Rust core agrees with the shipping JavaScript on 426 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
 npm run check:bench -- bench.json # compare saved runs with the CI budget
-npm test          # 301 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
+npm test          # 302 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 462 checks against the real browser (needs Xvfb/Linux)
+npm run test:e2e  # 465 checks against the real browser (needs Xvfb/Linux)
 ```
 
 `npm run bench:network` is a network-dependent public-page profile, not part of
@@ -725,7 +725,7 @@ the favicon cache (image sniffing, size cap, bounding, persistence, no writes
 from a private window), the HTTPS upgrade (which requests qualify, the hosts it
 exempts, the retry-after-failure and downgrade-only-after-upgrade rules, and the
 certificate-error boundary), the download-name sanitiser (path, control and bidi
-characters), the add-on source allowlist, the bookmarks/history/exception store
+characters, and a dot inside a name not being read as an extension), the add-on source allowlist, the bookmarks/history/exception store
 (including bookmark folders — made, renamed, removed with their pages kept, a
 folder name collapsed to one bounded line, a page whose folder is no longer in
 the profile falling back to the ungrouped list — a hand-edited profile full of
@@ -815,7 +815,8 @@ page listing and reopening a recently closed tab, a finished download being kept
 a private download being saved and listed in its own window without ever
 reaching the profile, a private window not seeing tabs closed in normal
 windows, themes and accents (including a custom colour) reaching
-both the chrome and the internal pages, an about page naming the version and
+both the chrome and the internal pages, the theme studio's name field taking the
+theme's field colour rather than the native grey box, an about page naming the version and
 the engine behind it without a bridge, a reading font reaching the chrome,
 the internal pages, the new tab page, the browser menu and a web page — including
 one already open when the setting changes — while code keeps its monospace and
@@ -824,8 +825,8 @@ back to a clean URL, the sites overview listing and revoking an exception, zoom
 being remembered per site and reset by `Ctrl+0`, a Firefox add-on package
 installing with its content script actually running, the add-ons page listing,
 disabling and removing it, a package chosen from a file installing and a
-cancelled picker doing nothing, the downloads panel showing a saved file, one
-that can be opened and a refused one, an installer refused by name and then kept
+cancelled picker doing nothing, the downloads panel showing a saved file,one that can be opened and a refused one, a safe file with a dot in its name
+(`app.js.map`) being saved rather than refused, an installer refused by name and then kept
 once from its own row while a disguised one kept the same way is still deleted
 by the byte check and the row says which kind it really was, a slow installer
 kept from its row running with the same pause and cancel controls as any other

@@ -722,7 +722,15 @@ const STYLE = `
   .theme-form { margin-top: 10px; }
   .theme-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 11px; }
   .theme-field { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 11.5px; }
-  .theme-field .text-field { width: 100%; }
+  .theme-field .text-field {
+    width: 100%; height: 32px; padding: 0 9px;
+    border: 1px solid var(--line-strong); border-radius: 8px;
+    background: var(--field); color: var(--text); font: inherit; outline: none;
+  }
+  .theme-field .text-field::placeholder { color: var(--faint); }
+  .theme-field .text-field:focus {
+    border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+  }
   .theme-field select {
     height: 32px; padding: 0 9px; border: 1px solid var(--line-strong); border-radius: 8px;
     background: var(--field); color: var(--text); font: inherit; outline: none;
