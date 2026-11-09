@@ -15,8 +15,11 @@
     "node": ">=20"
   },
   "scripts": {
-    "start": "electron .",
+    "start": "node scripts/flint-gecko.cjs",
+    "start:chromium": "electron .",
     "gecko": "node scripts/flint-gecko.cjs",
+    "gecko:install": "node scripts/install-gecko.cjs",
+    "gecko:uninstall": "node scripts/install-gecko.cjs --uninstall",
     "gecko:xpi": "node scripts/build-gecko-xpi.cjs",
     "gecko:xpi:sign": "node scripts/build-gecko-xpi.cjs --sign",
     "gecko:version": "node scripts/check-gecko-version.cjs",
