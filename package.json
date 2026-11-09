@@ -15,8 +15,7 @@
     "node": ">=20"
   },
   "scripts": {
-    "start": "node scripts/flint-gecko.cjs",
-    "start:chromium": "electron .",
+    "start": "electron .",
     "gecko": "node scripts/flint-gecko.cjs",
     "gecko:install": "node scripts/install-gecko.cjs",
     "gecko:uninstall": "node scripts/install-gecko.cjs --uninstall",

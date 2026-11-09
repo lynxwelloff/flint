@@ -6,16 +6,10 @@
 
 <p align="center"><em>Fast by default. Locked down by default.</em></p>
 
-**Flint's default path is Gecko.** `npm start` opens the hardened Flint profile
-on Firefox, and `npm run gecko:install` puts it in the desktop menu. The
-Electron/Chromium shell remains in the tree as `npm run start:chromium` and is
-what the packaged releases still contain until the Gecko fork is ready.
-
-The legacy Electron shell is a desktop web browser built on Chromium's engine
-(via Electron 45) with the security work done where it actually matters:
-process isolation, a page sandbox with no bridge to the browser,
-deny-by-default permissions, certificate enforcement, tracker/malware-request
-blocking and dangerous-download refusal.
+Flint is a desktop web browser built on Chromium's engine (via Electron 45) with
+the security work done where it actually matters: process isolation, a page
+sandbox with no bridge to the browser, deny-by-default permissions, certificate
+enforcement, tracker/malware-request blocking and dangerous-download refusal.
 
 A rendering engine written from scratch cannot be fast *or* secure in practice.
 This is a browser **shell** — the same relationship Chrome has to Blink — and the
@@ -155,15 +149,12 @@ root. Omarchy ships it already.
 
 #### Build from source
 
-Install Node and Firefox:
+Install Node and the Electron runtime libraries:
 
 ```bash
-sudo pacman -S --needed nodejs npm firefox
+sudo pacman -S --needed nodejs npm gtk3 nss libxss libxtst at-spi2-core \
+  libsecret libnotify libcups alsa-lib xdg-utils
 ```
-
-The legacy Electron shell additionally needs `gtk3 nss libxss libxtst
-at-spi2-core libsecret libnotify libcups alsa-lib xdg-utils`; install those only
-if you are running `npm run start:chromium`.
 
 Then, from a checkout of this repository:
 
@@ -172,8 +163,8 @@ npm ci
 npm start
 ```
 
-`npm run dist` builds the **legacy Electron** Linux packages, but the rpm target
-additionally needs `rpm-tools`; naming only the AppImage avoids that:
+`npm run dist` builds the Linux packages, but the rpm target additionally needs
+`rpm-tools`; naming only the AppImage avoids that:
 
 ```bash
 npx electron-builder --linux AppImage
@@ -222,16 +213,12 @@ handled the way your platform documents it.
 | ~400 MB of disk | mostly the Electron download |
 
 ```bash
-npm ci                 # installs the pinned Electron build and Gecko tooling
-npm start              # hardened Firefox (Gecko) with the Flint profile
-npm run gecko:install  # add Flint (Gecko) to the desktop menu (Linux)
-npm run start:chromium # legacy Electron/Chromium shell
-npm run dev            # legacy shell with DevTools open
+npm ci          # installs the pinned Electron build; nothing is compiled
+npm start       # normal window
+npm run dev     # same window, with DevTools open
 ```
 
-`npm start` launches Firefox with the hardened profile and needs Firefox
-installed. The legacy Electron shell (`npm run start:chromium`) opens a real
-Chromium window. The first launch
+`npm start` opens a real window with a real Chromium engine. The first launch
 creates a profile at `~/.config/Flint` (or the platform equivalent) and warms the
 filter engine; later launches reuse both. It also opens a welcome page — once,
 not on every empty profile — that offers to import bookmarks and to become your
@@ -242,18 +229,19 @@ the welcome page says so instead of offering a button that cannot work.
 
 If `npm start` does nothing useful:
 
-- **`Firefox was not found`** — install Firefox, or pass `--firefox <path>` / set
-  `FLINT_GECKO_FIREFOX`.
-- **The profile does not open** — check `firefox --version`; the launcher starts
-  Firefox with `--no-remote` and its own profile, so it does not join an already
-  running Firefox.
-- **Policies are missing** — they are machine-level. Run
-  `npm run gecko -- --install-policies` and check `about:policies`.
+- **`electron: not found`** — dependencies are missing; run `npm ci`.
+- **The process exits with a message about the sandbox or `SUID sandbox helper`** —
+  unprivileged user namespaces are off for this kernel or blocked by AppArmor. Fix
+  that (`sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0` on Ubuntu
+  24.04+) instead of adding `--no-sandbox`, which disables the sandbox the rest of
+  the design depends on.
+- **Pages do not load at all on an offline or captive network** — encrypted DNS is
+  on by default; `FLINT_DNS_MODE=automatic npm start` falls back to the system
+  resolver.
 
-For the legacy Electron shell (`npm run start:chromium`), `electron: not found`
-means dependencies are missing (`npm ci`), a sandbox error means unprivileged
-user namespaces are off, and `FLINT_DNS_MODE=automatic` falls back to the system
-resolver on a captive network.
+For the optional Gecko path (`npm run gecko`), `Firefox was not found` means
+install Firefox or set `FLINT_GECKO_FIREFOX`; a policy failure means the
+machine-level file needs `npm run gecko -- --install-policies`.
 
 ## What makes it fast
 
@@ -659,13 +647,12 @@ plus 96 MB for memory. `npm run check:bench -- bench.json` applies the same
 arithmetic locally. See [`rust/README.md`](rust/README.md) for the milestone order and
 [`rust/ENGINE.md`](rust/ENGINE.md) for the wry-vs-CEF gates and numbers.
 
-## Gecko (the default path)
+## Gecko (optional, not the shipping engine)
 
-`npm start` opens the hardened Flint profile on Firefox: the Gecko distribution
-layer below, not the Electron shell. Electron cannot run Gecko: its API is
-Chromium's content layer, and Firefox has had no supported desktop embedding API
-since XULRunner was removed. A Gecko Flint is therefore a Firefox distribution,
-not a flag on this app.
+Flint ships on Electron, and Electron cannot run Gecko: its API is Chromium's
+content layer, and Firefox has had no supported desktop embedding API since
+XULRunner was removed. A Gecko Flint is therefore a Firefox distribution, not a
+flag on this app.
 
 [`gecko/`](gecko/README.md) is that distribution layer: a `user.js` with
 resist-fingerprinting and letterboxing, telemetry and recommendations off,
@@ -678,8 +665,7 @@ turns off, and Standard/Safer/Safest levels. [`gecko/FORK.md`](gecko/FORK.md) is
 what a branded Firefox fork would still need.
 
 ```bash
-npm start                                    # Flint profile on Firefox
-npm run gecko                                # same profile, standard level
+npm run gecko                                # hardened profile, standard level
 npm run gecko -- --security-level safer      # Standard, Safer or Safest
 npm run gecko:install                        # desktop entry and icon (Linux, no root)
 npm run gecko:uninstall                      # remove the menu entry
@@ -702,8 +688,8 @@ reports its own paint through JavaScript.
 instead of generating an AMO policy, which is the path [`gecko/FORK.md`](gecko/FORK.md)
 describes; stock Firefox still needs a signature.
 
-The Electron shell remains available as `npm run start:chromium`; it is not a
-substitute for the measured engine decision in [`rust/ENGINE.md`](rust/ENGINE.md).
+It does not change the Electron app, and it is not a substitute for the measured
+engine decision in [`rust/ENGINE.md`](rust/ENGINE.md).
 
 ## Verification
 
