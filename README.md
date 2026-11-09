@@ -643,6 +643,39 @@ plus 96 MB for memory. `npm run check:bench -- bench.json` applies the same
 arithmetic locally. See [`rust/README.md`](rust/README.md) for the milestone order and
 [`rust/ENGINE.md`](rust/ENGINE.md) for the wry-vs-CEF gates and numbers.
 
+## Gecko (not the shipping engine)
+
+Flint ships on Electron, and Electron cannot run Gecko: its API is Chromium's content
+layer, and Firefox has had no supported desktop embedding API since XULRunner was
+removed. A Gecko Flint is therefore a Firefox distribution — which is what Mullvad
+Browser is too — not a flag on this app.
+
+[`gecko/`](gecko/README.md) is that distribution layer: a `user.js` with the hardening
+Mullvad Browser documents (resist-fingerprinting and letterboxing, telemetry and
+recommendations off, permanent private browsing, tracking protection and partitioned
+cookies, Mullvad DoH without fallback, WebRTC address limiting, NTLM and OS root
+certificates off), a `policies.json` for what only a distribution can lock (no
+Pocket, Sync or studies, HTTPS-Only, uBlock Origin force-installed), a phishing-shield
+WebExtension that replaces the Safe Browsing lookups the profile turns off, and
+Standard/Safer/Safest levels. [`gecko/FORK.md`](gecko/FORK.md) is what a branded
+Firefox fork would still need.
+
+```bash
+npm run gecko                                # hardened profile
+npm run gecko -- --security-level safer      # Standard, Safer or Safest
+npm run gecko -- --install-policies          # the lockable policy file (needs root)
+npm run gecko:xpi                            # package the phishing shield as an XPI
+npm run gecko:version                        # manifest, built XPI and AMO listing agree
+npm run test:gecko                           # prove a listed host is blocked in Firefox
+```
+
+`--distribution-dir` writes the shield into a fork's `distribution/extensions`
+instead of generating an AMO policy, which is the path [`gecko/FORK.md`](gecko/FORK.md)
+describes; stock Firefox still needs a signature.
+
+It does not change the Electron app, and it is not a substitute for the measured
+engine decision in [`rust/ENGINE.md`](rust/ENGINE.md).
+
 ## Verification
 
 ```bash
@@ -652,7 +685,7 @@ npm run check:versions # package.json, the Arch PKGBUILD, the Flatpak metadata a
 npm run test:rust # Rust core agrees with the shipping JavaScript on 426 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
 npm run check:bench -- bench.json # compare saved runs with the CI budget
-npm test          # 302 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules
+npm test          # 337 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
 npm run test:e2e  # 465 checks against the real browser (needs Xvfb/Linux)

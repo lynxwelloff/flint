@@ -32,6 +32,7 @@ const { getActiveLists, installBlocker, registerBlockedSink } = require('./block
 const { createDefaultBrowser } = require('./default-browser');
 const { InstallerAllowance, removeIfExecutable } = require('./downloads');
 const { FaviconCache } = require('./favicons');
+const { launchHardenedFirefox } = require('./gecko');
 const { shouldUpgradeRequest } = require('./https');
 const { tabMenuItems } = require('./menu');
 const { buildSuggestions } = require('./omnibox');
@@ -1389,6 +1390,16 @@ async function createBrowserWindow({
     home: () => actions.home(),
     'search-tabs': openTabSearch,
     'new-private-window': actions.newPrivateWindow,
+    gecko: () => {
+      try {
+        const result = launchHardenedFirefox({
+          profile: path.join(app.getPath('userData'), 'gecko-profile'),
+        });
+        if (!result.ok) dialog.showErrorBox('Hardened Firefox', result.reason);
+      } catch (error) {
+        dialog.showErrorBox('Hardened Firefox', error.message);
+      }
+    },
     history: () => openInternal('history'),
     bookmarks: () => openInternal('bookmarks'),
     downloads: () => send('chrome:toggle-downloads'),

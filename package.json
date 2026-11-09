@@ -16,6 +16,11 @@
   },
   "scripts": {
     "start": "electron .",
+    "gecko": "node scripts/flint-gecko.cjs",
+    "gecko:xpi": "node scripts/build-gecko-xpi.cjs",
+    "gecko:xpi:sign": "node scripts/build-gecko-xpi.cjs --sign",
+    "gecko:version": "node scripts/check-gecko-version.cjs",
+    "test:gecko": "node test/gecko-e2e.cjs",
     "dev": "electron . --dev",
     "lint": "node scripts/check-syntax.cjs && eslint .",
     "typecheck": "tsc -p tsconfig.json",
@@ -44,7 +49,8 @@
     "electron-builder": "^26.18.0",
     "eslint": "^9.39.5",
     "globals": "^17.14.0",
-    "typescript": "^5.9.3"
+    "typescript": "^5.9.3",
+    "web-ext": "^10.8.0"
   },
   "build": {
     "appId": "io.github.lynxwelloff.flint",
@@ -67,6 +73,9 @@
       "src/**/*",
       "assets/**/*",
       "!assets/screenshots/**",
+      "scripts/flint-gecko.cjs",
+      "gecko/profile/user.js",
+      "gecko/policies.json",
       "package.json"
     ],
     "linux": {
