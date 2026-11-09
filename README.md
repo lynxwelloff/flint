@@ -685,7 +685,15 @@ npm run gecko -- --install-policies          # the lockable policy file (needs r
 npm run gecko:xpi                            # package the phishing shield as an XPI
 npm run gecko:version                        # manifest, built XPI and AMO listing agree
 npm run test:gecko                           # prove a listed host is blocked in Firefox
+npm run bench:gecko                          # plain Firefox vs the Flint profile (needs Firefox)
 ```
+
+`bench:gecko` runs a deterministic ten-page loopback corpus through a plain
+Firefox profile and the Flint profile, alternating the order, and reports cold
+start, per-page paint and the total. The committed baseline is
+`test/gecko-bench-baseline.json`; it is an offline profile comparison on one
+machine, not a public-site speed claim. Safest is excluded because the corpus
+reports its own paint through JavaScript.
 
 `--distribution-dir` writes the shield into a fork's `distribution/extensions`
 instead of generating an AMO policy, which is the path [`gecko/FORK.md`](gecko/FORK.md)
@@ -703,7 +711,8 @@ npm run check:versions # package.json, the Arch PKGBUILD, the Flatpak metadata a
 npm run test:rust # Rust core agrees with the shipping JavaScript on 426 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
 npm run check:bench -- bench.json # compare saved runs with the CI budget
-npm test          # 349 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
+npm run bench:gecko # Gecko cold-start/page profile benchmark (needs Firefox)
+npm test          # 353 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
 npm run test:e2e  # 465 checks against the real browser (needs Xvfb/Linux)
