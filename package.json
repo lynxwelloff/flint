@@ -20,6 +20,7 @@
     "gecko:xpi": "node scripts/build-gecko-xpi.cjs",
     "gecko:xpi:sign": "node scripts/build-gecko-xpi.cjs --sign",
     "gecko:version": "node scripts/check-gecko-version.cjs",
+    "gecko:fork": "node scripts/prepare-gecko-fork.cjs",
     "test:gecko": "node test/gecko-e2e.cjs",
     "dev": "electron . --dev",
     "lint": "node scripts/check-syntax.cjs && eslint .",
