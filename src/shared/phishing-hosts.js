@@ -94,5 +94,5 @@
   };
 
   if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.flintHosts = api;
+  else /** @type {Record<string, unknown>} */ (root).flintHosts = api;
 })(typeof globalThis === 'object' ? globalThis : this);

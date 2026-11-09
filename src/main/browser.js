@@ -1395,7 +1395,7 @@ async function createBrowserWindow({
         const result = launchHardenedFirefox({
           profile: path.join(app.getPath('userData'), 'gecko-profile'),
         });
-        if (!result.ok) dialog.showErrorBox('Hardened Firefox', result.reason);
+        if ('reason' in result) dialog.showErrorBox('Hardened Firefox', result.reason);
       } catch (error) {
         dialog.showErrorBox('Hardened Firefox', error.message);
       }
