@@ -6,10 +6,12 @@
 
 <p align="center"><em>Fast by default. Locked down by default.</em></p>
 
-**Flint's default path is Gecko.** `npm start` opens the hardened Firefox
-distribution; `npm run gecko:install` puts it in the desktop menu. The
-Electron/Chromium shell remains in the tree as `npm run start:chromium` and is
-what the packaged releases still contain until the Gecko fork is ready.
+**Flint's default path is Gecko.** `npm start` uses the official Mullvad
+Browser build when it is installed — the security-equivalent patched Gecko
+base — and falls back to the hardened Flint profile on Firefox otherwise.
+`npm run gecko:install` puts it in the desktop menu. The Electron/Chromium
+shell remains in the tree as `npm run start:chromium` and is what the packaged
+releases still contain until the Gecko fork is ready.
 
 The legacy Electron shell is a desktop web browser built on Chromium's engine
 (via Electron 45) with the security work done where it actually matters:
@@ -661,10 +663,13 @@ arithmetic locally. See [`rust/README.md`](rust/README.md) for the milestone ord
 
 ## Gecko (the default path)
 
-`npm start` opens the hardened Firefox distribution. Electron cannot run Gecko:
-its API is Chromium's content layer, and Firefox has had no supported desktop
-embedding API since XULRunner was removed. A Gecko Flint is therefore a Firefox
-distribution — which is what Mullvad Browser is too — not a flag on this app.
+`npm start` prefers an installed Mullvad Browser build: it is the patched Gecko
+distribution, so its source-level protections are the Mullvad ones. Without it,
+`npm start` opens the hardened Flint profile on Firefox. Electron cannot run
+Gecko: its API is Chromium's content layer, and Firefox has had no supported
+desktop embedding API since XULRunner was removed. A Gecko Flint is therefore a
+Firefox distribution — which is what Mullvad Browser is too — not a flag on this
+app.
 
 [`gecko/`](gecko/README.md) is that distribution layer: a `user.js` with the hardening
 Mullvad Browser documents (resist-fingerprinting and letterboxing, telemetry and
@@ -677,7 +682,8 @@ Standard/Safer/Safest levels. [`gecko/FORK.md`](gecko/FORK.md) is what a branded
 Firefox fork would still need.
 
 ```bash
-npm run gecko                                # hardened profile
+npm start                                    # Mullvad base if installed, else Flint Firefox
+npm run gecko                                # force the Flint profile on Firefox
 npm run gecko -- --security-level safer      # Standard, Safer or Safest
 npm run gecko:install                        # desktop entry and icon (Linux, no root)
 npm run gecko:uninstall                      # remove the menu entry
@@ -694,6 +700,12 @@ start, per-page paint and the total. The committed baseline is
 `test/gecko-bench-baseline.json`; it is an offline profile comparison on one
 machine, not a public-site speed claim. Safest is excluded because the corpus
 reports its own paint through JavaScript.
+
+When a Mullvad Browser base is present, `npm start` uses its own profile and
+its own Standard/Safer/Safest controls. Use `npm run gecko` with
+`--security-level` only for the Flint profile and its global levels. The
+Mullvad base is the official 16.0 build; `FLINT_MULLVAD_BROWSER` can point at
+its `Browser/start-mullvad-browser` script.
 
 `--distribution-dir` writes the shield into a fork's `distribution/extensions`
 instead of generating an AMO policy, which is the path [`gecko/FORK.md`](gecko/FORK.md)
@@ -712,7 +724,7 @@ npm run test:rust # Rust core agrees with the shipping JavaScript on 426 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
 npm run check:bench -- bench.json # compare saved runs with the CI budget
 npm run bench:gecko # Gecko cold-start/page profile benchmark (needs Firefox)
-npm test          # 353 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
+npm test          # 357 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
 npm run test:e2e  # 465 checks against the real browser (needs Xvfb/Linux)
