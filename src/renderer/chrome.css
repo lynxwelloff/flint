@@ -198,8 +198,13 @@ button:focus-visible {
     border-color var(--ease),
     color var(--ease),
     transform var(--ease);
-  /* Only runs for a tab that was just created: renderTabs reconciles nodes
-     instead of rebuilding them, so an update never replays this. */
+}
+
+/* The entrance belongs to the node a tab was created with, not to every
+   `.tab`. renderTabs reorders the live nodes with `insertBefore`, and Chromium
+   restarts a running animation when a node is moved, so inserting, closing or
+   dragging one tab made every tab after it fade and pop a second time. */
+.tab.entering {
   animation: tab-in 170ms cubic-bezier(0.2, 0.9, 0.25, 1.08);
 }
 
@@ -283,6 +288,18 @@ button:focus-visible {
 
 :root[data-tab-close="active"] .tab:not(.active) .tab-close {
   display: none;
+}
+
+/* Fully rounded tabs: the alternative to the active tab merging into the
+   toolbar. All four corners are drawn, and the active tab keeps its bottom
+   edge, so it reads as a pill rather than a cut-out. */
+:root[data-tab-shape="rounded"] .tab {
+  border-bottom: 1px solid transparent;
+  border-radius: 10px;
+}
+
+:root[data-tab-shape="rounded"] .tab.active {
+  border-bottom-color: var(--line);
 }
 
 /* No icon yet: a neutral chip holds the space instead of a blank gap. */

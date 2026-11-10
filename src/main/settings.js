@@ -67,6 +67,8 @@ const DEFAULTS = {
   showTabIcons: true,
   /** Keep a close button on every tab, not only the active one. */
   showAllTabCloseButtons: true,
+  /** Draw four rounded corners instead of merging the active tab into the toolbar. */
+  roundedTabs: false,
   /** Optional toolbar buttons beyond the browser's core navigation. */
   showHomeButton: true,
   showBookmarksButton: false,
@@ -250,6 +252,8 @@ function normalizeSettings(value) {
       typeof raw.showAllTabCloseButtons === 'boolean'
         ? raw.showAllTabCloseButtons
         : DEFAULTS.showAllTabCloseButtons,
+    roundedTabs:
+      typeof raw.roundedTabs === 'boolean' ? raw.roundedTabs : DEFAULTS.roundedTabs,
     showHomeButton:
       typeof raw.showHomeButton === 'boolean' ? raw.showHomeButton : DEFAULTS.showHomeButton,
     showBookmarksButton:

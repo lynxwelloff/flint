@@ -2591,6 +2591,7 @@ function settingsPage({
       <div class="choices">${newTabPositionChoices}</div>
       ${toggleRow('Site icons', 'Show each site’s icon in the tab strip', 'tabIcons', settings.showTabIcons, { on: 'Shown', off: 'Hidden' })}
       ${toggleRow('Close buttons on every tab', 'Turn off to show them only on the active tab', 'tabCloseAll', settings.showAllTabCloseButtons, { on: 'Every tab', off: 'Active tab' })}
+      ${toggleRow('Rounded tabs', 'Draw all four corners instead of merging the active tab into the toolbar', 'roundedTabs', settings.roundedTabs, { on: 'Rounded', off: 'Attached' })}
     </div>
 
     <div class="card">
@@ -3343,6 +3344,7 @@ function registerInternalPages(
           ['toolbarHistory', 'showHistoryButton'],
           ['tabIcons', 'showTabIcons'],
           ['tabCloseAll', 'showAllTabCloseButtons'],
+          ['roundedTabs', 'roundedTabs'],
           ['motion', 'reduceMotion'],
           ['spelling', 'spellcheck'],
           ['askDownloads', 'downloadAsk'],

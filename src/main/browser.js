@@ -748,6 +748,7 @@ function themePayload(settings) {
     showHistoryButton: settings.showHistoryButton,
     showTabIcons: settings.showTabIcons,
     showAllTabCloseButtons: settings.showAllTabCloseButtons,
+    roundedTabs: settings.roundedTabs,
     reduceMotion: settings.reduceMotion,
     fontFamily: settings.fontFamily,
     fontStack: fontStack(settings.fontFamily),

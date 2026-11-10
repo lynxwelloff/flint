@@ -141,6 +141,7 @@ function applyTheme(theme) {
   document.documentElement.dataset.tabIcons = theme.showTabIcons === false ? 'off' : 'on';
   document.documentElement.dataset.tabClose =
     theme.showAllTabCloseButtons === false ? 'active' : 'all';
+  document.documentElement.dataset.tabShape = theme.roundedTabs ? 'rounded' : 'attached';
   settingsButton.hidden = theme.showSettingsButton === false;
   addonsButton.hidden = theme.showAddonsButton === false;
   homeButton.hidden = theme.showHomeButton === false;
@@ -328,6 +329,14 @@ function createTabNode(tab) {
     event.preventDefault();
     api.tabMenu(Number(node.dataset.id));
   });
+
+  // Only a node that was just created gets the entrance animation. The class is
+  // gone before any later insertBefore can move this node and replay it; the
+  // timer covers a stylesheet or platform where `animationend` never arrives.
+  node.classList.add('entering');
+  const settle = () => node.classList.remove('entering');
+  node.addEventListener('animationend', settle, { once: true });
+  window.setTimeout(settle, 250);
 
   return node;
 }

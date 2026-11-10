@@ -457,8 +457,9 @@ so it can be read and tested in one place.
   can show or hide Home, Bookmarks, History, Add-ons, Settings, Downloads and
   Recently closed buttons, and adds the bookmarks bar under it; hidden pages
   remain in the menu. Tabs can open at the
-  end or after the current tab, and their site icons and close buttons can be
-  simplified. Reduce motion turns off chrome animation. Changes apply
+  end or after the current tab, their site icons and close buttons can be
+  simplified, and the strip can draw fully rounded tabs instead of merging the
+  active tab into the toolbar. Reduce motion turns off chrome animation. Changes apply
   immediately — System follows the OS through `prefers-color-scheme`, while a
   named or saved theme fixes its own mode, so an open window restyles without a
   reload.
@@ -705,7 +706,7 @@ npm run bench:gecko # Gecko cold-start/page profile benchmark (needs Firefox)
 npm test          # 369 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 470 checks against the real browser (needs Xvfb/Linux)
+npm run test:e2e  # 471 checks against the real browser (needs Xvfb/Linux)
 ```
 
 `npm run bench:network` is a network-dependent public-page profile, not part of
