@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'"
+    />
+    <title>Flint tabs</title>
+    <link rel="stylesheet" href="vertical.css" />
+  </head>
+  <body>
+    <aside id="rail" aria-label="Browser tabs">
+      <div class="rail-head">
+        <strong class="brand">Flint</strong>
+        <span id="private" class="private" hidden>Private</span>
+      </div>
+
+      <div class="rail-actions">
+        <button id="new-tab" type="button" class="rail-action" title="New tab (Ctrl+T)">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+          <span>New tab</span>
+        </button>
+        <button
+          id="search-tabs"
+          type="button"
+          class="rail-action icon-only"
+          title="Search tabs (Ctrl+Shift+E)"
+          aria-label="Search open tabs"
+        >
+          <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="6" /><path d="m16 16 4 4" /></svg>
+        </button>
+      </div>
+
+      <div id="pinned-group" class="group" hidden>
+        <div class="group-label">Pinned</div>
+        <div id="pinned" class="tab-list"></div>
+      </div>
+
+      <div class="group grow">
+        <div class="group-label">Tabs</div>
+        <div id="tabs" class="tab-list" role="tablist" aria-label="Open tabs"></div>
+      </div>
+
+      <div class="rail-foot">
+        <span id="profile" class="profile-name"></span>
+        <span id="tab-count" class="tab-count"></span>
+      </div>
+    </aside>
+
+    <script src="vertical.js"></script>
+  </body>
+</html>

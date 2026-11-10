@@ -85,9 +85,23 @@ function bookmarksHtml({ folders = [], bookmarks = [], now = new Date() } = {}) 
   ].join('\n');
 }
 
+/**
+ * Neutralise a value a spreadsheet would run as a formula.
+ *
+ * A page title is data, but Excel and LibreOffice treat a cell beginning with
+ * `=`, `+`, `-`, `@`, a tab or a carriage return as a formula, so a title like
+ * `=HYPERLINK(...)` (or the older DDE form) executes when the exported history
+ * is opened. Quoting does not help: the quotes are only CSV delimiters. The
+ * apostrophe is the spreadsheet convention for "this is text", and every
+ * major one hides it from the cell's display.
+ */
+function formulaSafe(text) {
+  return /^[=+\-@\t\r]/.test(text) ? `'${text}` : text;
+}
+
 /** One CSV field, quoted only when it has to be (RFC 4180). */
 function csvField(value) {
-  const text = String(value ?? '');
+  const text = formulaSafe(String(value ?? ''));
   return /[",\r\n]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
 }
 

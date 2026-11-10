@@ -4,12 +4,17 @@
  * Tab management.
  *
  * Each tab is its own WebContentsView (and therefore its own renderer process)
- * with no preload, no Node and no IPC bridge. Tabs talk to the browser only
- * through the policies installed in security.js, so a compromised page cannot
- * reach the browser UI or the filesystem.
+ * with no Node and no IPC bridge. The one preload a page gets is
+ * `preload/fingerprint.js`, which exposes nothing: it only perturbs the
+ * fingerprinting APIs in the page's own world. Tabs talk to the browser through
+ * the policies installed in security.js, so a compromised page cannot reach the
+ * browser UI or the filesystem.
  */
 
+const path = require('node:path');
 const { Menu, WebContentsView, clipboard } = require('electron');
+
+const FINGERPRINT_PRELOAD = path.join(__dirname, '..', 'preload', 'fingerprint.js');
 
 /**
  * Read by the live renderer just before its tab is destroyed: scroll offset plus
@@ -170,6 +175,9 @@ class TabManager {
    * @param {(url: string) => string} [options.isPhishing] Returns the phishing-list
    *   entry for a URL, or ''. A listed page is never loaded: it is replaced by the
    *   interstitial, which keeps the address and offers a way back.
+   * @param {(url: string) => Promise<string>} [options.isUnsafe] Optional async
+   *   check, used after the local lists pass. A page it flags is also replaced by
+   *   the interstitial before it is loaded.
    * @param {(text: string) => string} [options.onSearchSelection] Turns selected
    *   page text into the search URL the context menu opens.
    * @param {(host: string) => boolean} [options.isBlockingPaused] Whether the
@@ -194,6 +202,7 @@ class TabManager {
     onAddressFocus,
     onClosed,
     isPhishing,
+    isUnsafe,
     onSearchSelection,
     isBlockingPaused,
     pageFont,
@@ -216,6 +225,7 @@ class TabManager {
     this.onAddressFocus = onAddressFocus || (() => {});
     this.onClosed = onClosed || (() => {});
     this.isPhishing = isPhishing || (() => '');
+    this.isUnsafe = isUnsafe || null;
     this.onSearchSelection = onSearchSelection || (() => '');
     // A site the user paused is still filtered when it is not this one, so the
     // shield has to be able to say "paused here" rather than "nothing blocked".
@@ -238,12 +248,18 @@ class TabManager {
     this.activeId = null;
     this.nextId = 1;
     this.chromeHeight = DEFAULT_CHROME_HEIGHT;
+    /** Width of the vertical tab rail; zero in the horizontal layout. */
+    this.chromeLeft = 0;
     this.toast = null;
     this.toastTimer = null;
     this.emitTimer = null;
     this.findState = { open: false, matches: 0, active: 0 };
     /** WebContents ids with a browser-started internal navigation in flight. */
     this.internalLoads = new Set();
+    /** Addresses this process is about to load, so its own load does not requeue. */
+    this.pendingLoads = new Map();
+    /** Per-renderer counter that drops a lookup the user navigated away from. */
+    this.navigationSeq = new WeakMap();
   }
 
   // ---------------------------------------------------------------- lifecycle
@@ -821,7 +837,12 @@ class TabManager {
     const view = new WebContentsView({
       // Spelling is enabled on the view; the session-level switch in Settings is
       // what turns dictionaries on and off without rebuilding open tabs.
-      webPreferences: secureWebPreferences({ session: this.session, spellcheck: true }),
+      webPreferences: secureWebPreferences({
+        session: this.session,
+        spellcheck: true,
+        // The only page preload: local, fixed, and it exposes no bridge.
+        preload: FINGERPRINT_PRELOAD,
+      }),
     });
     view.setBackgroundColor(this.background);
     tab.view = view;
@@ -882,10 +903,56 @@ class TabManager {
    * so this normally costs nothing; on a cold start it is what stops the very
    * first page from loading with trackers and malware hosts unfiltered.
    */
-  async #load(webContents, url) {
+  /** The local lists first, then the optional live lookup. Never throws. */
+  async #listed(url) {
+    const local = this.isPhishing(url);
+    if (local) return local;
+    if (!this.isUnsafe) return '';
+    try {
+      return (await this.isUnsafe(url)) || '';
+    } catch {
+      return '';
+    }
+  }
+
+  #beginNavigation(webContents) {
+    const token = (this.navigationSeq.get(webContents) ?? 0) + 1;
+    this.navigationSeq.set(webContents, token);
+    return token;
+  }
+
+  #currentNavigation(webContents) {
+    return this.navigationSeq.get(webContents) ?? 0;
+  }
+
+  /**
+   * A renderer-initiated navigation was held back so the live check could run.
+   * Only the newest attempt may load: a result for a page the user has already
+   * left must not replace what they are looking at now.
+   */
+  async #checkedLoad(tab, webContents, url) {
+    const token = this.#beginNavigation(webContents);
+    const entry = await this.#listed(url);
+    if (this.#currentNavigation(webContents) !== token || webContents.isDestroyed()) return;
+    if (entry) {
+      this.#showBlocked(tab, url, entry);
+      return;
+    }
+    await this.#load(webContents, url, { checked: true });
+  }
+
+  async #load(webContents, url, { checked = false } = {}) {
+    const internal = parseInternalUrl(url);
     // A listed host is never loaded, however the navigation was started: an
     // address typed in, a restored history entry, or a link the page followed.
-    const listed = this.isPhishing(url);
+    let listed = '';
+    if (internal) {
+      listed = this.isPhishing(url);
+    } else if (!checked) {
+      const token = this.#beginNavigation(webContents);
+      listed = await this.#listed(url);
+      if (this.#currentNavigation(webContents) !== token || webContents.isDestroyed()) return;
+    }
     if (listed) {
       const tab = this.tabs.find((entry) => entry.view?.webContents === webContents);
       if (tab) {
@@ -893,8 +960,6 @@ class TabManager {
         return;
       }
     }
-
-    const internal = parseInternalUrl(url);
 
     // Internal pages are generated by this process and their CSP allows no
     // network at all, so there is nothing for the filter engine to judge. Making
@@ -915,6 +980,7 @@ class TabManager {
     if (internal) this.internalLoads.add(webContents.id);
     else this.internalLoads.delete(webContents.id);
 
+    this.pendingLoads.set(webContents.id, url);
     webContents.loadURL(url).catch((error) => {
       // -3/ERR_ABORTED means a newer navigation superseded this one, which is
       // normal clicking behaviour, not a failure.
@@ -1075,6 +1141,14 @@ class TabManager {
     const clamped = Math.max(40, Math.min(600, Math.round(height)));
     if (clamped === this.chromeHeight) return;
     this.chromeHeight = clamped;
+    this.layout();
+  }
+
+  /** Move the page right when the tab rail takes the left edge. */
+  setChromeLeft(left) {
+    const clamped = Math.max(0, Math.min(600, Math.round(left)));
+    if (clamped === this.chromeLeft) return;
+    this.chromeLeft = clamped;
     this.layout();
   }
 
@@ -1442,25 +1516,46 @@ class TabManager {
       // not asking for the address bar.
       this.addressFocusPending = false;
 
+      // A load this process started is already checked. It still gets the
+      // local-list check below: that check is free, and a stale pending entry
+      // must never be a way around a listed host.
+      const ownLoad = this.pendingLoads.get(wc.id) === url;
+      if (ownLoad) this.pendingLoads.delete(wc.id);
+
       if (this.#allowedThrough(tab, wc, url)) {
         tab.phishing = null;
         return;
       }
       const listed = this.isPhishing(url);
-      if (!listed) return;
-      event.preventDefault();
-      this.#showBlocked(tab, url, listed);
+      if (listed) {
+        event.preventDefault();
+        this.#showBlocked(tab, url, listed);
+        return;
+      }
+      if (!ownLoad && this.isUnsafe && isWebUrl(url)) {
+        event.preventDefault();
+        this.#checkedLoad(tab, wc, url);
+      }
     });
 
     // A short-link service or an ad redirect is a common way to land on a listed
     // host without ever typing it: cancel the redirect and show the warning.
     wc.on('will-redirect', (event, url) => {
+      const ownLoad = this.pendingLoads.get(wc.id) === url;
+      if (ownLoad) this.pendingLoads.delete(wc.id);
       const listed = this.isPhishing(url);
-      if (!listed) return;
-      event.preventDefault();
-      this.#showBlocked(tab, url, listed);
+      if (listed) {
+        event.preventDefault();
+        this.#showBlocked(tab, url, listed);
+        return;
+      }
+      if (!ownLoad && this.isUnsafe && isWebUrl(url)) {
+        event.preventDefault();
+        this.#checkedLoad(tab, wc, url);
+      }
     });
     wc.on('did-navigate', (_event, url) => {
+      this.pendingLoads.delete(wc.id);
       if (!parseInternalUrl(url)) this.internalLoads.delete(wc.id);
     });
 
@@ -1480,6 +1575,7 @@ class TabManager {
     });
 
     wc.on('did-stop-loading', () => {
+      this.pendingLoads.delete(wc.id);
       this.internalLoads.delete(wc.id);
       if (tab.id === this.activeId) this.emit();
       const url = wc.getURL();
@@ -1527,6 +1623,7 @@ class TabManager {
     });
 
     wc.on('did-fail-load', (_event, code, description, validatedUrl, isMainFrame) => {
+      this.pendingLoads.delete(wc.id);
       if (!isMainFrame || code === -3) return; // -3 = aborted by the user
       if (parseInternalUrl(validatedUrl) || validatedUrl.startsWith('data:')) return;
 
@@ -1605,10 +1702,11 @@ class TabManager {
     if (!tab || !tab.view || tab.id !== this.activeId) return;
     const [width, height] = this.window.getContentSize();
     const top = this.chromeHeight;
+    const left = this.chromeLeft;
     tab.view.setBounds({
-      x: 0,
+      x: left,
       y: top,
-      width: Math.max(0, width),
+      width: Math.max(0, width - left),
       height: Math.max(0, height - top),
     });
   }

@@ -6,7 +6,8 @@
  * It exposes a fixed set of verbs, not a generic IPC channel, so the UI (and any
  * code that ever ends up running in it) cannot ask the main process to do
  * anything outside this list. Nothing here is reachable from page content: pages
- * get no preload at all.
+ * get no bridge of their own, and their only preload (the fingerprint shield)
+ * exposes nothing.
  */
 
 const { contextBridge, ipcRenderer } = require('electron');

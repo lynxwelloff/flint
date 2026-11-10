@@ -57,6 +57,8 @@ const DEFAULTS = {
   /** Used when `accent` is `custom`. Always a lowercase `#rrggbb`. */
   accentCustom: '#4da3ff',
   density: 'comfortable',
+  /** A full-height tab rail on the left instead of a strip above the page. */
+  verticalTabs: false,
   /** Restore the last session, start clean, or open the homepage. */
   startupMode: 'restore',
   /** Used when `startupMode` is `homepage`. Empty unless a real web address. */
@@ -69,6 +71,8 @@ const DEFAULTS = {
   showAllTabCloseButtons: true,
   /** Draw four rounded corners instead of merging the active tab into the toolbar. */
   roundedTabs: false,
+  /** Perturb canvas, WebGL and hardware reads before a page's scripts run. */
+  fingerprintProtection: true,
   /** Optional toolbar buttons beyond the browser's core navigation. */
   showHomeButton: true,
   showBookmarksButton: false,
@@ -236,6 +240,8 @@ function normalizeSettings(value) {
       ? String(raw.accentCustom).toLowerCase()
       : DEFAULTS.accentCustom,
     density: DENSITIES.includes(raw.density) ? raw.density : DEFAULTS.density,
+    verticalTabs:
+      typeof raw.verticalTabs === 'boolean' ? raw.verticalTabs : DEFAULTS.verticalTabs,
     startupMode: STARTUP_MODES.includes(raw.startupMode)
       ? raw.startupMode
       : DEFAULTS.startupMode,
@@ -254,6 +260,10 @@ function normalizeSettings(value) {
         : DEFAULTS.showAllTabCloseButtons,
     roundedTabs:
       typeof raw.roundedTabs === 'boolean' ? raw.roundedTabs : DEFAULTS.roundedTabs,
+    fingerprintProtection:
+      typeof raw.fingerprintProtection === 'boolean'
+        ? raw.fingerprintProtection
+        : DEFAULTS.fingerprintProtection,
     showHomeButton:
       typeof raw.showHomeButton === 'boolean' ? raw.showHomeButton : DEFAULTS.showHomeButton,
     showBookmarksButton:

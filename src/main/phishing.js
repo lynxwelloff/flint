@@ -23,6 +23,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 
 const brand = require('./brand');
+const { browserFetch } = require('./http');
 const { hostFromUrl } = require('./policy');
 const {
   isPlausibleHost,
@@ -90,7 +91,7 @@ function writeCache(directory, text) {
  * Read the cached list, then refresh it in the background when it is older than
  * a week. Never awaited by a window: a stale list is better than a slow start.
  */
-function warmPhishingList(directory, { url = LIST_URL, fetchImpl = fetch } = {}) {
+function warmPhishingList(directory, { url = LIST_URL, fetchImpl = browserFetch } = {}) {
   if (loading) return loading;
 
   const cached = directory ? readCache(directory) : null;

@@ -26,6 +26,7 @@ const {
 } = require('electron');
 
 const brand = require('./brand');
+const profiles = require('./profiles');
 const { AddonManager, isAddonPackageUrl } = require('./addons');
 const { credentialsFrom, describeAuth } = require('./auth');
 const { getActiveLists, installBlocker, registerBlockedSink } = require('./blocker');
@@ -37,6 +38,12 @@ const { shouldUpgradeRequest } = require('./https');
 const { tabMenuItems } = require('./menu');
 const { buildSuggestions } = require('./omnibox');
 const { phishingEntryFor } = require('./phishing');
+const {
+  registerFingerprintChannel,
+  setFingerprintSettingsSource,
+} = require('./fingerprint');
+const { unsafeUrlFor } = require('./reputation');
+const { lookupUrl, safeBrowsingConfigured } = require('./safebrowsing');
 const { registerInternalPages } = require('./internal');
 const { configureEncryptedDns } = require('./net');
 const { getPageHost } = require('./page-registry');
@@ -68,9 +75,16 @@ const {
 
 const CHROME_HTML = path.join(__dirname, '..', 'renderer', 'index.html');
 const CHROME_PRELOAD = path.join(__dirname, '..', 'preload', 'chrome.js');
+const VERTICAL_HTML = path.join(__dirname, '..', 'renderer', 'vertical.html');
 const MENU_HTML = path.join(__dirname, '..', 'renderer', 'menu.html');
 const MENU_PRELOAD = path.join(__dirname, '..', 'preload', 'menu.js');
+// The page preload asks this channel for the current setting; registering once
+// per process keeps a second window from adding a rival `event.returnValue`.
+setFingerprintSettingsSource(() => getStore().settings());
+registerFingerprintChannel();
+
 const MENU_WIDTH = 324;
+const VERTICAL_TABS_WIDTH = 220;
 const MENU_HEIGHT = 650;
 const MENU_GAP = 8;
 const APP_ICON = path.join(__dirname, '..', '..', 'assets', brand.iconFile);
@@ -752,6 +766,7 @@ function themePayload(settings) {
     reduceMotion: settings.reduceMotion,
     fontFamily: settings.fontFamily,
     fontStack: fontStack(settings.fontFamily),
+    verticalTabs: settings.verticalTabs === true,
   };
 }
 
@@ -764,6 +779,10 @@ function refreshTheme() {
       created.window.setBackgroundColor(payload.background);
       created.chromeView.setBackgroundColor(payload.background);
       created.tabs.setBackground(payload.background);
+      const side = created.getSidebar?.();
+      if (side && !side.webContents.isDestroyed()) {
+        side.webContents.send('chrome:settings', payload);
+      }
       const menu = created.getMenuView?.();
       if (menu && !menu.webContents.isDestroyed()) menu.setBackgroundColor(payload.background);
     }
@@ -790,6 +809,9 @@ function applySettings(settings = getStore().settings(), { dns = true } = {}) {
     // The reading font is a page style, so it is re-applied to every open tab
     // rather than waiting for the next navigation.
     created.tabs.setPageFont(fontStack(settings.fontFamily));
+    // Creating or hiding the rail is a window operation, not a page reload, so
+    // the setting takes effect in the open windows too.
+    created.setVerticalTabs?.(settings.verticalTabs === true);
   }
   refreshTheme();
   return settings;
@@ -835,6 +857,7 @@ async function createBrowserWindow({
 } = {}) {
   const store = getStore();
   const settings = store.settings();
+  const profileName = profiles.currentProfile().name;
   // Only the first normal window is offered the saved session; a second window
   // opened by hand should not be a duplicate of the first. The startup choice
   // decides whether that first window restores at all. A tear-off already says
@@ -904,6 +927,8 @@ async function createBrowserWindow({
   chrome.on('will-navigate', (event) => event.preventDefault());
 
   let chromeHeight = DEFAULT_CHROME_HEIGHT;
+  let verticalTabs = settings.verticalTabs === true;
+  let sideView = null;
   let tabs;
   let blockerReady = Promise.resolve();
   let menuView = null;
@@ -912,15 +937,81 @@ async function createBrowserWindow({
     if (!chrome.isDestroyed()) chrome.send(channel, payload);
   };
 
+  const sendSidebar = (channel, payload) => {
+    const side = sideView?.webContents;
+    if (side && !side.isDestroyed()) side.send(channel, payload);
+  };
+
+  /**
+   * The vertical rail is its own view because it runs the full window height,
+   * while the toolbar stays in the chrome view at the top of the page column.
+   * It gets the same bridge and the same in-memory session as the chrome; it is
+   * not page content and has no access to page webContents.
+   */
+  const ensureSidebar = () => {
+    if (sideView) return sideView;
+    sideView = new WebContentsView({
+      webPreferences: secureWebPreferences({
+        preload: CHROME_PRELOAD,
+        partition: brand.chromePartition,
+        backgroundThrottling: false,
+      }),
+    });
+    sideView.setBackgroundColor(background);
+    const wc = sideView.webContents;
+    hardenSession(wc.session);
+    wc.setWindowOpenHandler(() => ({ action: 'deny' }));
+    wc.on('will-navigate', (event) => event.preventDefault());
+    wc.on('did-finish-load', () => {
+      sendSidebar('chrome:settings', themePayload(store.settings()));
+      if (tabs) sendSidebar('chrome:state', {
+        ...tabs.state(),
+        windowId,
+        theme: themePayload(store.settings()),
+        profile: profileName,
+        isPrivate,
+      });
+    });
+    win.contentView.addChildView(sideView);
+    wc.loadFile(VERTICAL_HTML).catch((error) => {
+      console.error(`[${brand.slug}] vertical tabs failed to load:`, error);
+    });
+    return sideView;
+  };
+
+  const applyVerticalTabs = (enabled) => {
+    const wanted = enabled === true;
+    if (wanted === verticalTabs) return;
+    verticalTabs = wanted;
+    if (wanted) {
+      const view = ensureSidebar();
+      view.setVisible(true);
+    } else if (sideView) {
+      sideView.setVisible(false);
+    }
+    layout();
+  };
+
   const layout = () => {
     if (win.isDestroyed()) return;
     const [width, height] = win.getContentSize();
-    chromeView.setBounds({ x: 0, y: 0, width, height: chromeHeight });
+    const side = verticalTabs ? VERTICAL_TABS_WIDTH : 0;
+    chromeView.setBounds({
+      x: side,
+      y: 0,
+      width: Math.max(0, width - side),
+      height: chromeHeight,
+    });
+    if (sideView) {
+      sideView.setBounds({ x: 0, y: 0, width: VERTICAL_TABS_WIDTH, height });
+      sideView.setVisible(verticalTabs);
+    }
+    tabs.setChromeLeft(side);
     tabs.layout();
     if (menuView) {
-      const menuWidth = Math.min(MENU_WIDTH, Math.max(0, width));
+      const menuWidth = Math.min(MENU_WIDTH, Math.max(0, width - side));
       menuView.setBounds({
-        x: Math.max(0, width - menuWidth - MENU_GAP),
+        x: Math.max(side, width - menuWidth - MENU_GAP),
         y: chromeHeight + 4,
         width: menuWidth,
         height: Math.max(0, Math.min(MENU_HEIGHT, height - chromeHeight - MENU_GAP)),
@@ -1619,7 +1710,15 @@ async function createBrowserWindow({
   };
 
   const sendState = (state) => {
-    send('chrome:state', { ...state, windowId, theme: themePayload(store.settings()) });
+    const payload = {
+      ...state,
+      windowId,
+      theme: themePayload(store.settings()),
+      profile: profileName,
+      isPrivate,
+    };
+    send('chrome:state', payload);
+    sendSidebar('chrome:state', payload);
     if (win.isDestroyed()) return;
     win.setTitle(windowTitle(state.tabs.find((tab) => tab.active)?.title, isPrivate));
     persistSessionSoon();
@@ -1643,10 +1742,22 @@ async function createBrowserWindow({
     zoomFor: (host) => store.siteZoom(host),
     onZoom: (host, factor) => store.setSiteZoom(host, factor),
     favicons,
-    onFavicon: (host, data) => send('chrome:favicon', { host, data }),
+    onFavicon: (host, data) => {
+      const payload = { host, data };
+      send('chrome:favicon', payload);
+      sendSidebar('chrome:favicon', payload);
+    },
     onAddressFocus: focusAddress,
     onClosed: (entry) => recordClosedTab(entry, { isPrivate, windowId }),
-    isPhishing: (url) => phishingEntryFor(url),
+    isPhishing: (url) => phishingEntryFor(url) || unsafeUrlFor(url),
+    // Opt-in: without a key the tab manager keeps the fully synchronous local
+    // path, so a link click never waits on a service that is not configured.
+    // Private windows never take the live path: their pages are supposed to
+    // leave as little behind as possible, and the local lists still apply.
+    isUnsafe: !isPrivate && safeBrowsingConfigured()
+      ? async (url) =>
+          phishingEntryFor(url) || unsafeUrlFor(url) || (await lookupUrl(url))
+      : undefined,
     onSearchSelection: (text) => {
       const chosen = store.settings();
       return searchUrl(text.slice(0, 200), chosen.searchEngine, chosen.searchTemplate);
@@ -1749,8 +1860,9 @@ async function createBrowserWindow({
   };
 
   const onCommand = (event, payload) => {
-    // Only this window's browser UI may command this window.
-    if (event.sender !== chrome) return;
+    // Only this window's browser UI may command this window. The vertical rail
+    // is the other piece of that UI; page content has no bridge at all.
+    if (event.sender !== chrome && (!sideView || event.sender !== sideView.webContents)) return;
     if (!payload || typeof payload !== 'object' || typeof payload.cmd !== 'string') return;
 
     switch (payload.cmd) {
@@ -2406,6 +2518,7 @@ async function createBrowserWindow({
       focusAddress();
     }
   }
+  if (verticalTabs) ensureSidebar();
   layout();
   // Maximized is a state the window has to be asked for; the rectangle alone
   // would only make it look like a maximized window without being one.
@@ -2415,6 +2528,8 @@ async function createBrowserWindow({
     window: win,
     chrome,
     chromeView,
+    setVerticalTabs: applyVerticalTabs,
+    getSidebar: () => sideView,
     tabs,
     blockerReady,
     session: tabSession,

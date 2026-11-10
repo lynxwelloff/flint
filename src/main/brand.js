@@ -23,6 +23,5 @@ module.exports = {
   /** The same cache for the stricter, larger list set, kept apart on purpose. */
   blockerFullCacheFile: 'flint-blocker-full.bin',
   dataFile: 'flint-data.json',
-  updateFeedEnv: 'FLINT_UPDATE_URL',
   dnsModeEnv: 'FLINT_DNS_MODE',
 };

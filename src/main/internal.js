@@ -28,6 +28,14 @@ const { parseBookmarksHtml } = require('./bookmarks');
 const { bookmarksHtml, historyCsv } = require('./export');
 const { logPath } = require('./error-log');
 const { FOLDER_NAME_LIMIT, MAX_FOLDERS } = require('./store');
+const {
+  NAME_LIMIT,
+  createProfile,
+  currentProfile,
+  listProfiles,
+  renameProfile,
+  switchProfile,
+} = require('./profiles');
 const brand = require('./brand');
 const { NEWS_FEEDS, fetchNews } = require('./news');
 const { hasFeed } = require('./updater');
@@ -1832,7 +1840,9 @@ function addonsPage({ addons, params, accent, blocking = true }) {
           <span class="addon-name">${escapeHtml(addon.name)}</span>
           <span class="addon-version">${escapeHtml(addon.version)}</span>
           <span class="addon-source">${escapeHtml(
-            addon.source === 'file' ? 'from a file' : addon.source,
+            `${addon.source === 'file' ? 'from a file' : addon.source}${
+              addon.signature === 'signed' ? ' · signed' : ''
+            }`,
           )}</span>
         </div>
         ${addon.description ? `<p class="addon-desc">${escapeHtml(addon.description)}</p>` : ''}
@@ -1886,7 +1896,9 @@ function addonsPage({ addons, params, accent, blocking = true }) {
       They run on Chromium, which implements a smaller extension API than Firefox: add-ons built on
       content scripts, storage and messaging work, Firefox-only APIs do not. Anything removed to
       make a package load is listed above.<br>
-      An add-on can read and change the pages you visit. Install only what you trust.
+      A signed package's files are checked against its manifest before install; an unsigned one
+      is labelled above. An add-on can read and change the pages you visit. Install only what you
+      trust.
     </p>`;
 
   return layout({ title: `${brand.name} — Add-ons`, body, section: 'addons', accent });
@@ -2411,6 +2423,60 @@ function settingsPage({
     choice({ lists: mode }, LIST_COPY[mode], settings.adBlockingLists === mode),
   ).join('');
 
+  const activeProfile = currentProfile();
+  const profileList = listProfiles();
+  const profileNotice =
+    params.get('profile') === 'renamed'
+      ? '<p class="notice ok" role="status">Profile renamed.</p>'
+      : params.get('profile') === 'duplicate'
+        ? '<p class="notice error" role="status">That name is already used by another profile.</p>'
+        : params.get('profile') === 'empty'
+          ? '<p class="notice error" role="status">A profile needs a name.</p>'
+          : params.get('profile')
+            ? '<p class="notice error" role="status">That profile could not be changed.</p>'
+            : '';
+  const profileRows = profileList
+    .map(
+      (entry) => `<div class="kv">
+        <span class="name">${escapeHtml(entry.name)}<br><span class="note">${
+          entry.current ? 'This window' : 'Its own settings, history and sign-ins'
+        }</span></span>
+        ${
+          entry.current
+            ? '<span class="pill">Current</span>'
+            : actionForm('settings', { profileSwitch: entry.id }, 'Switch')
+        }
+      </div>`,
+    )
+    .join('');
+  const profileCard = `
+    <div class="card" id="profiles">
+      <h2>Profiles</h2>
+      <p class="footnote" style="margin-top:0">
+        Each profile has its own settings, bookmarks, history, cookies and sign-ins.
+        Switching opens the browser again in the chosen profile; windows in the other
+        profile are left alone.
+      </p>
+      ${profileNotice}
+      ${profileRows}
+      <form class="kv" method="post" action="${escapeHtml(internalUrl('settings'))}">
+        <span class="name">New profile<br><span class="note">For work, home, or anyone else</span></span>
+        <input class="text-field" name="newProfile" type="text" maxlength="${NAME_LIMIT}"
+          spellcheck="false" autocomplete="off" aria-label="New profile name"
+          placeholder="Work" required>
+        <button class="action" type="submit">Create and switch</button>
+      </form>
+      <form class="kv" method="post" action="${escapeHtml(internalUrl('settings'))}">
+        <span class="name">Name this profile<br><span class="note">Currently ${escapeHtml(
+          activeProfile.name,
+        )}</span></span>
+        <input class="text-field" name="renameProfile" type="text" maxlength="${NAME_LIMIT}"
+          spellcheck="false" autocomplete="off" aria-label="Profile name"
+          value="${escapeHtml(activeProfile.name)}" required>
+        <button class="action" type="submit">Save name</button>
+      </form>
+    </div>`;
+
   const body = `
     <h1>Settings</h1>
     <p class="sub">Kept on this machine, in one file. Nothing is synced.</p>
@@ -2424,6 +2490,8 @@ function settingsPage({
             ? '<p class="notice error" role="status">The news feed must be an HTTPS address.</p>'
             : ''
     }
+
+    ${profileCard}
 
     <div class="card">
       <h2>Startup</h2>
@@ -2589,6 +2657,13 @@ function settingsPage({
     <div class="card">
       <h2>Tabs</h2>
       <div class="choices">${newTabPositionChoices}</div>
+      ${toggleRow(
+        'Vertical tab rail',
+        'Draw tabs down the left side of the window, with pinned tabs kept at the top',
+        'verticalTabs',
+        settings.verticalTabs,
+        { on: 'Vertical', off: 'Horizontal' },
+      )}
       ${toggleRow('Site icons', 'Show each site’s icon in the tab strip', 'tabIcons', settings.showTabIcons, { on: 'Shown', off: 'Hidden' })}
       ${toggleRow('Close buttons on every tab', 'Turn off to show them only on the active tab', 'tabCloseAll', settings.showAllTabCloseButtons, { on: 'Every tab', off: 'Active tab' })}
       ${toggleRow('Rounded tabs', 'Draw all four corners instead of merging the active tab into the toolbar', 'roundedTabs', settings.roundedTabs, { on: 'Rounded', off: 'Attached' })}
@@ -2607,6 +2682,14 @@ function settingsPage({
       <div class="choices">${dnsChoices}</div>
       <div style="margin-top:14px">${blockingRow}</div>
       <div class="choices" style="margin-top:14px">${listChoices}</div>
+      <div style="margin-top:14px">${toggleRow('Fingerprint protection', 'Perturb canvas reads and hide hardware details from pages', 'fingerprint', settings.fingerprintProtection, { on: 'On', off: 'Off' })}</div>
+      <p class="footnote" style="margin-top:10px">
+        Live Safe Browsing is opt-in: start ${escapeHtml(brand.name)} with
+        <code>FLINT_SAFE_BROWSING_KEY</code> set to a Google Safe Browsing API key. The
+        hash-prefix lists are checked locally, and Google is contacted only when a
+        prefix matches. Private windows and private-network hosts are never checked
+        live; the address itself never leaves the machine.
+      </p>
       <p class="footnote" style="margin-top:10px">
         ${settings.adBlocking
           ? 'Ads and trackers are stopped before their requests leave the browser.'
@@ -3149,6 +3232,29 @@ function registerInternalPages(
           return redirect(internalUrl('settings'));
         }
 
+        // Profiles are a relaunch, not a setting. The current store is flushed
+        // first so switching cannot lose the last debounced writes.
+        if (form.get('profileSwitch')) {
+          store.flush();
+          switchProfile(String(form.get('profileSwitch')));
+          return redirect(internalUrl('settings'));
+        }
+        if (form.has('newProfile')) {
+          const created = createProfile(form.get('newProfile'));
+          if (!created.ok) {
+            return redirect(internalUrl('settings', { profile: created.error }));
+          }
+          store.flush();
+          switchProfile(created.profile.id);
+          return redirect(internalUrl('settings'));
+        }
+        if (form.has('renameProfile')) {
+          const renamed = renameProfile(currentProfile().id, form.get('renameProfile'));
+          return redirect(
+            internalUrl('settings', { profile: renamed.ok ? 'renamed' : renamed.error }),
+          );
+        }
+
         // Two actions that are about the browser rather than about a setting, but
         // belong on this page because this is where they are looked for.
         if (form.get('default')) {
@@ -3345,6 +3451,8 @@ function registerInternalPages(
           ['tabIcons', 'showTabIcons'],
           ['tabCloseAll', 'showAllTabCloseButtons'],
           ['roundedTabs', 'roundedTabs'],
+          ['verticalTabs', 'verticalTabs'],
+          ['fingerprint', 'fingerprintProtection'],
           ['motion', 'reduceMotion'],
           ['spelling', 'spellcheck'],
           ['askDownloads', 'downloadAsk'],

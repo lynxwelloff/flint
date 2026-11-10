@@ -144,6 +144,12 @@ button:focus-visible {
 
 /* ---------- tab strip ---------- */
 
+/* The vertical layout draws tabs in their own full-height rail to the left, so
+   the strip disappears and the toolbar starts where the page does. */
+:root[data-tabs="vertical"] #tabstrip {
+  display: none;
+}
+
 #tabstrip {
   display: flex;
   align-items: flex-end;

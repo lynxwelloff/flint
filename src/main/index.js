@@ -3,6 +3,7 @@
 const { app } = require('electron');
 
 const brand = require('./brand');
+const { initProfile } = require('./profiles');
 
 // Force the Chromium sandbox on for every renderer, including our own UI.
 // Must be called before the app is ready.
@@ -59,7 +60,13 @@ function installDesktopEntry() {
   });
 }
 
-// Flint is a single-instance application; new windows are created in-process.
+// The profile is a userData directory, so it has to be chosen before Electron
+// opens the single-instance lock, the store, or any session. `--install` only
+// writes a desktop entry and does not need a profile.
+if (!process.argv.includes('--install')) initProfile();
+
+// Flint is a single-instance application per profile; new windows are created
+// in-process. A second profile gets its own lock and can run beside this one.
 if (process.argv.includes('--install')) {
   installDesktopEntry();
 } else if (!app.requestSingleInstanceLock()) {
@@ -80,6 +87,8 @@ if (process.argv.includes('--install')) {
   } = require('./browser');
   const { warmBlocker } = require('./blocker');
   const { warmPhishingList } = require('./phishing');
+  const { warmUnsafeUrlList } = require('./reputation');
+  const { REFRESH_MS: SAFE_BROWSING_REFRESH_MS, warmSafeBrowsingPrefixes } = require('./safebrowsing');
   const {
     disableTelemetryFeatures,
     enableSiteIsolation,
@@ -152,6 +161,18 @@ if (process.argv.includes('--install')) {
       // Load the cached phishing list; a refresh happens in the background and
       // never delays a window.
       warmPhishingList(app.getPath('userData'));
+      // The URL list is a second, path-level reputation source; like the host
+      // list it is read from cache and refreshed in the background.
+      warmUnsafeUrlList(app.getPath('userData'));
+      // Read the cached Safe Browsing prefix filter, and refresh it only when
+      // a key is configured. With no key this loads nothing and makes no call.
+      warmSafeBrowsingPrefixes(app.getPath('userData'));
+      // Keep the filter current on a long-running window; with no key this is
+      // a cheap no-op. The timer must not keep the process alive by itself.
+      const safeBrowsingRefresh = setInterval(() => {
+        warmSafeBrowsingPrefixes(app.getPath('userData'));
+      }, SAFE_BROWSING_REFRESH_MS);
+      safeBrowsingRefresh.unref?.();
       setupUpdater({ notify: (toast) => broadcast('chrome:toast', toast) });
       await openWindow({ show: true });
       // A desktop entry passes the link as `%U`; that URL is the reason the

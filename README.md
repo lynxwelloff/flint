@@ -249,9 +249,10 @@ machine-level file needs `npm run gecko -- --install-policies`.
   A page that requests 40 scripts instead of 180 paints sooner and runs less
   third-party code. The per-tab counter is a *real* count of cancelled requests.
 - **One renderer per tab**, so script on one tab cannot stall or inspect another.
-- **Nothing of ours runs inside a page.** There is no bridge to page processes
-  and no built-in content script; only an add-on you install can touch a page,
-  which is what installing one means.
+- **Almost nothing of ours runs inside a page.** There is no bridge to page
+  processes and no built-in content script; the one preload is the fixed
+  fingerprint shield, which exposes nothing. Only an add-on you install can
+  touch a page, which is what installing one means.
 - **Background tabs are throttled** by Chromium and never repainted.
 - **The filter engine is parsed during startup**, so the very first page is
   filtered instead of racing the loader. A navigation that arrives before the
@@ -281,7 +282,7 @@ machine-level file needs `npm run gecko -- --install-policies`.
 | Area | What Flint does |
 | --- | --- |
 | Renderer | `sandbox: true`, `contextIsolation: true`, strict site isolation (`--site-per-process`), no Node, no `<webview>`, no WebSQL, no mixed content |
-| Page ↔ browser | Pages get **no preload and no IPC bridge at all**; the UI bridge is a fixed verb list (`preload/chrome.js`) |
+| Page ↔ browser | Pages get **no IPC bridge at all**; their only preload is the fixed fingerprint shield, which exposes nothing; the UI bridge is a fixed verb list (`preload/chrome.js`) |
 | Permissions | Denied by default; only fullscreen, pointer lock and sanitized clipboard writes are auto-granted. Camera/mic/location/notifications/MIDI are asked for in a prompt drawn by the chrome (never by the page), with **allow once / allow for this site / block**, and `Esc` as the answer for someone who does not want to answer. Screen capture, USB/HID/serial and clipboard reads cannot be enabled at all |
 | Sign-in | A page's HTTP 401 is answered by a prompt the chrome draws, naming the host that asked; a proxy challenge is refused rather than guessed at, and page script never sees the password |
 | Navigation | Only `http(s)` and internal pages load; `javascript:`, `file:`, `data:` typed into the address bar become searches. Pages cannot navigate to internal pages |
@@ -292,8 +293,8 @@ machine-level file needs `npm run gecko -- --install-policies`.
 | Downloads | Executables, installers and macro-enabled Office documents are cancelled by name; every saved file's first bytes are then checked, so a `.pdf` that is really a PE/ELF/Mach-O binary or a script is deleted on arrival. A file that passes is then marked as having come from the internet (`Zone.Identifier` on Windows, `com.apple.quarantine` on macOS, and on Linux both the origin URL and GNOME's `download-uri` record), so the rest of the system treats it as untrusted too. **Keep anyway** on a refused row retries that one address, once, and the byte check still runs when it arrives |
 | Phishing | Hosts that mix Latin with a confusable script (`аpple.com`) are flagged in the address bar, and hostnames are always shown in punycode so a spoofed name cannot be read as the real one. Cited hosts (from a maintained malware/phishing hosts list, refreshed weekly) are never loaded at all: a top-level navigation or a redirect to one is replaced by a full-page warning |
 | DNS | Queries go through DNS-over-HTTPS (`secure` mode, two independent resolvers) instead of the plaintext system resolver |
-| Browsing data | Kept locally as JSON; the UI runs in a separate in-memory session, so page cookies are unreachable from the shell |
-| Privacy | WebRTC ICE restricted to the public interface; private windows use a throwaway in-memory partition and record no history; Chromium's own autofill, optimisation-hint and translation calls to Google are switched off at startup |
+| Browsing data | Kept locally as JSON; the UI runs in a separate in-memory session, so page cookies are unreachable from the shell. Named profiles are separate data directories |
+| Privacy | WebRTC ICE restricted to the public interface; private windows use a throwaway in-memory partition and record no history; Chromium's own autofill, optimisation-hint and translation calls to Google are switched off at startup; page fingerprinting is blunted with canvas, WebGL and hardware perturbation; a weekly URLhaus list catches malware URLs by host and path, with optional live Safe Browsing hash-prefix checks |
 
 The whole policy layer is pure functions in [`src/main/policy.js`](src/main/policy.js)
 so it can be read and tested in one place.
@@ -330,6 +331,19 @@ so it can be read and tested in one place.
   never released to give memory back, however long it sits idle or however short
   the machine is, and it is written to the session ahead of the rest, so a
   restart brings it back pinned and already loaded.
+- **A vertical tab rail** (`Settings → Tabs → Vertical tab rail`) turns the strip
+  into a full-height bar on the left, with pinned tabs kept in their own group at
+  the top and the ordinary tabs scrolling below them. The toolbar and page move
+  to its right; the rail carries the new-tab and tab-search buttons, the profile
+  name and the private-window badge. The choice applies immediately and is kept
+  per profile.
+- **Named profiles** (`Settings → Profiles`): create a profile for work, home or
+  anyone else and name it whatever you like. Each one is a separate browser
+  data directory, so settings, bookmarks, history, cookies, sign-ins, add-ons
+  and the restored session do not cross between them. Switching restarts the
+  browser in the chosen profile; other profile windows are left alone. The
+  original data stays in the default profile, and the registry only stores the
+  names and ids.
 - **Omnibox** that resolves bare hosts over HTTPS first, visits bare IP addresses
   and ports (routers, NAS boxes, dev servers) instead of searching for them,
   honours `localhost:PORT`, and never executes typed script. While you type it
@@ -533,7 +547,7 @@ On macOS `Cmd` replaces `Ctrl`.
 `flint://sites`, `flint://addons`, `flint://settings`, `flint://about`,
 `flint://error?url=…`, `flint://blocked?url=…` and `flint://site?site=host` are served by the main process over
 a privileged scheme. They are rendered as inert HTML with a strict response CSP,
-no preload and no bridge: the only scripts are per-response nonce'd handlers over
+no bridge: the only scripts are per-response nonce'd handlers over
 what is already on the page (row filtering on the lists, moving a bookmark with
 the folder selector on its own row, the colour picker on settings, and the start
 page's search field, which navigates to the configured engine after the query is
@@ -703,10 +717,10 @@ npm run test:rust # Rust core agrees with the shipping JavaScript on 426 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
 npm run check:bench -- bench.json # compare saved runs with the CI budget
 npm run bench:gecko # Gecko cold-start/page profile benchmark (needs Firefox)
-npm test          # 369 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
+npm test          # 394 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 471 checks against the real browser (needs Xvfb/Linux)
+npm run test:e2e  # 484 checks against the real browser (needs Xvfb/Linux)
 ```
 
 `npm run bench:network` is a network-dependent public-page profile, not part of
@@ -1021,17 +1035,24 @@ cleanly when they are absent:
 What has to be true before a tag is pushed — signing, the update feed, the
 per-platform smoke test — is a checklist in [RELEASING.md](RELEASING.md).
 
-At runtime the updater reads the baked-in feed; `FLINT_UPDATE_URL` overrides it
-with a `generic` feed. Update metadata is fetched over HTTPS and payloads are
-verified against its sha512 (plus the installer signature on macOS/Windows).
+The update feed is fixed when the app is built; the updater does not accept a
+feed URL from the environment. Update metadata is fetched over HTTPS and
+payloads are verified against its sha512 (plus the installer signature on
+macOS/Windows). Linux has no OS-level artifact check, which the signing plan
+in [RELEASING.md](RELEASING.md) covers.
 
 Encrypted DNS is on by default. `FLINT_DNS_MODE=automatic` falls back to the
 system resolver when the DoH endpoints are unreachable (captive portals, some
 corporate networks); `FLINT_DNS_MODE=off` disables it entirely.
 
+Safe Browsing is opt-in too: `FLINT_SAFE_BROWSING_KEY=<Google API key> npm start`
+downloads its prefix lists and checks them locally, contacting Google only when a
+prefix matches. With no key, no list is downloaded, no address is checked live,
+and the weekly lists remain the whole check.
+
 ## Honest limits
 
-- No profiles, sync, password manager or reading list.
+- No sync, password manager or reading list. Profiles are separate data directories on this machine, not accounts that follow you to another one.
 - Installer downloads (`.deb`, `.rpm`, `.AppImage`, `.exe`, `.msi`, …) are refused
   by name. The retry on a refused row is one file, once, and still subject to the
   byte check; there is no setting that turns the rule off. It governs what the
@@ -1060,9 +1081,25 @@ corporate networks); `FLINT_DNS_MODE=off` disables it entirely.
 - Icons are cached per host, so two sites on one host (shared hosting, `localhost`
   ports) can show the same icon.
 - Add-on packages are only downloaded from `addons.mozilla.org` itself (not any
-  `*.mozilla.org` host), and their signature is **not** verified: the package is
-  trusted on the strength of where it came from or of the confirm dialog for a
-  file you chose. Treat an `.xpi` from anywhere else like an executable.
+  `*.mozilla.org` host). A package with a signed manifest has every file checked
+  against its digest before it is unpacked, and a mismatch is refused; the
+  signer itself is **not** authenticated, because the PKCS#7 chain is not
+  validated. An unsigned `.xpi` is installed with a warning — treat one from
+  anywhere else like an executable.
+- **Fingerprint protection is API-level, not engine-level.** It perturbs canvas
+  reads and hides hardware and WebGL details, but audio, fonts, timezone and
+  client hints are untouched, and a determined page can detect that the canvas
+  changed. It raises the cost of passive fingerprinting; it does not make the
+  browser unlinkable.
+- **URL reputation is local by default; Safe Browsing is opt-in.** The weekly
+  URLhaus list matches host and path with no network request. Set
+  `FLINT_SAFE_BROWSING_KEY` to a Google Safe Browsing API key to download its
+  hash-prefix lists and keep a local filter: a navigation that misses the filter
+  is decided without contacting Google, and only a possible match sends its
+  4-byte prefixes for full-hash confirmation. Private windows, private-network
+  hosts and single-label intranet names are never checked live. The prefix lists
+  are refreshed every six hours, so a brand-new campaign can still be missed
+  between refreshes. Phishing hosts are covered by the separate hosts list.
 - Clearing cookies and site data also clears the storage installed add-ons
   keep, because Chromium clears both in one call. Bookmarks, downloads and the
   saved session are untouched; history has an action of its own.

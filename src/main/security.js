@@ -4,7 +4,8 @@
  * Process and session hardening.
  *
  * Rules enforced here for every web content in the browser:
- *   - sandboxed renderer, no Node, no preload, isolated context
+ *   - sandboxed renderer, no Node, isolated context; the only page preload is
+ *     the fixed fingerprint shield, which exposes no bridge
  *   - no <webview>, no WebSQL, no drag-and-drop navigation, no mixed content
  *   - every permission denied unless policy.js allowlists it or the user has
  *     explicitly allowed it for that exact site

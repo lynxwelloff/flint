@@ -57,12 +57,21 @@ const PERMISSION_ALLOWLIST = new Set([
  */
 const EXCEPTION_PERMISSIONS = new Set(['media', 'geolocation', 'notifications', 'midi']);
 
-/** Extensions that are executed by the OS (or carry macros / installers). */
+/**
+ * Extensions that are executed by the OS (or carry macros / installers).
+ *
+ * Includes the shortcut and package formats a file manager runs on
+ * double-click, which is narrower than "opens in some application": a `.desktop`
+ * entry, `.command` script, `.scf` or `.url` file and the platform installers
+ * are all ways to turn one downloaded file into code execution.
+ */
 const DANGEROUS_EXTENSIONS = new Set([
-  'apk', 'app', 'appimage', 'bash', 'bat', 'bin', 'cmd', 'com', 'cpl', 'deb',
-  'dmg', 'exe', 'gadget', 'hta', 'img', 'iso', 'jar', 'js', 'jse', 'ksh',
-  'lnk', 'msi', 'msp', 'pif', 'ps1', 'ps1xml', 'psm1', 'reg', 'rpm', 'run',
-  'scr', 'sh', 'shar', 'vbe', 'vbs', 'vbscript', 'ws', 'wsf', 'wsh', 'xll',
+  'apk', 'app', 'appimage', 'appx', 'appxbundle', 'bash', 'bat', 'bin', 'cmd',
+  'com', 'command', 'cpl', 'deb', 'desktop', 'dmg', 'exe', 'flatpak',
+  'flatpakref', 'gadget', 'hta', 'img', 'iso', 'jar', 'js', 'jse', 'ksh',
+  'lnk', 'mpkg', 'msi', 'msix', 'msixbundle', 'msp', 'pif', 'pkg', 'ps1',
+  'ps1xml', 'psm1', 'reg', 'rpm', 'run', 'scf', 'scr', 'sh', 'shar', 'snap',
+  'url', 'vbe', 'vbs', 'vbscript', 'webloc', 'ws', 'wsf', 'wsh', 'xll',
   // Macro-enabled Office documents: a classic malware delivery vehicle.
   'docm', 'dotm', 'xlsm', 'xltm', 'pptm', 'potm', 'ppam', 'sldm',
 ]);

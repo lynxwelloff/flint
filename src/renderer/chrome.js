@@ -142,6 +142,9 @@ function applyTheme(theme) {
   document.documentElement.dataset.tabClose =
     theme.showAllTabCloseButtons === false ? 'active' : 'all';
   document.documentElement.dataset.tabShape = theme.roundedTabs ? 'rounded' : 'attached';
+  // In the vertical layout the tab strip is a separate full-height view, so the
+  // toolbar keeps the top edge and the page starts below it.
+  document.documentElement.dataset.tabs = theme.verticalTabs === true ? 'vertical' : 'horizontal';
   settingsButton.hidden = theme.showSettingsButton === false;
   addonsButton.hidden = theme.showAddonsButton === false;
   homeButton.hidden = theme.showHomeButton === false;

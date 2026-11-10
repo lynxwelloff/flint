@@ -16,13 +16,27 @@ is HTTPS.
 | --- | --- | --- | --- |
 | Ad and tracker lists (EasyList, EasyPrivacy via the prebuilt set from `@ghostery/adblocker-electron`) | The blocker package's list host | When the cached copy is missing or stale | Not from inside the browser; a build without the list only blocks nothing, it does not browse more privately |
 | Phishing/malware hosts list | `raw.githubusercontent.com/StevenBlack/hosts` | Weekly, then cached (about 78,000 hosts, 2–3 MB) | No; with no network the browser uses the last cached copy, or none |
+| Malware URL list (path-level reputation) | `urlhaus.abuse.ch` | Weekly, then cached (up to 50,000 URLs) | No; with no network the last cached list is used, or none |
+| Safe Browsing prefix lists (opt-in) | `safebrowsing.googleapis.com` | A six-hourly list download when a key is set; a verification request only when a downloaded prefix matches | Yes: leave `FLINT_SAFE_BROWSING_KEY` unset, which is the default |
 | Encrypted DNS lookups (DNS-over-HTTPS) | `cloudflare-dns.com`, `dns.google` — the same question goes to one of them | Once per hostname you visit | Yes: `FLINT_DNS_MODE=automatic` (system resolver as a fallback) or `FLINT_DNS_MODE=off` |
-| Update check: a small metadata file, and the update itself if you accept it | This project's GitHub Releases | On launch, and periodically while running | Yes, by not installing the packaged build, or by pointing `FLINT_UPDATE_URL` at your own feed |
+| Update check: a small metadata file, and the update itself if you accept it | This project's GitHub Releases | On launch, and periodically while running | Yes, by not installing the packaged build, or by blocking this project's GitHub Releases host; the feed is fixed at build time |
 
 Those DNS lookups are the one place where the operator of the resolver can see
 which hostnames you resolve, in the same way your ISP can see them without DoH —
 but neither of those resolvers sees the pages you load, because the connections
 themselves go straight from your machine to the site.
+
+Safe Browsing is the one optional exception. It runs only when the browser is
+started with `FLINT_SAFE_BROWSING_KEY` set to a Google Safe Browsing API key.
+The browser downloads the hash-prefix lists and keeps them in a local filter;
+every navigation is checked against that filter on this machine. Only when a
+prefix matches does it send that 4-byte prefix, for a host/path/query variant,
+and the key to Google for full-hash confirmation — never the address you typed.
+The browser blocks only when a returned full hash equals a hash of the address
+it is about to load. Answers, including clean ones, are cached in memory for the
+duration Google specifies. Private windows, loopback, private-network and
+single-label hosts never use the live path. The key is read from the environment
+and is never written to the profile.
 
 ## Fetched because you asked for it
 
@@ -42,7 +56,11 @@ themselves go straight from your machine to the site.
 ## Kept on this machine, and nowhere else
 
 In the profile directory for your platform (`~/.config/Flint` on Linux,
-`~/Library/Application Support/Flint` on macOS, `%APPDATA%\Flint` on Windows):
+`~/Library/Application Support/Flint` on macOS, `%APPDATA%\Flint` on Windows).
+A named profile gets its own directory under `profiles/<id>`; the default
+profile keeps the original path. `profiles.json` stores only each profile's id
+and chosen name — no browsing data is kept in it, and nothing is copied between
+profiles.
 
 - `flint-data.json` — settings, bookmarks, site exceptions, the saved session and
   the recently-closed tabs.
@@ -50,7 +68,8 @@ In the profile directory for your platform (`~/.config/Flint` on Linux,
   rotated copy beside it. Written only when something has already gone wrong.
 - `flint-data-history.json` and `flint-data-visits.log` — history, as a snapshot
   plus an append-only journal of visits.
-- the blocker list cache, and Chromium's own cache, cookies and local storage for
+- the blocker list cache, the `flint-safebrowsing.bin` prefix filter (hashes
+  only, no addresses), and Chromium's own cache, cookies and local storage for
   sites you visit.
 
 Private windows use a throwaway in-memory session: their cookies, cache and
@@ -67,5 +86,6 @@ location gets no answer at all rather than a prompt.
 ## Erasing it
 
 Settings has the controls that exist: history can be cleared, per-site exceptions
-removed, downloads listed and cleared. Deleting the profile directory removes
-everything else, and is the only way to be sure — the same as any browser.
+removed, downloads listed and cleared. Deleting a profile directory removes
+everything else for that profile, and is the only way to be sure — the same as
+any browser. Named profiles are deleted one directory at a time.

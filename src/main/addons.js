@@ -18,12 +18,16 @@
  * Trust: an installed add-on is code running inside the browser with extension
  * privileges. Nothing here sandboxes it beyond what Chromium does for extensions,
  * and the install path never hides what was dropped or refusals that happened.
+ * A package carrying a signed manifest is checked against its file digests
+ * before it is unpacked; an unsigned package is installed but labelled, because
+ * a file the user chose is still their decision, not a silent upgrade.
  */
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
+const { verifyAddonIntegrity } = require('./addon-signature');
 const { readEntries } = require('./zip');
 
 const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
@@ -311,7 +315,19 @@ class AddonManager {
   /** Public view: no absolute paths. */
   list() {
     return this.records.map(
-      ({ id, name, version, description, enabled, warnings, source, installedAt, error, permissions }) => ({
+      ({
+        id,
+        name,
+        version,
+        description,
+        enabled,
+        warnings,
+        source,
+        signature,
+        installedAt,
+        error,
+        permissions,
+      }) => ({
         id,
         name,
         version,
@@ -320,6 +336,7 @@ class AddonManager {
         warnings: warnings ?? [],
         permissions: permissions ?? [],
         source: source ?? 'file',
+        signature: signature ?? 'unsigned',
         installedAt: installedAt ?? null,
         error: error ?? null,
         loaded: this.loaded.has(id),
@@ -380,6 +397,15 @@ class AddonManager {
     if (buffer.length > MAX_ARCHIVE_BYTES) throw new Error('the archive is too large');
 
     const entries = readEntries(buffer);
+
+    // A signed package carries a digest for every file. A mismatch means the
+    // archive was altered after signing, so it is refused before anything is
+    // written. An unsigned package is labelled rather than silently trusted.
+    const integrity = verifyAddonIntegrity(entries);
+    if (integrity.signed && !integrity.verified) {
+      throw new Error(`the package does not match its signed manifest (${integrity.problems[0]})`);
+    }
+
     const manifestRaw = entries.get('manifest.json');
     if (!manifestRaw) throw new Error('no manifest.json — this is not a WebExtension');
 
@@ -420,6 +446,9 @@ class AddonManager {
     }
 
     const { manifest: cleaned, warnings } = sanitizeManifest(manifest);
+    if (!integrity.signed) {
+      warnings.push('unsigned package: its contents are not covered by a signature');
+    }
     fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify(cleaned, null, 2));
 
     let extension;
@@ -445,6 +474,7 @@ class AddonManager {
       warnings,
       permissions,
       source,
+      signature: integrity.signed && integrity.verified ? 'signed' : 'unsigned',
       installedAt: Date.now(),
       error: null,
       dir: directory,
