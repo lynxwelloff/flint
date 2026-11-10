@@ -51,8 +51,8 @@ writes them into `~/.local/share`, and all of them register for `http`/`https`
 links. So it appears in the launcher with its own icon, is found by searching for
 its name or for "browser", and can be made the default browser.
 
-The command reads this repository's public releases; while the repository is
-private, use the files below instead.
+The command reads this repository's latest published release; the same installs
+done by hand are described below.
 
 ### Download a build
 
@@ -190,8 +190,7 @@ this writing, and converting the `.deb` with `debtap` is not a supported
 install. An AUR `flint-bin` recipe template and renderer are in
 `packaging/arch/flint-bin`; the release workflow renders the recipe from the
 AppImage it just built and attaches it to the draft release, so its checksum
-comes from the real artifact rather than a hand copy. A Flathub recipe is in `packaging/flatpak`; it also waits for
-the repository and release to be public.
+comes from the real artifact rather than a hand copy. A Flathub recipe is in `packaging/flatpak`; submitting it to Flathub is a later step.
 
 **macOS** — open the dmg and drag Flint into Applications. The dmg is arm64
 only, so an Intel Mac has no build here.
@@ -281,7 +280,7 @@ machine-level file needs `npm run gecko -- --install-policies`.
 
 | Area | What Flint does |
 | --- | --- |
-| Renderer | `sandbox: true`, `contextIsolation: true`, no Node, no `<webview>`, no WebSQL, no mixed content |
+| Renderer | `sandbox: true`, `contextIsolation: true`, strict site isolation (`--site-per-process`), no Node, no `<webview>`, no WebSQL, no mixed content |
 | Page ↔ browser | Pages get **no preload and no IPC bridge at all**; the UI bridge is a fixed verb list (`preload/chrome.js`) |
 | Permissions | Denied by default; only fullscreen, pointer lock and sanitized clipboard writes are auto-granted. Camera/mic/location/notifications/MIDI are asked for in a prompt drawn by the chrome (never by the page), with **allow once / allow for this site / block**, and `Esc` as the answer for someone who does not want to answer. Screen capture, USB/HID/serial and clipboard reads cannot be enabled at all |
 | Sign-in | A page's HTTP 401 is answered by a prompt the chrome draws, naming the host that asked; a proxy challenge is refused rather than guessed at, and page script never sees the password |
@@ -290,7 +289,7 @@ machine-level file needs `npm run gecko -- --install-policies`.
 | Windows | `window.open` becomes a managed tab with no attacker-controlled geometry; `did-create-window` children are closed |
 | Certificates | `certificate-error` is always cancelled — expired, misissued and self-signed certs never render |
 | Transport | Every plain-`http` page request is rewritten to `https` before it is sent, so the unencrypted request never leaves the browser. A host with no working TLS falls back to `http` once per hour; a certificate failure is never a reason to fall back |
-| Downloads | Executables, installers and macro-enabled Office documents are cancelled by name; every saved file's first bytes are then checked, so a `.pdf` that is really a PE/ELF/Mach-O binary or a script is deleted on arrival. **Keep anyway** on a refused row retries that one address, once, and the byte check still runs when it arrives |
+| Downloads | Executables, installers and macro-enabled Office documents are cancelled by name; every saved file's first bytes are then checked, so a `.pdf` that is really a PE/ELF/Mach-O binary or a script is deleted on arrival. A file that passes is then marked as having come from the internet (`Zone.Identifier` on Windows, `com.apple.quarantine` on macOS, and on Linux both the origin URL and GNOME's `download-uri` record), so the rest of the system treats it as untrusted too. **Keep anyway** on a refused row retries that one address, once, and the byte check still runs when it arrives |
 | Phishing | Hosts that mix Latin with a confusable script (`аpple.com`) are flagged in the address bar, and hostnames are always shown in punycode so a spoofed name cannot be read as the real one. Cited hosts (from a maintained malware/phishing hosts list, refreshed weekly) are never loaded at all: a top-level navigation or a redirect to one is replaced by a full-page warning |
 | DNS | Queries go through DNS-over-HTTPS (`secure` mode, two independent resolvers) instead of the plaintext system resolver |
 | Browsing data | Kept locally as JSON; the UI runs in a separate in-memory session, so page cookies are unreachable from the shell |
@@ -360,8 +359,10 @@ so it can be read and tested in one place.
   in no folder beside it — it is off until switched on in Settings, stays out of
   the way when nothing is kept, scrolls sideways instead of pushing the toolbar
   around, and opens a bookmark in a background tab on a middle-click. Imported
-  pages arrive ungrouped and are sorted afterwards. **History** (`Ctrl+H`,
-  `flint://history`) has the same search, delete and clear-all.
+  pages arrive ungrouped and are sorted afterwards.  **History** (`Ctrl+H`,
+  `flint://history`) has the same search, delete and clear-all. Both pages can
+  also write out what they keep — bookmarks as the `bookmarks.html` another
+  browser imports, history as CSV — so the data is not trapped in this profile.
 - **First run** opens `flint://welcome`: the two questions worth asking once —
   the bookmarks you already have, and whether links from other apps should come
   here — each with a button, and `Start browsing` as a plain link. It is shown
@@ -695,16 +696,16 @@ engine decision in [`rust/ENGINE.md`](rust/ENGINE.md).
 
 ```bash
 npm run lint      # every source and test file parses, then ESLint reads them
-npm run typecheck # the main process is checked as JavaScript (checkJs)
+npm run typecheck # the main process, the chrome UI and the preload bridge are checked as JavaScript (checkJs)
 npm run check:versions # package.json, the Arch PKGBUILD, the Flatpak metadata and the tag agree
 npm run test:rust # Rust core agrees with the shipping JavaScript on 426 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
 npm run check:bench -- bench.json # compare saved runs with the CI budget
 npm run bench:gecko # Gecko cold-start/page profile benchmark (needs Firefox)
-npm test          # 354 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
+npm test          # 369 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, security, shortcuts, menu, sign-in, suggestions, phishing list, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 465 checks against the real browser (needs Xvfb/Linux)
+npm run test:e2e  # 470 checks against the real browser (needs Xvfb/Linux)
 ```
 
 `npm run bench:network` is a network-dependent public-page profile, not part of
@@ -712,13 +713,15 @@ CI. It clears caches between samples and rotates each setting, so it is useful
 for checking a network change without mistaking the first load for a trend.
 
 All of them run in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on
-every push to `main` and every pull request — as eight jobs: the parse, lint, typecheck,
-version check and unit suite together, the same unit suite plus an unpacked
-package on Windows and macOS (one matrix job, two runners), the offline
-performance budget (three runs, median, wide allowances), the real
-`rpmbuild`/`rpmsign` smoke test, the apt/dnf installs in clean Debian and Fedora
-containers, the Flatpak manifest, generated sources, an offline build and a
-launch check, and the end-to-end suite under Xvfb. The workflow can also be started by hand now. The parse check runs
+every push to `main` and every pull request — as ten jobs: the parse, lint, typecheck,
+version check and unit suite together; the Rust policy crate against the
+JavaScript it mirrors; the Gecko profile, extension and a phishing-shield run
+inside Firefox; the same unit suite plus an unpacked package on Windows and macOS
+(one matrix job, two runners), which also launches the packaged application; the
+offline performance budget (three runs, median, wide allowances); the real
+`rpmbuild`/`rpmsign` smoke test; the apt/dnf installs in clean Debian and Fedora
+containers; the Flatpak manifest, generated sources, an offline build and a
+launch check; and the end-to-end suite under Xvfb. The workflow can also be started by hand now. The parse check runs
 first and covers every file, including modules neither suite happens to import
 yet, and ESLint runs beside it over the same tree and the two suites; the
 `checkJs` pass then typechecks the main process, which is where the browser's
@@ -1126,5 +1129,8 @@ install; the Linux and Windows builds are x64.
   own, where it goes, and what stays in your profile.
 - [SECURITY.md](SECURITY.md) — how to report a vulnerability privately, and what
   is in and out of scope.
+- [CONTRIBUTING.md](CONTRIBUTING.md) — how to build, test and send a change.
 - [RELEASING.md](RELEASING.md) — the release checklist.
 - [LICENSE](LICENSE) — MIT.
+- [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — the licences of the engine,
+  the runtime dependencies and the filter lists.
