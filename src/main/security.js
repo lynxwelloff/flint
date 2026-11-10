@@ -69,6 +69,20 @@ function disableTelemetryFeatures(application) {
 }
 
 /**
+ * Chromium keeps two different sites in one renderer process unless strict site
+ * isolation is switched on, and Electron does not switch it on for you. The
+ * browser already gives every tab its own process; this is what makes a
+ * third-party frame a process of its own too, so a script on one site cannot
+ * read another site's DOM out of a shared address space. A renderer compromised
+ * by one page then also cannot touch a page from another site.
+ *
+ * Must be called before `app.whenReady()`.
+ */
+function enableSiteIsolation(application) {
+  application.commandLine.appendSwitch('site-per-process');
+}
+
+/**
  * `permissionsForSite(host)` returns the stored exceptions for one host, e.g.
  * `{ media: 'allow' }`. It must be synchronous: Chromium asks for permission
  * decisions without waiting.
@@ -201,6 +215,7 @@ function rejectInvalidCertificates(application, { log = console } = {}) {
 module.exports = {
   TELEMETRY_FEATURES,
   disableTelemetryFeatures,
+  enableSiteIsolation,
   hardenContent,
   hardenSession,
   rejectInvalidCertificates,

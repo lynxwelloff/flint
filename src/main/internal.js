@@ -21,9 +21,11 @@
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
+const path = require('node:path');
 const { app, dialog, nativeTheme, net, protocol } = require('electron');
 
 const { parseBookmarksHtml } = require('./bookmarks');
+const { bookmarksHtml, historyCsv } = require('./export');
 const { logPath } = require('./error-log');
 const { FOLDER_NAME_LIMIT, MAX_FOLDERS } = require('./store');
 const brand = require('./brand');
@@ -1327,7 +1329,13 @@ function bookmarksPage({ store, params, nonce, accent, favicons }) {
           }${skipped > 0 ? `, skipped ${escapeHtml(String(skipped))} already kept` : ''}.</p>`
         : params.get('folderError') === '1'
           ? `<p class="notice error">That folder could not be created: it needs a name, and the profile keeps at most ${MAX_FOLDERS}.</p>`
-          : '';
+          : params.get('exported') !== null
+            ? `<p class="notice ok">Exported ${escapeHtml(params.get('exported'))} bookmark${
+                params.get('exported') === '1' ? '' : 's'
+              }.</p>`
+            : params.get('exportError') === '1'
+              ? '<p class="notice error">That file could not be written. Pick another place and try again.</p>'
+              : '';
 
   /** One chip per list the reader can show: all, ungrouped, then each folder. */
   const chipFor = (label, value, count) =>
@@ -1457,6 +1465,8 @@ function bookmarksPage({ store, params, nonce, accent, favicons }) {
       </form>
       ${actionForm('bookmarks', { import: '1' }, 'Import from another browser…')}
       <span class="pick-hint">Imports the <code>bookmarks.html</code> Chrome, Firefox, Edge and Safari export; imported pages arrive ungrouped.</span>
+      ${actionForm('bookmarks', { export: '1' }, 'Export…')}
+      <span class="pick-hint">Writes every kept page, folders included, as the same <code>bookmarks.html</code> another browser can read.</span>
     </div>
     <div class="folder-chips">${chips}</div>
     <form class="search" method="get" action="${escapeHtml(internalUrl('bookmarks'))}">
@@ -1482,6 +1492,15 @@ function bookmarksPage({ store, params, nonce, accent, favicons }) {
 
 function historyPage({ store, params, nonce, accent, recentlyClosed = [] }) {
   const query = params.get('q') ?? '';
+  const exported = params.get('exported');
+  const notice =
+    exported !== null
+      ? `<p class="notice ok">Exported ${escapeHtml(exported)} entr${
+          exported === '1' ? 'y' : 'ies'
+        } as CSV.</p>`
+      : params.get('exportError') === '1'
+        ? '<p class="notice error">That file could not be written. Pick another place and try again.</p>'
+        : '';
   const entries = store.searchHistory(query, 500);
   const total = store.searchHistory('', 100000).length;
 
@@ -1521,6 +1540,7 @@ function historyPage({ store, params, nonce, accent, recentlyClosed = [] }) {
   const body = `
     <h1>History</h1>
     <p class="sub">${total} entries on this machine. Private windows are never recorded.</p>
+    ${notice}
     ${
       closedRows
         ? `<h2>Recently closed</h2><ul class="closed">${closedRows}</ul>`
@@ -1536,6 +1556,7 @@ function historyPage({ store, params, nonce, accent, recentlyClosed = [] }) {
     }
     <p class="footnote">
       <span id="shown">${entries.length}</span> shown.
+      ${actionForm('history', { export: '1' }, 'Export history (CSV)')}
       ${actionForm('history', { clear: '1' }, 'Clear all history', { className: 'action deny' })}
     </p>`;
 
@@ -2868,6 +2889,34 @@ async function chooseBookmarksFile(ownerWindow = null) {
   return chosen.canceled ? '' : ((chosen.filePaths ?? [])[0] ?? '');
 }
 
+/**
+ * Overridable save dialog for an export — the counterpart of the two pickers
+ * above, and overridable for the same reason: the file path is a decision the
+ * user makes in a native dialog, and a test cannot click one.
+ */
+let exportFilePicker = null;
+
+function setExportFilePicker(fn) {
+  exportFilePicker = fn;
+}
+
+/** Ask where to write an exported file. Returns '' when the user cancels. */
+async function chooseExportFile(ownerWindow, { title, defaultName, filters }) {
+  if (exportFilePicker) return (await exportFilePicker({ defaultName })) || '';
+  /** @type {import('electron').SaveDialogOptions} */
+  const options = {
+    title,
+    defaultPath: path.join(app.getPath('downloads'), defaultName),
+    buttonLabel: 'Export',
+    filters,
+  };
+  const chosen =
+    ownerWindow && !ownerWindow.isDestroyed()
+      ? await dialog.showSaveDialog(ownerWindow, options)
+      : await dialog.showSaveDialog(options);
+  return chosen.canceled ? '' : String(chosen.filePath ?? '');
+}
+
 /** How large a file may be before it is not a bookmarks export. */
 const BOOKMARKS_FILE_LIMIT = 8 * 1024 * 1024;
 
@@ -3035,6 +3084,55 @@ function registerInternalPages(
         imported: String(result.added),
         ...(result.skipped > 0 ? { skipped: String(result.skipped) } : {}),
       };
+    };
+
+    /**
+     * Write the kept bookmarks as the file another browser imports.
+     *
+     * The picker is native and modal, so the path is one the user chose. A
+     * cancelled dialog writes nothing, and a write that fails reports itself
+     * rather than leaving the page looking as though a file was made.
+     */
+    const exportBookmarks = async () => {
+      const file = await chooseExportFile(ownerWindow, {
+        title: 'Export bookmarks',
+        defaultName: 'bookmarks.html',
+        filters: [{ name: 'Bookmarks', extensions: ['html'] }],
+      });
+      if (!file) return null;
+      const bookmarks = store.listBookmarks('');
+      try {
+        fs.writeFileSync(file, bookmarksHtml({ folders: store.listFolders(), bookmarks }), 'utf8');
+        return { written: bookmarks.length };
+      } catch (error) {
+        console.error(`[${brand.slug}] bookmark export failed:`, error.message);
+        return { error: true };
+      }
+    };
+
+    /** The same for history, as CSV: one row per page, newest first. */
+    const exportHistory = async () => {
+      const file = await chooseExportFile(ownerWindow, {
+        title: 'Export history',
+        defaultName: 'history.csv',
+        filters: [{ name: 'CSV', extensions: ['csv'] }],
+      });
+      if (!file) return null;
+      const entries = store.searchHistory('', 100000);
+      try {
+        fs.writeFileSync(file, historyCsv(entries), 'utf8');
+        return { written: entries.length };
+      } catch (error) {
+        console.error(`[${brand.slug}] history export failed:`, error.message);
+        return { error: true };
+      }
+    };
+
+    /** What an export reports back to the page that offered it. */
+    const exportParams = (result) => {
+      if (!result) return {};
+      if (result.error) return { exportError: '1' };
+      return { exported: String(result.written) };
     };
 
     try {
@@ -3447,6 +3545,16 @@ function registerInternalPages(
         );
       }
       if (page === 'bookmarks') {
+        if (form.get('export')) {
+          const kept = (form.get('q') ?? '').trim();
+          return redirect(
+            internalUrl('bookmarks', {
+              ...exportParams(await exportBookmarks()),
+              ...(kept ? { q: kept } : {}),
+            }),
+          );
+        }
+
         // Importing is an action like any other: the picker is native and modal,
         // so the file that reaches the parser is one the user chose themselves.
         if (form.get('import')) {
@@ -3517,6 +3625,15 @@ function registerInternalPages(
         if (reopen) {
           reopenClosed(reopen);
           return redirect(internalUrl('history'));
+        }
+        if (form.get('export')) {
+          const query = (form.get('q') ?? '').trim();
+          return redirect(
+            internalUrl('history', {
+              ...exportParams(await exportHistory()),
+              ...(query ? { q: query } : {}),
+            }),
+          );
         }
         if (form.has('clear')) {
           store.clearHistory();
@@ -3622,4 +3739,5 @@ module.exports = {
   registerInternalScheme,
   setAddonFilePicker,
   setBookmarksFilePicker,
+  setExportFilePicker,
 };

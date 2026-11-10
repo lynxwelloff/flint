@@ -80,12 +80,21 @@ if (process.argv.includes('--install')) {
   } = require('./browser');
   const { warmBlocker } = require('./blocker');
   const { warmPhishingList } = require('./phishing');
-  const { disableTelemetryFeatures, rejectInvalidCertificates } = require('./security');
+  const {
+    disableTelemetryFeatures,
+    enableSiteIsolation,
+    rejectInvalidCertificates,
+  } = require('./security');
   const { setupUpdater } = require('./updater');
 
   // Chromium reaches out to Google for autofill, hints and translation unless
   // those features are switched off. Must happen before the app is ready.
   disableTelemetryFeatures(app);
+
+  // Strict site isolation is not Chromium's default in Electron. Without it two
+  // sites can share one renderer, which is a weaker promise than this browser
+  // makes about tabs and frames.
+  enableSiteIsolation(app);
 
   // A page with a broken, expired, misissued or self-signed certificate is never
   // rendered, whatever the user clicks.

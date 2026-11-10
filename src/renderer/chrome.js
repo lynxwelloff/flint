@@ -9,79 +9,95 @@
 
 const api = window.flint;
 
-const tabsEl = document.getElementById('tabs');
-const newTabButton = document.getElementById('new-tab');
-const backButton = document.getElementById('back');
-const forwardButton = document.getElementById('forward');
-const reloadButton = document.getElementById('reload');
-const omnibox = document.getElementById('omnibox');
-const address = document.getElementById('address');
-const security = document.getElementById('security');
-const bookmarkButton = document.getElementById('bookmark');
-const shieldButton = document.getElementById('shield');
-const shieldCount = document.getElementById('shield-count');
-const shieldPanel = document.getElementById('shield-panel');
-const shieldList = document.getElementById('shield-list');
-const shieldTotal = document.getElementById('shield-total');
-const shieldNote = document.getElementById('shield-note');
-const resumeBlocking = document.getElementById('resume-blocking');
-const toast = document.getElementById('toast');
-const statusLine = document.getElementById('statusbar');
-const chromeEl = document.getElementById('chrome');
-const findbar = document.getElementById('findbar');
-const findInput = document.getElementById('find-input');
-const findCount = document.getElementById('find-count');
-const privateBadge = document.getElementById('private-badge');
-const riskBadge = document.getElementById('host-risk');
-const settingsButton = document.getElementById('settings');
-const addonsButton = document.getElementById('addons');
-const homeButton = document.getElementById('home');
-const bookmarksButton = document.getElementById('bookmarks');
-const bookmarksBar = document.getElementById('bookmarks-bar');
-const historyButton = document.getElementById('history');
-const zoomButton = document.getElementById('zoom');
-const downloadsButton = document.getElementById('downloads');
-const downloadsDot = document.getElementById('downloads-dot');
-const downloadsPanel = document.getElementById('downloads-panel');
-const downloadsList = document.getElementById('downloads-list');
-const downloadsTotal = document.getElementById('downloads-total');
-const menuButton = document.getElementById('menu');
-const defaultbar = document.getElementById('defaultbar');
-const defaultQuestion = document.getElementById('default-question');
-const defaultNotNow = document.getElementById('default-not-now');
-const defaultSet = document.getElementById('default-set');
-const closedButton = document.getElementById('closed');
-const closedPanel = document.getElementById('closed-panel');
-const tabSearchButton = document.getElementById('tab-search');
-const tabSearchPanel = document.getElementById('tab-search-panel');
-const tabSearchInput = document.getElementById('tab-search-input');
-const tabSearchList = document.getElementById('tab-search-list');
-const tabSearchTotal = document.getElementById('tab-search-total');
-const closedList = document.getElementById('closed-list');
-const closedTotal = document.getElementById('closed-total');
-const suggestionsEl = document.getElementById('suggestions');
-const permissionbar = document.getElementById('permissionbar');
-const permissionHost = document.getElementById('permission-host');
-const permissionWant = document.getElementById('permission-want');
-const permissionBlock = document.getElementById('permission-block');
-const permissionOnce = document.getElementById('permission-once');
-const permissionSite = document.getElementById('permission-site');
-const authbar = document.getElementById('authbar');
-const authHost = document.getElementById('auth-host');
-const authNote = document.getElementById('auth-note');
-const authForm = document.getElementById('auth-form');
-const authUser = document.getElementById('auth-user');
-const authPass = document.getElementById('auth-pass');
-const authCancel = document.getElementById('auth-cancel');
-const bookmarkbar = document.getElementById('bookmarkbar');
-const bookmarkTitle = document.getElementById('bookmark-title');
-const bookmarkHost = document.getElementById('bookmark-host');
-const bookmarkForm = document.getElementById('bookmark-form');
-const bookmarkName = document.getElementById('bookmark-name');
-const bookmarkFolder = document.getElementById('bookmark-folder');
-const bookmarkNewFolder = document.getElementById('bookmark-new-folder');
-const bookmarkRemove = document.getElementById('bookmark-remove');
-const bookmarkCancel = document.getElementById('bookmark-cancel');
+/**
+ * One element of the chrome's own markup, typed as what its id is. The cast is
+ * the point: `getElementById` can only promise an `HTMLElement`, and a `.value`
+ * on the wrong element is a bug that otherwise shows up as a click that does
+ * nothing. The map lives in `flint.d.ts` beside the bridge it belongs to.
+ *
+ * @template {keyof FlintChromeElements} K
+ * @param {K} id
+ * @returns {FlintChromeElements[K]}
+ */
+function byId(id) {
+  return /** @type {FlintChromeElements[K]} */ (
+    /** @type {unknown} */ (document.getElementById(id))
+  );
+}
+
+const tabsEl = byId('tabs');
+const newTabButton = byId('new-tab');
+const backButton = byId('back');
+const forwardButton = byId('forward');
+const reloadButton = byId('reload');
+const omnibox = byId('omnibox');
+const address = byId('address');
+const security = byId('security');
+const bookmarkButton = byId('bookmark');
+const shieldButton = byId('shield');
+const shieldCount = byId('shield-count');
+const shieldPanel = byId('shield-panel');
+const shieldList = byId('shield-list');
+const shieldTotal = byId('shield-total');
+const shieldNote = byId('shield-note');
+const resumeBlocking = byId('resume-blocking');
+const toast = byId('toast');
+const statusLine = byId('statusbar');
+const chromeEl = byId('chrome');
+const findbar = byId('findbar');
+const findInput = byId('find-input');
+const findCount = byId('find-count');
+const privateBadge = byId('private-badge');
+const riskBadge = byId('host-risk');
+const settingsButton = byId('settings');
+const addonsButton = byId('addons');
+const homeButton = byId('home');
+const bookmarksButton = byId('bookmarks');
+const bookmarksBar = byId('bookmarks-bar');
+const historyButton = byId('history');
+const zoomButton = byId('zoom');
+const downloadsButton = byId('downloads');
+const downloadsDot = byId('downloads-dot');
+const downloadsPanel = byId('downloads-panel');
+const downloadsList = byId('downloads-list');
+const downloadsTotal = byId('downloads-total');
+const menuButton = byId('menu');
+const defaultbar = byId('defaultbar');
+const defaultQuestion = byId('default-question');
+const defaultNotNow = byId('default-not-now');
+const defaultSet = byId('default-set');
+const closedButton = byId('closed');
+const closedPanel = byId('closed-panel');
+const tabSearchButton = byId('tab-search');
+const tabSearchPanel = byId('tab-search-panel');
+const tabSearchInput = byId('tab-search-input');
+const tabSearchList = byId('tab-search-list');
+const tabSearchTotal = byId('tab-search-total');
+const closedList = byId('closed-list');
+const closedTotal = byId('closed-total');
+const suggestionsEl = byId('suggestions');
+const permissionbar = byId('permissionbar');
+const permissionHost = byId('permission-host');
+const permissionWant = byId('permission-want');
+const permissionBlock = byId('permission-block');
+const permissionOnce = byId('permission-once');
+const permissionSite = byId('permission-site');
+const authbar = byId('authbar');
+const authHost = byId('auth-host');
+const authNote = byId('auth-note');
+const authForm = byId('auth-form');
+const authUser = byId('auth-user');
+const authPass = byId('auth-pass');
+const authCancel = byId('auth-cancel');
+const bookmarkbar = byId('bookmarkbar');
+const bookmarkTitle = byId('bookmark-title');
+const bookmarkHost = byId('bookmark-host');
+const bookmarkForm = byId('bookmark-form');
+const bookmarkName = byId('bookmark-name');
+const bookmarkFolder = byId('bookmark-folder');
+const bookmarkNewFolder = byId('bookmark-new-folder');
+const bookmarkRemove = byId('bookmark-remove');
+const bookmarkCancel = byId('bookmark-cancel');
 
 const isPrivate = new URLSearchParams(window.location.search).get('private') === '1';
 
@@ -150,11 +166,22 @@ function applyTheme(theme) {
   renderBookmarksBar();
 }
 
+/**
+ * One node of the chrome's own invention, with its class and text set in the
+ * call that makes it. The tag is what decides the element's type, so a
+ * `button` made here is a `HTMLButtonElement` and `.type` on it is checked.
+ *
+ * @template {keyof HTMLElementTagNameMap} T
+ * @param {T} tag
+ * @param {string} [className]
+ * @param {string} [text]
+ * @returns {HTMLElementTagNameMap[T]}
+ */
 function element(tag, className, text) {
   const node = document.createElement(tag);
   if (className) node.className = className;
   if (text != null) node.textContent = text;
-  return node;
+  return /** @type {HTMLElementTagNameMap[T]} */ (node);
 }
 
 // ---------- bookmarks bar ----------
@@ -411,7 +438,9 @@ function endTabDrag() {
 }
 
 tabStrip.addEventListener('dragstart', (event) => {
-  const node = event.target.closest?.('.tab');
+  const node = /** @type {HTMLElement | null} */ (
+    /** @type {HTMLElement} */ (event.target).closest('.tab')
+  );
   if (!node || !tabsEl.contains(node)) return;
   draggingTabId = Number(node.dataset.id);
   dragDropped = false;
@@ -432,7 +461,9 @@ tabStrip.addEventListener('dragover', (event) => {
   if (draggingTabId == null && !foreignDrag) return;
   event.preventDefault();
   if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
-  const node = event.target.closest?.('.tab');
+  const node = /** @type {HTMLElement | null} */ (
+    /** @type {HTMLElement} */ (event.target).closest('.tab')
+  );
   if (!node || Number(node.dataset.id) === draggingTabId) {
     clearDropMarker();
     return;
@@ -442,7 +473,7 @@ tabStrip.addEventListener('dragover', (event) => {
 });
 
 tabStrip.addEventListener('dragleave', (event) => {
-  if (!tabStrip.contains(event.relatedTarget)) clearDropMarker();
+  if (!tabStrip.contains(/** @type {Node} */ (event.relatedTarget))) clearDropMarker();
 });
 
 tabStrip.addEventListener('drop', (event) => {
@@ -600,7 +631,8 @@ tabSearchInput.addEventListener('keydown', (event) => {
     renderTabSearch();
   } else if (event.key === 'Enter') {
     event.preventDefault();
-    const id = Number(tabSearchList.children[tabSearchIndex]?.dataset.tabId);
+    const row = /** @type {HTMLElement | undefined} */ (tabSearchList.children[tabSearchIndex]);
+    const id = Number(row?.dataset.tabId);
     if (Number.isInteger(id)) chooseTabSearchResult(id);
   } else if (event.key === 'Escape') {
     event.preventDefault();
@@ -772,24 +804,17 @@ document.getElementById('site-settings').addEventListener('click', () => {
 resumeBlocking.addEventListener('click', () => api.resumeBlocking());
 
 document.addEventListener('click', (event) => {
-  if (panelOpen && !shieldPanel.contains(event.target) && !shieldButton.contains(event.target)) {
+  const target = /** @type {Node} */ (event.target);
+  if (panelOpen && !shieldPanel.contains(target) && !shieldButton.contains(target)) {
     setPanelOpen(false);
   }
-  if (
-    downloadsOpen &&
-    !downloadsPanel.contains(event.target) &&
-    !downloadsButton.contains(event.target)
-  ) {
+  if (downloadsOpen && !downloadsPanel.contains(target) && !downloadsButton.contains(target)) {
     setDownloadsOpen(false);
   }
-  if (closedOpen && !closedPanel.contains(event.target) && !closedButton.contains(event.target)) {
+  if (closedOpen && !closedPanel.contains(target) && !closedButton.contains(target)) {
     setClosedOpen(false);
   }
-  if (
-    tabSearchOpen &&
-    !tabSearchPanel.contains(event.target) &&
-    !tabSearchButton.contains(event.target)
-  ) {
+  if (tabSearchOpen && !tabSearchPanel.contains(target) && !tabSearchButton.contains(target)) {
     setTabSearchOpen(false);
   }
 });
@@ -1323,7 +1348,9 @@ function requestSuggestions() {
     closeSuggestions();
     return;
   }
-  suggestTimer = setTimeout(() => {
+  // `window.setTimeout` in a document returns the numeric handle this file
+  // already stores; the bare name would be Node's timer type in this project.
+  suggestTimer = window.setTimeout(() => {
     suggestTimer = 0;
     api.suggest(text);
   }, 70);
@@ -1580,7 +1607,7 @@ function showToast({ kind = 'ok', message = '' } = {}) {
   statusLine.className = `statusbar ${kind}`;
   statusLine.hidden = false;
   clearTimeout(toastTimeout);
-  toastTimeout = setTimeout(() => {
+  toastTimeout = window.setTimeout(() => {
     statusLine.hidden = true;
   }, 6000);
 }
@@ -1599,7 +1626,7 @@ function scheduleRender() {
     render();
   };
   renderFrame = requestAnimationFrame(run);
-  renderTimer = setTimeout(run, 50);
+  renderTimer = window.setTimeout(run, 50);
 }
 
 api.onBookmarks((payload) => {
@@ -1690,8 +1717,9 @@ settingsButton.addEventListener('click', () => api.openSettings());
 addonsButton.addEventListener('click', () => api.openAddons());
 zoomButton.addEventListener('click', () => api.zoomReset());
 
-document.getElementById('tabstrip').addEventListener('dblclick', (event) => {
-  if (event.target === tabsEl || event.target.id === 'tabstrip') api.newTab();
+byId('tabstrip').addEventListener('dblclick', (event) => {
+  const target = /** @type {HTMLElement} */ (event.target);
+  if (target === tabsEl || target.id === 'tabstrip') api.newTab();
 });
 
 address.addEventListener('focus', () => {

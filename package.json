@@ -26,7 +26,7 @@
     "test:gecko": "node test/gecko-e2e.cjs",
     "dev": "electron . --dev",
     "lint": "node scripts/check-syntax.cjs && eslint .",
-    "typecheck": "tsc -p tsconfig.json",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json",
     "check:versions": "node scripts/check-versions.cjs",
     "check:update": "node scripts/check-update-metadata.cjs",
     "check:readme": "node scripts/check-readme-counts.cjs",
@@ -80,7 +80,8 @@
       "scripts/flint-gecko.cjs",
       "gecko/profile/user.js",
       "gecko/policies.json",
-      "package.json"
+      "package.json",
+      "THIRD_PARTY_NOTICES.md"
     ],
     "linux": {
       "target": [

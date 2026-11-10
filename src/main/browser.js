@@ -30,7 +30,7 @@ const { AddonManager, isAddonPackageUrl } = require('./addons');
 const { credentialsFrom, describeAuth } = require('./auth');
 const { getActiveLists, installBlocker, registerBlockedSink } = require('./blocker');
 const { createDefaultBrowser } = require('./default-browser');
-const { InstallerAllowance, removeIfExecutable } = require('./downloads');
+const { InstallerAllowance, markUntrusted, removeIfExecutable } = require('./downloads');
 const { FaviconCache } = require('./favicons');
 const { launchHardenedFirefox } = require('./gecko');
 const { shouldUpgradeRequest } = require('./https');
@@ -2704,6 +2704,11 @@ function setupDownloads(
         });
         return;
       }
+
+      // The file is what its name claimed. Mark it for the OS as well, so the
+      // desktop, Office and the loader treat it as something that came from the
+      // internet even though the browser has finished with it.
+      await markUntrusted(target, { hostUrl: isWebUrl(url) ? url : '' });
 
       settleDownloadRecord(record.id, {
         state: 'done',

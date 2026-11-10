@@ -43,7 +43,7 @@ if (Number.isFinite(zoom) && zoom > 0) {
   document.getElementById('zoom-reset').textContent = `Reset zoom (${Math.round(zoom)}%)`;
 }
 
-const rows = [...document.querySelectorAll('.menu-row')];
+const rows = /** @type {HTMLElement[]} */ ([...document.querySelectorAll('.menu-row')]);
 for (const row of rows) {
   row.addEventListener('click', () => window.flintMenu.run(row.dataset.cmd));
 }
@@ -58,7 +58,7 @@ document.addEventListener('keydown', (event) => {
   }
   if (event.key !== 'ArrowDown' && event.key !== 'ArrowUp') return;
   event.preventDefault();
-  const index = Math.max(0, rows.indexOf(document.activeElement));
+  const index = Math.max(0, rows.indexOf(/** @type {HTMLElement} */ (document.activeElement)));
   const step = event.key === 'ArrowDown' ? 1 : -1;
   rows[(index + step + rows.length) % rows.length]?.focus();
 });
