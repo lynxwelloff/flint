@@ -196,10 +196,17 @@ async function fetchNews(
       redirect: 'follow',
       signal: controller.signal,
       headers: { accept: 'application/rss+xml, application/atom+xml, application/xml, text/xml' },
+      // A feed is not the start page: no cookies, and no referrer telling the
+      // feed host which page is open in the browser.
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
     });
     if (!response.ok) throw new Error(`News feed returned ${response.status}`);
     const finalUrl = new URL(response.url || target);
     if (finalUrl.protocol !== 'https:') throw new Error('News feed redirected away from HTTPS');
+    if (finalUrl.username || finalUrl.password) {
+      throw new Error('News feed redirected with credentials');
+    }
     const text = await readBounded(response, MAX_FEED_BYTES);
     const feed = parseFeed(text, finalUrl.toString());
     if (!feed.items.length) throw new Error('No stories were found in that feed');

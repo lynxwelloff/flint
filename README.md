@@ -78,9 +78,11 @@ registers it for http/https links; `sudo apt remove flint` (or `sudo dnf remove
 flint`) takes it out again. Neither disables the Chromium sandbox: the package
 sets the sandbox helper's mode from whether the kernel allows unprivileged user
 namespaces, and installs an AppArmor profile on Ubuntu 24.04+ instead of asking
-you to relax that setting. A packaged install does not self-update — the next
-release is installed the same way — while the AppImage is the format the updater
-replaces in place.
+you to relax that setting. The `.deb` and `.rpm` carry an update feed:
+`electron-updater` downloads the next release over HTTPS, checks its sha512, and
+installs it on quit through `dpkg`/`apt` or `dnf`/`rpm` after the usual
+privilege prompt. The AppImage replaces itself in place. The Arch and Flatpak
+packages remove the feed because pacman and Flatpak own those files.
 
 **Any distribution, without root** — the AppImage:
 
@@ -192,8 +194,9 @@ install. An AUR `flint-bin` recipe template and renderer are in
 AppImage it just built and attaches it to the draft release, so its checksum
 comes from the real artifact rather than a hand copy. A Flathub recipe is in `packaging/flatpak`; submitting it to Flathub is a later step.
 
-**macOS** — open the dmg and drag Flint into Applications. The dmg is arm64
-only, so an Intel Mac has no build here.
+**macOS** — open the dmg and drag Flint into Applications. The build is pinned
+to arm64 and runs on the arm64 `macos-latest` runner, so an Intel Mac has no
+build here.
 
 **Windows** — run the installer. It installs for the current user and lets you
 choose the folder rather than requiring an administrator.
@@ -282,7 +285,7 @@ machine-level file needs `npm run gecko -- --install-policies`.
 | Area | What Flint does |
 | --- | --- |
 | Renderer | `sandbox: true`, `contextIsolation: true`, strict site isolation (`--site-per-process`), no Node, no `<webview>`, no WebSQL, no mixed content |
-| Page ↔ browser | Pages get **no IPC bridge at all**; their only preload is the fixed fingerprint shield, which exposes nothing; the UI bridge is a fixed verb list (`preload/chrome.js`) |
+| Page ↔ browser | Pages get **no IPC bridge at all**; their only preload is the fixed fingerprint shield, which exposes nothing; the UI bridges are fixed verb lists (`preload/chrome.js` and `preload/menu.js`) |
 | Permissions | Denied by default; only fullscreen, pointer lock and sanitized clipboard writes are auto-granted. Camera/mic/location/notifications/MIDI are asked for in a prompt drawn by the chrome (never by the page), with **allow once / allow for this site / block**, and `Esc` as the answer for someone who does not want to answer. Screen capture, USB/HID/serial and clipboard reads cannot be enabled at all |
 | Sign-in | A page's HTTP 401 is answered by a prompt the chrome draws, naming the host that asked; a proxy challenge is refused rather than guessed at, and page script never sees the password |
 | Navigation | Only `http(s)` and internal pages load; `javascript:`, `file:`, `data:` typed into the address bar become searches. Pages cannot navigate to internal pages |
@@ -717,7 +720,7 @@ npm run test:rust # Rust core agrees with the shipping JavaScript on 426 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
 npm run check:bench -- bench.json # compare saved runs with the CI budget
 npm run bench:gecko # Gecko cold-start/page profile benchmark (needs Firefox)
-npm test          # 394 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
+npm test          # 403 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, error-log redaction, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
 npm run test:e2e  # 484 checks against the real browser (needs Xvfb/Linux)
@@ -1132,8 +1135,8 @@ and the weekly lists remain the whole check.
   idle tabs take about five minutes to all go — and a tab must have been in the
   background for a minute before it can be released even when memory is tight.
 - Unsigned builds unless the signing secrets above are configured. The macOS
-dmg is arm64 only (the runner is Apple silicon), so an Intel Mac has nothing to
-install; the Linux and Windows builds are x64.
+dmg is pinned to arm64 and built on the arm64 `macos-latest` runner, so an
+Intel Mac has nothing to install; the Linux and Windows builds are x64.
 - The one-command installer is Linux only, and it installs what a release
   publishes: a release from before `SHA256SUMS` was attached has to be
   downloaded by hand, or installed with `--no-verify`. The AppImage it places in
@@ -1148,9 +1151,12 @@ install; the Linux and Windows builds are x64.
   setuid first because those runners restrict unprivileged user namespaces;
   `--no-sandbox` is what the suite exists to avoid. The release workflow calls
   the same file, so a tagged build is gated on it too.
-- Auto-update is wired but untested against a live feed from this environment,
-  and on Linux it applies to the AppImage: a `.deb` or `.rpm` install is replaced
-  by installing the next package, not by the updater.
+- Auto-update is wired but untested against a live feed from this environment.
+  On Linux it applies to the AppImage and to `.deb`/`.rpm` installs alike, and
+  `electron-updater` checks nothing beyond the sha512 in the feed: there is no
+  OS-level signature, so an installed Linux build trusts the GitHub release that
+  served the update. The Arch and Flatpak packages ship without the feed, so
+  pacman and Flatpak own those updates.
 - In `secure` DNS mode a network that blocks both DoH resolvers cannot resolve
   anything until the mode is relaxed with `FLINT_DNS_MODE=automatic`.
 - The HTTPS upgrade skips hosts where a browser-owned TLS error would be worse

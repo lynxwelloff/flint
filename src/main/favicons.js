@@ -180,6 +180,10 @@ class FaviconCache {
       try {
         const response = await session.fetch(url, {
           headers: { accept: 'image/*' },
+          // An icon a page names is not a reason to send it this site's cookies
+          // or to tell a third-party icon host which page asked.
+          credentials: 'omit',
+          referrerPolicy: 'no-referrer',
           signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         });
         if (!response.ok) return cached;

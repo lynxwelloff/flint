@@ -72,8 +72,14 @@ const DANGEROUS_EXTENSIONS = new Set([
   'lnk', 'mpkg', 'msi', 'msix', 'msixbundle', 'msp', 'pif', 'pkg', 'ps1',
   'ps1xml', 'psm1', 'reg', 'rpm', 'run', 'scf', 'scr', 'sh', 'shar', 'snap',
   'url', 'vbe', 'vbs', 'vbscript', 'webloc', 'ws', 'wsf', 'wsh', 'xll',
-  // Macro-enabled Office documents: a classic malware delivery vehicle.
+  // Execution vectors that do not look like programs until they are opened:
+  // MMC consoles, ClickOnce deployments, Java Web Start, AIR installers, pinned
+  // sites, Windows settings/search shortcuts and the diagnostics cab.
+  'msc', 'application', 'appref-ms', 'jnlp', 'air', 'website',
+  'settingcontent-ms', 'search-ms', 'diagcab',
+  // Office documents that run macros without being macro-enabled by suffix.
   'docm', 'dotm', 'xlsm', 'xltm', 'pptm', 'potm', 'ppam', 'sldm',
+  'xla', 'xlam', 'wll', 'dot',
 ]);
 
 /** Search engines the address bar can send queries to. `%s` is the query. */
@@ -343,8 +349,14 @@ function resolveAddressInput(raw, { engine = DEFAULT_SEARCH_ENGINE, template = '
   }
 
   // An IP address is an address, not a query. Plain http, because that is what
-  // appliances, printers, NAS boxes and dev servers actually serve.
-  if (isIpLiteral(input.split(/[/?#]/, 1)[0].split(':')[0])) {
+  // appliances, printers, NAS boxes and dev servers actually serve. An IPv6
+  // literal is bracketed when it carries a port or path, so its host is the
+  // bracketed part whole — splitting at the first colon would leave `[` and
+  // send a perfectly good address to the search engine.
+  const authority = input.split(/[/?#]/, 1)[0];
+  const bracket = authority.startsWith('[') ? authority.indexOf(']') : -1;
+  const literalHost = bracket > 0 ? authority.slice(0, bracket + 1) : authority.split(':')[0];
+  if (isIpLiteral(literalHost)) {
     const address = parseIpAddressInput(input);
     if (address) return address;
   }
@@ -460,8 +472,12 @@ function normalizeDownloadName(name) {
     .replace(/\p{Cc}/gu, '')
     .replace(/[\u202a-\u202e\u2066-\u2069]/g, '')
     .replace(/[<>:"|?*]/g, '_')
+    .trim()
     .replace(/^\.+/, '')
-    .trim();
+    // Windows silently drops trailing dots and spaces when it creates a file,
+    // so `setup.exe.` would land as `setup.exe` while the extension check saw
+    // an empty suffix. Normalise here, before anything decides what it is.
+    .replace(/[. ]+$/, '');
   const clipped = cleaned.slice(0, 120);
   return clipped || 'download';
 }

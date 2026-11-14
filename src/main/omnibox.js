@@ -10,7 +10,7 @@
  * user said it mattered.
  */
 
-const { displayUrl, hostFromUrl, isWebUrl } = require('./policy');
+const { CONTENT_SCHEMES } = require('./policy');
 
 const MAX_SUGGESTIONS = 6;
 /** Only the newest history entries are scored; older ones never win anyway. */
@@ -29,11 +29,34 @@ function normalizeQuery(value) {
     .replace(/\/+$/, '');
 }
 
+/**
+ * One parse per stored page: its host, the compact address a person reads, and
+ * whether it is a page a suggestion may offer at all.
+ */
+function describeEntry(value) {
+  let url;
+  try {
+    url = new URL(String(value));
+  } catch {
+    return null;
+  }
+  if (!CONTENT_SCHEMES.has(url.protocol)) return null;
+  if (url.username || url.password) return null;
+  const rest = url.pathname === '/' ? '' : url.pathname;
+  return {
+    host: url.hostname.toLowerCase(),
+    shown: normalizeQuery(url.host + rest + url.search + (url.hash || '')),
+  };
+}
+
 /** How well one stored page answers what was typed; 0 means it does not. */
 function scoreEntry(entry, needle) {
-  const host = hostFromUrl(entry.url);
-  if (!host) return 0;
-  const shown = normalizeQuery(displayUrl(entry.url));
+  const described = describeEntry(entry.url);
+  if (!described) return 0;
+  return scoreDescribed(entry, needle, described);
+}
+
+function scoreDescribed(entry, needle, { host, shown }) {
   const title = String(entry.title ?? '').toLowerCase();
 
   let score = 0;
@@ -64,8 +87,10 @@ function buildSuggestions(query, { history = [], bookmarks = [], limit = MAX_SUG
 
   const best = new Map();
   const consider = (entry, kind) => {
-    if (!entry || !isWebUrl(entry.url)) return;
-    const score = scoreEntry(entry, needle);
+    if (!entry) return;
+    const described = describeEntry(entry.url);
+    if (!described) return;
+    const score = scoreDescribed(entry, needle, described);
     if (score === 0) return;
 
     // A bookmark and a visit of the same page are one suggestion: it is the same
@@ -77,8 +102,8 @@ function buildSuggestions(query, { history = [], bookmarks = [], limit = MAX_SUG
 
     best.set(entry.url, {
       url: entry.url,
-      title: String(entry.title ?? '') || hostFromUrl(entry.url),
-      host: hostFromUrl(entry.url),
+      title: String(entry.title ?? '') || described.host,
+      host: described.host,
       kind,
       score: total,
     });

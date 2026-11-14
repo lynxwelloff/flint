@@ -99,6 +99,11 @@ async function fetchJson(url, fetchImpl, timeoutMs) {
       redirect: 'follow',
       signal: controller.signal,
       headers: { accept: 'application/json' },
+      // A widget request is not the page's request: it must not carry the
+      // profile's cookies to the weather service or tell a third party which
+      // start page asked for the forecast.
+      credentials: 'omit',
+      referrerPolicy: 'no-referrer',
     });
     if (!response?.ok) throw new Error('The weather service did not answer');
     const finalUrl = String(response.url || url);
@@ -108,7 +113,12 @@ async function fetchJson(url, fetchImpl, timeoutMs) {
     } catch {
       throw new Error('The weather service returned a bad address');
     }
-    if (parsed.protocol !== 'https:' || !ALLOWED_HOSTS.has(parsed.hostname)) {
+    if (
+      parsed.protocol !== 'https:' ||
+      parsed.username ||
+      parsed.password ||
+      !ALLOWED_HOSTS.has(parsed.hostname)
+    ) {
       throw new Error('The weather service redirected somewhere unexpected');
     }
     const text = await readBounded(response, MAX_BYTES);
