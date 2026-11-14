@@ -297,7 +297,7 @@ machine-level file needs `npm run gecko -- --install-policies`.
 | Phishing | Hosts that mix Latin with a confusable script (`аpple.com`) are flagged in the address bar, and hostnames are always shown in punycode so a spoofed name cannot be read as the real one. Cited hosts (from a maintained malware/phishing hosts list, refreshed weekly) are never loaded at all: a top-level navigation or a redirect to one is replaced by a full-page warning |
 | DNS | Queries go through DNS-over-HTTPS (`secure` mode, two independent resolvers) instead of the plaintext system resolver |
 | Browsing data | Kept locally as JSON; the UI runs in a separate in-memory session, so page cookies are unreachable from the shell. Named profiles are separate data directories |
-| Privacy | WebRTC ICE restricted to the public interface; private windows use a throwaway in-memory partition and record no history; Chromium's own autofill, optimisation-hint and translation calls to Google are switched off at startup; page fingerprinting is blunted with canvas, WebGL and hardware perturbation; a weekly URLhaus list catches malware URLs by host and path, with optional live Safe Browsing hash-prefix checks |
+| Privacy | WebRTC ICE restricted to the public interface; private windows use a throwaway in-memory partition and record no history; Chromium's own autofill, optimisation-hint and translation calls to Google are switched off at startup; page fingerprinting is blunted with canvas, WebGL, offline-audio and text-metric perturbation plus generic client hints; a weekly URLhaus list catches malware URLs by host and path, with optional live Safe Browsing hash-prefix checks |
 
 The whole policy layer is pure functions in [`src/main/policy.js`](src/main/policy.js)
 so it can be read and tested in one place.
@@ -723,7 +723,8 @@ npm run bench:gecko # Gecko cold-start/page profile benchmark (needs Firefox)
 npm test          # 403 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, error-log redaction, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 484 checks against the real browser (needs Xvfb/Linux)
+npm run test:e2e  # 487 checks against the real browser (needs a display; Xvfb on Linux)
+npm run test:update # updater fetches a local HTTPS feed, downloads, refuses a bad sha512
 ```
 
 `npm run bench:network` is a network-dependent public-page profile, not part of
@@ -1090,10 +1091,13 @@ and the weekly lists remain the whole check.
   validated. An unsigned `.xpi` is installed with a warning — treat one from
   anywhere else like an executable.
 - **Fingerprint protection is API-level, not engine-level.** It perturbs canvas
-  reads and hides hardware and WebGL details, but audio, fonts, timezone and
-  client hints are untouched, and a determined page can detect that the canvas
-  changed. It raises the cost of passive fingerprinting; it does not make the
-  browser unlinkable.
+  reads, offline audio renders and measured text, hides hardware and WebGL
+  details, and replaces `navigator.userAgentData` with a version-less profile.
+  What it cannot reach is below the page: the `Sec-CH-UA*` request headers are
+  still sent by Chromium, the CSS font list and timezone are untouched, and a
+  page that renders text to a canvas can measure the shift itself. It raises the
+  cost of passive fingerprinting; it does not make the browser unlinkable.
+  `SECURITY.md` states the boundary in full.
 - **URL reputation is local by default; Safe Browsing is opt-in.** The weekly
   URLhaus list matches host and path with no network request. Set
   `FLINT_SAFE_BROWSING_KEY` to a Google Safe Browsing API key to download its
@@ -1149,10 +1153,15 @@ Intel Mac has nothing to install; the Linux and Windows builds are x64.
 - The e2e harness needs a display. It runs under `xvfb-run` locally and on
   GitHub's Ubuntu runners, where the workflow makes Electron's sandbox helper
   setuid first because those runners restrict unprivileged user namespaces;
-  `--no-sandbox` is what the suite exists to avoid. The release workflow calls
-  the same file, so a tagged build is gated on it too.
-- Auto-update is wired but untested against a live feed from this environment.
-  On Linux it applies to the AppImage and to `.deb`/`.rpm` installs alike, and
+  `--no-sandbox` is what the suite exists to avoid. The Windows and macOS
+  runners draw it on their own display, so the same suite runs there, and the
+  release workflow calls the same file, so a tagged build is gated on it too.
+  What still differs by platform is the window manager: the suite asserts
+  behaviour, not how a given compositor animates a fullscreen transition.
+- Auto-update is tested against a local HTTPS feed (`npm run test:update`), which
+  covers the metadata, the download and a refused checksum, but not a live
+  GitHub release: the first real update of a published build is still a manual
+  check. On Linux it applies to the AppImage and to `.deb`/`.rpm` installs alike, and
   `electron-updater` checks nothing beyond the sha512 in the feed: there is no
   OS-level signature, so an installed Linux build trusts the GitHub release that
   served the update. The Arch and Flatpak packages ship without the feed, so

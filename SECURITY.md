@@ -53,6 +53,46 @@ Anything that breaks a claim the browser makes, particularly:
   session,
 - code execution or path traversal through an installed add-on package.
 
+## Fingerprint protection
+
+The shield runs once per page, in the page's main world, before the page's own
+scripts, and exposes nothing a page can call. What it covers, and where that
+coverage stops, is part of the claim:
+
+Covered:
+
+- canvas readback (`getImageData`, `toDataURL`, `toBlob`, `OffscreenCanvas`),
+  perturbed deterministically per origin and canvas size;
+- offline audio rendering (`OfflineAudioContext.startRendering`), offset by a
+  sub-audible amount per origin and buffer shape — this is the path a page
+  hashes, not audible playback;
+- measured text (`CanvasRenderingContext2D.measureText().width`), shifted by
+  less than a device pixel per origin and string, which is how installed fonts
+  are enumerated;
+- hardware and GPU facts: CPU count, device memory, plugin list, WebGL vendor
+  and renderer;
+- `navigator.userAgentData`, including `getHighEntropyValues`, replaced by a
+  generic profile that keeps the platform the user agent already names and
+  drops the build version, architecture and OS version.
+
+Not covered — a page using all of these can still recognise this browser:
+
+- the `Sec-CH-UA*` request headers, which Chromium's network stack sends before
+  any page script runs, so they still carry the real build; a page can echo them
+  off its own server and compare;
+- the CSS font list, timezone, screen geometry, `navigator.language`,
+  `devicePixelRatio`, codec support and TLS/HTTP2 fingerprints;
+- live audio output, which page script cannot read back, and so needs no
+  perturbation;
+- detection of the perturbation itself: a page that renders text or a gradient
+  to a canvas and inspects the pixels can see that the values moved;
+- stability within a session: values are keyed by a per-run salt and the origin,
+  so two sites cannot cross-link through them and a restart changes them, but a
+  site that is visited twice in one run sees the same value both times.
+
+The shield raises the cost of passive fingerprinting. It is not an engine-level
+anti-fingerprinting feature and does not make the browser unlinkable.
+
 ## Out of scope
 
 - Vulnerabilities in Chromium or Electron itself — report those upstream (or to

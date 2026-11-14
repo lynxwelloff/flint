@@ -35,6 +35,7 @@
     "test:rust": "node scripts/check-rust-policy.cjs",
     "test:rpm": "node test/rpm-signing.cjs",
     "test:e2e": "xvfb-run -a electron test/e2e.cjs",
+    "test:update": "xvfb-run -a electron test/update-feed.cjs",
     "bench": "xvfb-run -a electron test/bench.cjs",
     "bench:network": "xvfb-run -a electron test/bench-network.cjs",
     "bench:gecko": "node scripts/bench-gecko.cjs",
