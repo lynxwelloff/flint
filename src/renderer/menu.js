@@ -44,6 +44,30 @@ if (Number.isFinite(zoom) && zoom > 0) {
 }
 
 const rows = /** @type {HTMLElement[]} */ ([...document.querySelectorAll('.menu-row')]);
+
+// A row may show a shortcut, and a remapped one must show the key that is live
+// rather than the default printed in the markup. The labels come from the main
+// process: plain strings, written as text, never as markup.
+let menuShortcutLabels = {};
+try {
+  menuShortcutLabels = JSON.parse(params.get('shortcuts') || '{}');
+} catch {
+  menuShortcutLabels = {};
+}
+for (const row of rows) {
+  const id = row.dataset.shortcut;
+  const parts = id ? menuShortcutLabels[id] : null;
+  const holder = row.querySelector('.menu-keys');
+  if (!Array.isArray(parts) || parts.length === 0 || !holder) continue;
+  holder.replaceChildren(
+    ...parts.slice(0, 4).map((part) => {
+      const key = document.createElement('kbd');
+      key.textContent = String(part).slice(0, 8);
+      return key;
+    }),
+  );
+}
+
 for (const row of rows) {
   row.addEventListener('click', () => window.flintMenu.run(row.dataset.cmd));
 }

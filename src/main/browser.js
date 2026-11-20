@@ -61,6 +61,7 @@ const {
 } = require('./policy');
 const { hardenSession, secureWebPreferences } = require('./security');
 const { attachShortcuts } = require('./shortcuts');
+const { resolveShortcuts, shortcutParts } = require('./keybindings');
 const { timeoutMs: sleepTimeout, underMemoryPressure } = require('./sleep');
 const { Store } = require('./store');
 const { DEFAULT_CHROME_HEIGHT, TabManager } = require('./tabs');
@@ -138,7 +139,6 @@ function permissionLabel(permission, details) {
     if (microphone) return 'your microphone';
     return 'your camera or microphone';
   }
-  if (permission === 'geolocation') return 'your location';
   if (permission === 'notifications') return 'to show notifications';
   if (permission === 'midi') return 'your MIDI devices';
   return permission;
@@ -748,6 +748,14 @@ function themePayload(settings) {
       settings.accent,
       settings.accentCustom,
       resolved.surfaces,
+    ),
+    // The chrome's own tooltips must show the live binding, not the default a
+    // remap left behind.
+    shortcuts: Object.fromEntries(
+      [...resolveShortcuts(settings.shortcuts).specs].map(([id, spec]) => [
+        id,
+        shortcutParts(spec).join('+'),
+      ]),
     ),
     searchEngine: settings.searchEngine,
     searchLabel,
@@ -1585,6 +1593,13 @@ async function createBrowserWindow({
     view.setVisible(true);
     layout();
     const settings = getStore().settings();
+    // The menu shows the binding that is actually live, including a remap.
+    const shortcutLabels = Object.fromEntries(
+      [...resolveShortcuts(settings.shortcuts).specs].map(([id, spec]) => [
+        id,
+        shortcutParts(spec),
+      ]),
+    );
     const resolved = resolveTheme(
       settings.theme,
       settings.customThemes,
@@ -1600,6 +1615,7 @@ async function createBrowserWindow({
             accentTokens(resolved.mode, settings.accent, settings.accentCustom, resolved.surfaces),
           ),
           font: fontStack(settings.fontFamily),
+          shortcuts: JSON.stringify(shortcutLabels),
         },
       })
       .then(() => {
@@ -1734,7 +1750,10 @@ async function createBrowserWindow({
     background,
     pageFont: fontStack(store.settings().fontFamily),
     onChange: sendState,
-    onContents: (webContents) => attachShortcuts(webContents, actions),
+    onContents: (webContents) =>
+      attachShortcuts(webContents, actions, {
+        getShortcuts: () => getStore().settings().shortcuts,
+      }),
     onVisit: isPrivate ? undefined : (entry) => store.recordVisit(entry),
     isBookmarked: (url) => store.isBookmarked(url),
     isBlockingPaused: (host) => store.isBlockingDisabled(host),
@@ -1764,7 +1783,9 @@ async function createBrowserWindow({
     },
   });
 
-  attachShortcuts(chrome, actions);
+  attachShortcuts(chrome, actions, {
+    getShortcuts: () => getStore().settings().shortcuts,
+  });
 
   /**
    * Turn a tab dragged beyond this window into a window of its own. The new

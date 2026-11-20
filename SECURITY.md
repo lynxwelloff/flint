@@ -73,13 +73,25 @@ Covered:
   and renderer;
 - `navigator.userAgentData`, including `getHighEntropyValues`, replaced by a
   generic profile that keeps the platform the user agent already names and
-  drops the build version, architecture and OS version.
+  drops the build version, architecture and OS version;
+- the matching `Sec-CH-UA*` request headers, which Chromium attaches before any
+  page script runs and the shield therefore cannot reach: the main process
+  rewrites them on the way out (`src/main/client-hints.js`) to the same generic
+  profile — the engine's real major version, the platform the user agent names,
+  the mobile flag cleared, and the architecture, OS version, full build and
+  model headers removed. The rewrite does not depend on the page-side toggle,
+  because a header the user cannot see is not a setting they chose;
+- the `User-Agent` request header and `navigator.userAgent`, reduced once per
+  session (`src/main/user-agent.js`) to the engine major frozen as
+  `major.0.0.0` and the platform, with the `Electron/<version>` token removed.
+  Chromium's own UA reduction does the same to the build; this also stops the
+  header naming the runtime.
 
 Not covered — a page using all of these can still recognise this browser:
 
-- the `Sec-CH-UA*` request headers, which Chromium's network stack sends before
-  any page script runs, so they still carry the real build; a page can echo them
-  off its own server and compare;
+- the platform and CPU wording inside `User-Agent` (`Windows NT 10.0; Win64;
+  x64`, `X11; Linux x86_64`), which is left as Chromium sends it; the exact build
+  and `Electron/<version>` are removed, matching the hint headers;
 - the CSS font list, timezone, screen geometry, `navigator.language`,
   `devicePixelRatio`, codec support and TLS/HTTP2 fingerprints;
 - live audio output, which page script cannot read back, and so needs no

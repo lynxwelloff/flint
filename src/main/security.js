@@ -11,6 +11,7 @@
  *     explicitly allowed it for that exact site
  *   - all window opens intercepted and routed back through the tab manager
  *   - navigation to anything but http(s)/internal pages cancelled
+ *   - `Sec-CH-UA*` request headers generalised before the request is sent
  */
 
 const {
@@ -20,6 +21,8 @@ const {
   isAllowedContentNavigation,
   isInternalUrl,
 } = require('./policy');
+const { generaliseClientHints } = require('./client-hints');
+const { reduceUserAgent } = require('./user-agent');
 
 /**
  * webPreferences shared by page content and by the browser chrome.
@@ -84,19 +87,64 @@ function enableSiteIsolation(application) {
 }
 
 /**
+ * Sessions whose request headers are already rewritten. `hardenSession` runs
+ * twice on the chrome partition (the toolbar and the vertical rail share it),
+ * and a second listener on the same session would be installed for nothing.
+ */
+const clientHintSessions = new WeakSet();
+
+/**
+ * Attach the header rewrite to one session.
+ *
+ * Chromium's network stack adds `Sec-CH-UA*` after page script has had its say,
+ * so this is the only place they can be generalised. The user agent is read from
+ * the session itself, which is what the shield sees too, so the header and
+ * `navigator.userAgentData` cannot drift apart.
+ *
+ * @param {import('electron').Session} ses
+ */
+function installClientHintGuard(ses) {
+  if (clientHintSessions.has(ses)) return;
+  clientHintSessions.add(ses);
+
+  let userAgent = '';
+  try {
+    userAgent = ses.getUserAgent() || '';
+  } catch {
+    userAgent = '';
+  }
+
+  ses.webRequest.onBeforeSendHeaders({ urls: ['<all_urls>'] }, (details, callback) => {
+    try {
+      callback({
+        requestHeaders: generaliseClientHints(details.requestHeaders, { userAgent }),
+      });
+    } catch {
+      // A request that cannot be rebuilt is sent with Chromium's own headers
+      // rather than being cancelled; blocking it would break the page, and a
+      // hint header is a privacy cost, not a safety one.
+      callback({});
+    }
+  });
+}
+
+/**
  * `permissionsForSite(host)` returns the stored exceptions for one host, e.g.
  * `{ media: 'allow' }`. It must be synchronous: Chromium asks for permission
  * decisions without waiting.
  *
  * `requestPermission({ webContents, permission, details })` is asked, and may
  * answer later, only for the permissions a user is allowed to grant (camera,
- * microphone, location, notifications, MIDI). Without it those stay denied.
+ * microphone, notifications, MIDI). Location is not among them: Electron has no
+ * provider for it that does not send the request to Google, so it is refused
+ * without a prompt. Without this callback those permissions stay denied.
  *
  * @param {import('electron').Session} ses
  * @param {object} [options]
  * @param {(host: string) => (object | null)} [options.permissionsForSite]
  * @param {((request: {webContents: import('electron').WebContents, permission: string, details: object}) => Promise<boolean>) | null} [options.requestPermission]
  * @param {boolean} [options.spellcheck]
+ * @param {boolean} [options.clientHints]
  * @param {Console} [options.log]
  */
 function hardenSession(
@@ -105,6 +153,7 @@ function hardenSession(
     permissionsForSite = () => null,
     requestPermission = null,
     spellcheck = false,
+    clientHints = true,
     log = console,
   } = {},
 ) {
@@ -147,6 +196,20 @@ function hardenSession(
   });
   ses.setDevicePermissionHandler(() => false); // no USB/HID/serial device access
   ses.setDisplayMediaRequestHandler((_request, callback) => callback({})); // no screen capture
+
+  // Chromium's default agent names the Electron runtime and the exact build.
+  // Reduce it before the hint guard reads the agent back, so the header, the
+  // hints and `navigator.userAgent` tell the page one story.
+  try {
+    ses.setUserAgent(reduceUserAgent(ses.getUserAgent() || ''));
+  } catch (error) {
+    log.warn?.(`[flint] could not reduce the user agent: ${error.message}`);
+  }
+
+  // Identity headers travel before any page code: generalise them on the way
+  // out, always, because they are invisible to the page-side toggle and name
+  // the build, the CPU and the OS version on their own.
+  if (clientHints) installClientHintGuard(ses);
 }
 
 /**

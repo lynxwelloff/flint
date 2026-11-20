@@ -37,6 +37,15 @@ const {
   switchProfile,
 } = require('./profiles');
 const brand = require('./brand');
+const {
+  COMMANDS: SHORTCUT_COMMANDS,
+  KEY_CHOICES,
+  displayKey,
+  parseShortcut,
+  resolveShortcuts,
+  shortcutParts,
+  validateShortcut,
+} = require('./keybindings');
 const { NEWS_FEEDS, fetchNews } = require('./news');
 const { hasFeed } = require('./updater');
 const { fetchWeather } = require('./weather');
@@ -1661,7 +1670,6 @@ function sitePage({ store, params, siteContext, accent }) {
     <div class="card">
       <h2>Permissions</h2>
       ${permissionRow('media', 'Camera and microphone')}
-      ${permissionRow('geolocation', 'Location')}
       ${permissionRow('notifications', 'Notifications')}
       ${permissionRow('midi', 'MIDI devices')}
     </div>
@@ -1672,6 +1680,7 @@ function sitePage({ store, params, siteContext, accent }) {
     ${allowedRows ? `<div class="card"><h2>Requests you allowed here</h2>${allowedRows}</div>` : ''}
     <p class="footnote">
       Screen capture, clipboard reads, USB/HID/serial and external launches cannot be enabled — by design.
+      Location is refused outright: the engine's only provider would send the request to Google.
       <a class="action" href="${escapeHtml(internalUrl('sites'))}">All site exceptions</a>
     </p>`;
 
@@ -1686,6 +1695,8 @@ function sitePage({ store, params, siteContext, accent }) {
 function sitesPage({ store, accent }) {
   const sites = store.listSites();
 
+  // `geolocation` is no longer grantable, but an older build could have stored
+  // an allow. The review page must still show it so it can be revoked.
   const permissionLabel = (name) =>
     ({
       media: 'Camera & microphone',
@@ -2423,6 +2434,71 @@ function settingsPage({
     choice({ lists: mode }, LIST_COPY[mode], settings.adBlockingLists === mode),
   ).join('');
 
+  // A remapped binding is stored per command; the row shows the key that is
+  // actually live, which after a remap is not the default any more.
+  const shortcutSpecs = resolveShortcuts(settings.shortcuts).specs;
+  const shortcutModChoices = ['Mod', 'Mod+Shift', 'Mod+Alt', 'Mod+Shift+Alt', 'Alt', 'Shift+Alt'];
+  const shortcutNotice =
+    params.get('shortcut') === 'saved'
+      ? '<p class="notice ok" role="status">Shortcut saved.</p>'
+      : params.get('shortcut') === 'reset'
+        ? '<p class="notice ok" role="status">Every shortcut is back to its default.</p>'
+        : params.get('shortcut') === 'invalid'
+          ? `<p class="notice error" role="status">${escapeHtml(
+              params.get('why') || 'That shortcut cannot be used.',
+            )}</p>`
+          : '';
+  const shortcutRows = SHORTCUT_COMMANDS.map((command) => {
+    const spec = shortcutSpecs.get(command.id) || command.default;
+    const parsed = parseShortcut(spec) || parseShortcut(command.default);
+    const mods = [parsed.mod && 'Mod', parsed.shift && 'Shift', parsed.alt && 'Alt']
+      .filter(Boolean)
+      .join('+');
+    const modOptions = shortcutModChoices
+      .map(
+        (choice) =>
+          `<option value="${choice}"${choice === mods ? ' selected' : ''}>${choice.replace(
+            'Mod',
+            process.platform === 'darwin' ? 'Cmd' : 'Ctrl',
+          )}</option>`,
+      )
+      .join('');
+    const keyOptions = KEY_CHOICES.map(
+      (key) =>
+        `<option value="${escapeHtml(key)}"${
+          key === parsed.key ? ' selected' : ''
+        }>${escapeHtml(displayKey(key))}</option>`,
+    ).join('');
+    // The command travels in a hidden field, not on the button: pressing Enter
+    // submits the form without a submitter, and the row it belongs to must not
+    // be lost then.
+    return `<form class="kv" method="post" action="${escapeHtml(internalUrl('settings'))}">
+      <input type="hidden" name="shortcutCommand" value="${escapeHtml(command.id)}">
+      <span class="name">${escapeHtml(command.label)}<br><span class="note">${escapeHtml(
+        shortcutParts(spec).join('+'),
+      )}</span></span>
+      <select name="shortcutMods" aria-label="Modifiers for ${escapeHtml(command.label)}">${modOptions}</select>
+      <select name="shortcutKey" aria-label="Key for ${escapeHtml(command.label)}">${keyOptions}</select>
+      <button class="action" type="submit">Set</button>
+    </form>`;
+  }).join('');
+  const shortcutCard = `
+    <div class="card" id="keyboard">
+      <h2>Keyboard</h2>
+      <p class="footnote" style="margin-top:0">
+        Pick a modifier and a key, then Set. A command keeps one binding: the default
+        listed under its name applies until you change it. Escape, F5, F6, F11, F12
+        and Ctrl with 1–9 stay fixed so a page can never take them.
+      </p>
+      ${shortcutNotice}
+      ${shortcutRows}
+      <form class="kv" method="post" action="${escapeHtml(internalUrl('settings'))}">
+        <input type="hidden" name="shortcutReset" value="1">
+        <span class="name">Reset every shortcut<br><span class="note">Back to the defaults above</span></span>
+        <button class="action deny" type="submit">Reset all</button>
+      </form>
+    </div>`;
+
   const activeProfile = currentProfile();
   const profileList = listProfiles();
   const profileNotice =
@@ -2590,6 +2666,8 @@ function settingsPage({
         Hidden buttons remain available in the menu.
       </p>
     </div>
+
+    ${shortcutCard}
 
     <div class="card">
       <h2>Memory</h2>
@@ -3219,8 +3297,33 @@ function registerInternalPages(
       return { exported: String(result.written) };
     };
 
-    try {
-      if (page === 'settings') {
+    try {      if (page === 'settings') {
+        // Keyboard overrides are validated before they are written: a reserved
+        // key or a key another command already uses comes back with the reason,
+        // rather than silently changing what a keystroke does.
+        if (form.has('shortcutReset')) {
+          onChangeSetting('shortcuts', {});
+          return redirect(internalUrl('settings', { shortcut: 'reset' }));
+        }
+        if (form.has('shortcutCommand')) {
+          const commandId = String(form.get('shortcutCommand'));
+          const text = `${form.get('shortcutMods') ?? ''}+${form.get('shortcutKey') ?? ''}`;
+          const result = validateShortcut(commandId, text, settings.shortcuts);
+          if (!result.ok || !result.spec) {
+            return redirect(
+              internalUrl('settings', {
+                shortcut: 'invalid',
+                why: result.reason || 'That shortcut cannot be used.',
+              }),
+            );
+          }
+          onChangeSetting('shortcuts', {
+            ...settings.shortcuts,
+            [commandId]: result.spec,
+          });
+          return redirect(internalUrl('settings', { shortcut: 'saved' }));
+        }
+
         // The list set is read once, when the engine is built, so a pending choice
         // is applied by starting again rather than by parsing in place.
         if (form.get('restart')) {

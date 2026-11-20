@@ -4,10 +4,32 @@
  * Shortcuts are handled through `before-input-event` on every WebContents
  * instead of a native menu, so they work identically whether focus is in the
  * address bar or in page content, and pages never see the keystrokes we act on.
+ *
+ * `getShortcuts()` returns the profile's overrides. A remapped binding runs
+ * before the default chain, and the default it moved away from is swallowed
+ * there, so rebinding a command really moves it instead of leaving a second,
+ * hidden keystroke behind.
  */
-function attachShortcuts(webContents, actions) {
+const { resolveShortcuts, specFromInput } = require('./keybindings');
+
+function attachShortcuts(webContents, actions, { getShortcuts = () => ({}) } = {}) {
   webContents.on('before-input-event', (event, input) => {
     if (input.type !== 'keyDown') return;
+
+    const spec = specFromInput(input);
+    if (spec) {
+      const { overrides, suppressed } = resolveShortcuts(getShortcuts());
+      const remapped = overrides.get(spec);
+      if (remapped && typeof actions[remapped] === 'function') {
+        actions[remapped]();
+        event.preventDefault();
+        return;
+      }
+      if (suppressed.has(spec)) {
+        event.preventDefault();
+        return;
+      }
+    }
 
     const mod = process.platform === 'darwin' ? input.meta : input.control;
     const key = typeof input.key === 'string' ? input.key : '';

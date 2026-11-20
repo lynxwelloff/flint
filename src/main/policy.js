@@ -54,8 +54,18 @@ const PERMISSION_ALLOWLIST = new Set([
 /**
  * Permissions a user may opt into for a single site. Screen capture and device
  * access stay impossible: those are not worth a settings toggle.
+ *
+ * Location is not here. Electron's only location provider is Google's
+ * geolocation web service behind a billed API key, so answering a page would
+ * mean sending that page's request to Google on the user's behalf — the one
+ * thing this browser does not do. There is no OS-backed provider to use
+ * instead, and faking one in the page preload would need the page-to-browser
+ * channel the browser forbids. So a location request is refused outright, like
+ * USB access: a capability the engine cannot honour without phoning home is not
+ * a setting the user is offered. A location grant stored by an older build is
+ * ignored, and can still be revoked from `flint://sites`.
  */
-const EXCEPTION_PERMISSIONS = new Set(['media', 'geolocation', 'notifications', 'midi']);
+const EXCEPTION_PERMISSIONS = new Set(['media', 'notifications', 'midi']);
 
 /**
  * Extensions that are executed by the OS (or carry macros / installers).

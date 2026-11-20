@@ -5,6 +5,7 @@
  * file, a hand-edited value) falls back to the default rather than throwing.
  */
 
+const { DEFAULTS: DEFAULT_SHORTCUTS, resolveShortcuts } = require('./keybindings');
 const { SEARCH_ENGINES, isSearchTemplate, isWebUrl } = require('./policy');
 const { SLEEP_MINUTES } = require('./sleep');
 const { ACCENTS, CUSTOM_THEME_MODES, THEMES } = require('./theme');
@@ -132,6 +133,11 @@ const DEFAULTS = {
   sleepMinutes: 30,
   /** Load every tab in a restored session at startup, not only the active one. */
   restoreTabsAwake: false,
+  /**
+   * Keyboard overrides, command id to canonical binding (`Mod+Shift+K`). Only
+   * changes are stored; an empty object means every default applies.
+   */
+  shortcuts: {},
 };
 
 const HEX_COLOUR = /^#[0-9a-f]{6}$/;
@@ -227,6 +233,27 @@ function normalizeCustomThemes(value) {
     });
   }
   return themes;
+}
+
+/**
+ * Keep only the bindings that differ from the default, after validation. An
+ * unreadable, reserved or conflicting entry is dropped rather than saved, so a
+ * hand-edited profile cannot take away `Escape` or give two commands one key.
+ *
+ * @param {unknown} value
+ * @returns {Record<string, string>}
+ */
+function normalizeShortcuts(value) {
+  const source = /** @type {Record<string, string>} */ (
+    value && typeof value === 'object' ? value : {}
+  );
+  const { specs } = resolveShortcuts(source);
+  /** @type {Record<string, string>} */
+  const overrides = {};
+  for (const [id, spec] of specs) {
+    if (DEFAULT_SHORTCUTS.get(id) !== spec) overrides[id] = spec;
+  }
+  return overrides;
 }
 
 function normalizeSettings(value) {
@@ -369,6 +396,7 @@ function normalizeSettings(value) {
       typeof raw.restoreTabsAwake === 'boolean'
         ? raw.restoreTabsAwake
         : DEFAULTS.restoreTabsAwake,
+    shortcuts: normalizeShortcuts(raw.shortcuts),
   };
 }
 
@@ -399,4 +427,5 @@ module.exports = {
   isSettingName,
   normalizeCustomThemes,
   normalizeSettings,
+  normalizeShortcuts,
 };

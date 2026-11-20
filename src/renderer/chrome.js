@@ -131,8 +131,44 @@ if (isPrivate) {
  * so only the accent has to be written here — it is a computed set of variables
  * that depends on both the accent and the mode.
  */
+/** Live shortcut labels, so a tooltip never advertises a key the user moved. */
+const shortcutLabels = {};
+function shortcutTitle(base, command) {
+  const key = shortcutLabels[command];
+  return key ? `${base} (${key})` : base;
+}
+
 function applyTheme(theme) {
   if (!theme) return;
+  for (const key of Object.keys(shortcutLabels)) delete shortcutLabels[key];
+  if (theme.shortcuts && typeof theme.shortcuts === 'object') {
+    for (const [command, label] of Object.entries(theme.shortcuts)) {
+      if (/^[A-Za-z]{1,16}$/.test(command) && typeof label === 'string' && label.length <= 24) {
+        shortcutLabels[command] = label;
+      }
+    }
+  }
+  newTabButton.title = shortcutTitle('New tab', 'newTab');
+  backButton.title = shortcutTitle('Back', 'back');
+  forwardButton.title = shortcutTitle('Forward', 'forward');
+  reloadButton.title = shortcutTitle('Reload', 'reload');
+  bookmarkButton.title = shortcutTitle('Bookmark this page', 'bookmark');
+  const title = (id, base, command) => {
+    const node = document.getElementById(id);
+    if (node) node.title = shortcutTitle(base, command);
+  };
+  title('zoom', 'Reset zoom to 100%', 'zoomReset');
+  title('downloads', 'Downloads', 'downloads');
+  title('closed', 'Recently closed tabs', 'reopenTab');
+  title('bookmarks', 'Bookmarks', 'bookmarks');
+  title('history', 'History', 'history');
+  title('addons', 'Add-ons', 'addons');
+  title('settings', 'Settings', 'settings');
+  // Tabs already drawn keep their old tooltip unless it is rewritten here: a
+  // remap must not leave a row advertising the key it just moved away from.
+  for (const close of document.querySelectorAll('.tab-close')) {
+    close.setAttribute('title', shortcutTitle('Close tab', 'closeTab'));
+  }
   document.documentElement.dataset.mode = theme.mode === 'light' ? 'light' : 'dark';
   // Drives the chrome metrics in chrome.css. The ResizeObserver below reports the
   // new height, so the page view is re-offset when this changes.
@@ -311,7 +347,7 @@ function createTabNode(tab) {
 
   const close = element('button', 'tab-close', '\u00d7');
   close.type = 'button';
-  close.title = 'Close tab (Ctrl+W)';
+  close.title = shortcutTitle('Close tab', 'closeTab');
   close.addEventListener('click', (event) => {
     event.stopPropagation();
     api.closeTab(Number(node.dataset.id));

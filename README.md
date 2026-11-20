@@ -286,7 +286,7 @@ machine-level file needs `npm run gecko -- --install-policies`.
 | --- | --- |
 | Renderer | `sandbox: true`, `contextIsolation: true`, strict site isolation (`--site-per-process`), no Node, no `<webview>`, no WebSQL, no mixed content |
 | Page ↔ browser | Pages get **no IPC bridge at all**; their only preload is the fixed fingerprint shield, which exposes nothing; the UI bridges are fixed verb lists (`preload/chrome.js` and `preload/menu.js`) |
-| Permissions | Denied by default; only fullscreen, pointer lock and sanitized clipboard writes are auto-granted. Camera/mic/location/notifications/MIDI are asked for in a prompt drawn by the chrome (never by the page), with **allow once / allow for this site / block**, and `Esc` as the answer for someone who does not want to answer. Screen capture, USB/HID/serial and clipboard reads cannot be enabled at all |
+| Permissions | Denied by default; only fullscreen, pointer lock and sanitized clipboard writes are auto-granted. Camera/mic/notifications/MIDI are asked for in a prompt drawn by the chrome (never by the page), with **allow once / allow for this site / block**, and `Esc` as the answer for someone who does not want to answer. Location is refused outright with no prompt to offer: the engine's only provider is Google's web service, so granting it would send the page's request to Google. Screen capture, USB/HID/serial and clipboard reads cannot be enabled at all |
 | Sign-in | A page's HTTP 401 is answered by a prompt the chrome draws, naming the host that asked; a proxy challenge is refused rather than guessed at, and page script never sees the password |
 | Navigation | Only `http(s)` and internal pages load; `javascript:`, `file:`, `data:` typed into the address bar become searches. Pages cannot navigate to internal pages |
 | Address bar | `192.168.1.1`, `10.0.0.5:8080` and `nas/admin` are addresses to visit, not queries to search for |
@@ -297,7 +297,7 @@ machine-level file needs `npm run gecko -- --install-policies`.
 | Phishing | Hosts that mix Latin with a confusable script (`аpple.com`) are flagged in the address bar, and hostnames are always shown in punycode so a spoofed name cannot be read as the real one. Cited hosts (from a maintained malware/phishing hosts list, refreshed weekly) are never loaded at all: a top-level navigation or a redirect to one is replaced by a full-page warning |
 | DNS | Queries go through DNS-over-HTTPS (`secure` mode, two independent resolvers) instead of the plaintext system resolver |
 | Browsing data | Kept locally as JSON; the UI runs in a separate in-memory session, so page cookies are unreachable from the shell. Named profiles are separate data directories |
-| Privacy | WebRTC ICE restricted to the public interface; private windows use a throwaway in-memory partition and record no history; Chromium's own autofill, optimisation-hint and translation calls to Google are switched off at startup; page fingerprinting is blunted with canvas, WebGL, offline-audio and text-metric perturbation plus generic client hints; a weekly URLhaus list catches malware URLs by host and path, with optional live Safe Browsing hash-prefix checks |
+| Privacy | WebRTC ICE restricted to the public interface; private windows use a throwaway in-memory partition and record no history; Chromium's own autofill, optimisation-hint and translation calls to Google are switched off at startup; page fingerprinting is blunted with canvas, WebGL, offline-audio and text-metric perturbation, and client hints are generalised on both sides — the `navigator.userAgentData` a page reads and the `Sec-CH-UA*` request headers Chromium would otherwise send with the exact build, CPU and OS version; a weekly URLhaus list catches malware URLs by host and path, with optional live Safe Browsing hash-prefix checks |
 
 The whole policy layer is pure functions in [`src/main/policy.js`](src/main/policy.js)
 so it can be read and tested in one place.
@@ -469,7 +469,10 @@ so it can be read and tested in one place.
   session loads every tab at startup, DNS mode and whether plain-http pages are
   upgraded to HTTPS first. The Start page card chooses Minimal or Custom, the
   backdrop, exactly which sections appear in Custom mode, whether the clock,
-  weather, news feed or scratch note is added, and the weather place. Spelling can be
+  weather, news feed or scratch note is added, and the weather place. The Keyboard card rebinds any command that is not
+  reserved — pick a modifier and a key, and the old key stops working — with the
+  menu and the toolbar tooltips showing the binding that is live; Escape, the
+  F-keys and `Ctrl`+1–9 stay fixed. Spelling can be
   turned off, and downloads can ask where to save each file. The Toolbar card
   can show or hide Home, Bookmarks, History, Add-ons, Settings, Downloads and
   Recently closed buttons, and adds the bookmarks bar under it; hidden pages
@@ -652,7 +655,11 @@ processes, against 1628.4 MB / 14 processes for Electron, even with CEF's
 sandbox off. It is rejected too; both Rust-shell candidates failed the engine
 gates. The shipping browser stays on Electron, with `rust/flint-core` as its
 tested policy layer. Dropping Chromium without a measured replacement would
-still cost extension support and site isolation.
+still cost extension support and site isolation. Servo was added to the same gate
+on 2026-11-19 and is not adopted either, by inspection rather than by
+measurement: it has no per-site isolation or documented renderer sandbox yet, no
+WebExtensions path, and a compatibility record built one site at a time. The
+gate status and the conditions for reopening it are in [`rust/ENGINE.md`](rust/ENGINE.md).
 
 `npm run test:rust` runs both implementations over 426 shared cases and fails on
 disagreement, so the port cannot drift from the browser it is meant to replace.
@@ -720,10 +727,10 @@ npm run test:rust # Rust core agrees with the shipping JavaScript on 426 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
 npm run check:bench -- bench.json # compare saved runs with the CI budget
 npm run bench:gecko # Gecko cold-start/page profile benchmark (needs Firefox)
-npm test          # 403 unit tests: policy, settings, themes, start-page choices, news feed parsing, weather, error-log redaction, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
+npm test          # 428 unit tests: policy, client hints, user agent, keybindings, settings, themes, start-page choices, news feed parsing, weather, error-log redaction, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts and remapping, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 487 checks against the real browser (needs a display; Xvfb on Linux)
+npm run test:e2e  # 495 checks against the real browser (needs a display; Xvfb on Linux)
 npm run test:update # updater fetches a local HTTPS feed, downloads, refuses a bad sha512
 ```
 
@@ -1077,9 +1084,11 @@ and the weekly lists remain the whole check.
   than replayed (no back/forward trail or scroll position). Only the saved active
   tab and the pinned ones load at startup; the others keep their titles until
   selected.
-- Chromium's location provider needs a Google API key at build time, so a page
-  that asks for `navigator.geolocation` gets no answer at all rather than a
-  permission prompt. Camera, microphone and notification prompts work.
+- `navigator.geolocation` is refused outright, and there is no Location row to
+  grant: Electron's only provider is Google's geolocation web service behind a
+  billed API key, and using it would mean sending every location request to
+  Google. A grant stored by an older build is ignored and can still be revoked
+  on `flint://sites`. Camera, microphone, notification and MIDI prompts work.
 - Printing goes through the system print dialog; with no printer installed the
   browser says so instead of failing silently, but it does not offer a preview.
 - Icons are cached per host, so two sites on one host (shared hosting, `localhost`
@@ -1092,12 +1101,14 @@ and the weekly lists remain the whole check.
   anywhere else like an executable.
 - **Fingerprint protection is API-level, not engine-level.** It perturbs canvas
   reads, offline audio renders and measured text, hides hardware and WebGL
-  details, and replaces `navigator.userAgentData` with a version-less profile.
-  What it cannot reach is below the page: the `Sec-CH-UA*` request headers are
-  still sent by Chromium, the CSS font list and timezone are untouched, and a
-  page that renders text to a canvas can measure the shift itself. It raises the
-  cost of passive fingerprinting; it does not make the browser unlinkable.
-  `SECURITY.md` states the boundary in full.
+  details, replaces `navigator.userAgentData` with a version-less profile,
+  rewrites the `Sec-CH-UA*` request headers to that same profile, and reduces the
+  `User-Agent` to the engine major and the platform — no `Electron/<version>`, no
+  exact build. What it does not reach is still wide: the platform and CPU wording
+  in `User-Agent`, the CSS font list and timezone, `devicePixelRatio` and screen
+  geometry are untouched, and a page that renders text to a canvas can measure
+  the shift itself. It raises the cost of passive fingerprinting; it does not
+  make the browser unlinkable. `SECURITY.md` states the boundary in full.
 - **URL reputation is local by default; Safe Browsing is opt-in.** The weekly
   URLhaus list matches host and path with no network request. Set
   `FLINT_SAFE_BROWSING_KEY` to a Google Safe Browsing API key to download its
@@ -1114,6 +1125,11 @@ and the weekly lists remain the whole check.
   that depends on `browser.*`-only APIs can install, load and then fail at
   runtime; the add-ons page says so and lists what had to be rewritten. There is
   no compatibility shim and no AMO catalogue browsing inside the browser.
+- Shortcuts are remapped in Settings, and a command keeps one binding: moving a
+  command makes its default stop working rather than leaving a second, hidden
+  key behind. `Escape`, `F5`, `F6`, `F11`, `F12` and `Ctrl`+1–9 cannot be moved,
+  so a page can never take them. A change applies to the next keystroke; no
+  restart is needed.
 - Zoom is remembered per site rather than per tab, so two tabs on the same host
   share a level.
 - No tab groups. A closed window is restored by `Ctrl+Shift+T`, but the window's
