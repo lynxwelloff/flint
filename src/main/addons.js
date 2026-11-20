@@ -94,7 +94,53 @@ function sameHostAllowed(url) {
  * `net.request` reports each hop, and the request is aborted before the redirect
  * is followed if the target is not an allowed host.
  */
-function downloadPackage(url, { timeoutMs = 30000, maxBytes = MAX_ARCHIVE_BYTES } = {}) {
+/**
+ * Network failures worth one more attempt.
+ *
+ * Chromium briefly refuses requests while a just-loaded extension with
+ * `webRequestBlocking` (uBlock Origin, for one) settles. Installing a second
+ * add-on immediately after the first then failed with `net::ERR_FAILED`, so a
+ * transient error is retried; a policy refusal (bad host, bad redirect, too
+ * large) never is.
+ */
+const TRANSIENT_DOWNLOAD_ERRORS = [
+  'net::ERR_FAILED',
+  'net::ERR_CONNECTION_RESET',
+  'net::ERR_CONNECTION_CLOSED',
+  'net::ERR_NETWORK_CHANGED',
+];
+
+/** @param {string} message */
+function isTransientDownloadError(message) {
+  const text = String(message ?? '');
+  return TRANSIENT_DOWNLOAD_ERRORS.some((code) => text.includes(code));
+}
+
+/**
+ * Fetch one package, retrying only a transient network failure. The delays grow
+ * so an extension that is still initialising has time to finish.
+ *
+ * @param {string} url
+ * @param {{timeoutMs?: number, maxBytes?: number, retryDelaysMs?: number[]}} [options]
+ */
+function downloadPackage(
+  url,
+  {
+    timeoutMs = 30000,
+    maxBytes = MAX_ARCHIVE_BYTES,
+    retryDelaysMs = [500, 1500],
+  } = {},
+) {
+  const attempt = (delays) =>
+    downloadOnce(url, { timeoutMs, maxBytes }).catch((error) => {
+      if (delays.length === 0 || !isTransientDownloadError(error.message)) throw error;
+      const [wait, ...rest] = delays;
+      return new Promise((resolve) => setTimeout(resolve, wait)).then(() => attempt(rest));
+    });
+  return attempt(retryDelaysMs);
+}
+
+function downloadOnce(url, { timeoutMs, maxBytes }) {
   // Required lazily: this module is also loaded by plain-Node unit tests.
   const { net } = require('electron');
 
@@ -551,6 +597,7 @@ module.exports = {
   MAX_ARCHIVE_BYTES,
   downloadPackage,
   isAddonPackageUrl,
+  isTransientDownloadError,
   sameHostAllowed,
   sanitizeManifest,
 };

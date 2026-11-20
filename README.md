@@ -493,6 +493,11 @@ so it can be read and tested in one place.
   manifest is translated to what Chromium accepts, the add-on is listed with the
   permissions it asked for and every rewrite that was needed, and it can be
   disabled or removed without restarting. Add-ons do not run in private windows.
+  **YouTube ads and sponsored segments are an add-on job, not a built-in one:**
+  uBlock Origin 1.76.4 and SponsorBlock 6.1.7 install, pass their signature
+  check and load through this path, and what they do on a page is their own
+  behaviour. The browser ships no YouTube script, so nothing of ours runs inside
+  the page and the no-content-script property is unchanged.
 - **Downloads** (`Ctrl+J`): a toolbar button opens the list with live progress —
   the percentage, bytes so far, total size, how fast it is arriving and how long
   is left at that rate — the site it came from, and a way to open or reveal the
@@ -727,7 +732,7 @@ npm run test:rust # Rust core agrees with the shipping JavaScript on 426 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
 npm run check:bench -- bench.json # compare saved runs with the CI budget
 npm run bench:gecko # Gecko cold-start/page profile benchmark (needs Firefox)
-npm test          # 428 unit tests: policy, client hints, user agent, keybindings, settings, themes, start-page choices, news feed parsing, weather, error-log redaction, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts and remapping, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
+npm test          # 429 unit tests: policy, client hints, user agent, keybindings, settings, themes, start-page choices, news feed parsing, weather, error-log redaction, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts and remapping, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
 npm run test:e2e  # 495 checks against the real browser (needs a display; Xvfb on Linux)
@@ -1125,6 +1130,11 @@ and the weekly lists remain the whole check.
   that depends on `browser.*`-only APIs can install, load and then fail at
   runtime; the add-ons page says so and lists what had to be rewritten. There is
   no compatibility shim and no AMO catalogue browsing inside the browser.
+- YouTube ads and sponsored segments are not blocked or skipped by the browser
+  itself: first-party ads need a script inside the page, which Flint does not
+  run, and sponsor skipping also needs a lookup service. Install uBlock Origin
+  and SponsorBlock from the add-ons page; that path is tested, but the result
+  depends on those extensions and on YouTube's markup.
 - Shortcuts are remapped in Settings, and a command keeps one binding: moving a
   command makes its default stop working rather than leaving a second, hidden
   key behind. `Escape`, `F5`, `F6`, `F11`, `F12` and `Ctrl`+1–9 cannot be moved,
