@@ -87,6 +87,10 @@ registerFingerprintChannel();
 const MENU_WIDTH = 324;
 const VERTICAL_TABS_WIDTH = 220;
 const MENU_HEIGHT = 650;
+// The command palette is the same view in a wider, shorter shape: it is a
+// search field over the menu's verbs, not a second surface with its own rules.
+const PALETTE_WIDTH = 480;
+const PALETTE_HEIGHT = 560;
 const MENU_GAP = 8;
 const APP_ICON = path.join(__dirname, '..', '..', 'assets', brand.iconFile);
 
@@ -940,6 +944,8 @@ async function createBrowserWindow({
   let tabs;
   let blockerReady = Promise.resolve();
   let menuView = null;
+  /** Which surface the menu view is currently showing: the menu or the palette. */
+  let menuMode = 'menu';
 
   const send = (channel, payload) => {
     if (!chrome.isDestroyed()) chrome.send(channel, payload);
@@ -1017,12 +1023,23 @@ async function createBrowserWindow({
     tabs.setChromeLeft(side);
     tabs.layout();
     if (menuView) {
-      const menuWidth = Math.min(MENU_WIDTH, Math.max(0, width - side));
+      const palette = menuMode === 'palette';
+      const menuWidth = Math.min(
+        palette ? PALETTE_WIDTH : MENU_WIDTH,
+        Math.max(0, width - side),
+      );
       menuView.setBounds({
-        x: Math.max(side, width - menuWidth - MENU_GAP),
+        // The menu hangs from the button that opened it; the palette is a
+        // search surface, so it sits in the middle of the window instead.
+        x: palette
+          ? side + Math.max(0, Math.floor((width - side - menuWidth) / 2))
+          : Math.max(side, width - menuWidth - MENU_GAP),
         y: chromeHeight + 4,
         width: menuWidth,
-        height: Math.max(0, Math.min(MENU_HEIGHT, height - chromeHeight - MENU_GAP)),
+        height: Math.max(
+          0,
+          Math.min(palette ? PALETTE_HEIGHT : MENU_HEIGHT, height - chromeHeight - MENU_GAP),
+        ),
       });
     }
   };
@@ -1475,6 +1492,9 @@ async function createBrowserWindow({
     },
     // Alt+E is the menu key everywhere else.
     menu: () => showBrowserMenu(),
+    // The palette runs the same verb list the menu does; it only adds a search
+    // field, so a command that is not in the menu cannot be run from here.
+    palette: () => showCommandPalette(),
   };
 
   /** Messages that describe one window's activity go only to that window. */
@@ -1565,9 +1585,18 @@ async function createBrowserWindow({
     });
     contents.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown') return;
-      if (input.key === 'Escape' || (input.alt && input.key.toLowerCase() === 'e')) {
+      const key = typeof input.key === 'string' ? input.key.toLowerCase() : '';
+      const mod = process.platform === 'darwin' ? input.meta : input.control;
+      if (input.key === 'Escape' || (input.alt && key === 'e')) {
         event.preventDefault();
         hideMenu({ focusPage: true });
+        return;
+      }
+      // The palette chord works while the field has focus, so it is both the way
+      // in and the way back to the menu's own keystrokes.
+      if (mod && input.shift && key === 'y') {
+        event.preventDefault();
+        openMenu('palette');
       }
     });
     win.contentView.addChildView(menuView);
@@ -1575,10 +1604,15 @@ async function createBrowserWindow({
     return menuView;
   };
 
-  const showBrowserMenu = () => {
+  /**
+   * Open the menu view in one of its two modes, or close it when that mode is
+   * already showing. The button, Alt+E and the palette chord each toggle the
+   * surface they own; switching from one to the other reloads the same view
+   * with a different query, so there is one bridge and one verb list.
+   */
+  const openMenu = (mode = 'menu') => {
     if (win.isDestroyed()) return;
-    // The button and Alt+E toggle the menu, as the Firefox menu does.
-    if (menuOpen) {
+    if (menuOpen && menuMode === mode) {
       hideMenu({ focusPage: true });
       return;
     }
@@ -1586,6 +1620,7 @@ async function createBrowserWindow({
     clearTimeout(menuBlurTimer);
     menuBlurTimer = null;
     menuShownAt = Date.now();
+    menuMode = mode;
     const view = ensureMenuView();
     menuOpen = true;
     // Re-adding moves it above the page after another tab has been added.
@@ -1616,6 +1651,7 @@ async function createBrowserWindow({
           ),
           font: fontStack(settings.fontFamily),
           shortcuts: JSON.stringify(shortcutLabels),
+          palette: mode === 'palette' ? '1' : '0',
         },
       })
       .then(() => {
@@ -1623,6 +1659,9 @@ async function createBrowserWindow({
       })
       .catch(() => hideMenu());
   };
+
+  const showBrowserMenu = () => openMenu('menu');
+  const showCommandPalette = () => openMenu('palette');
 
   const onMenuCommand = (event, payload) => {
     if (!menuView || event.sender !== menuView.webContents) return;

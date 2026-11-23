@@ -12,6 +12,21 @@
   </head>
   <body>
     <div id="menu" class="menu" role="menu" aria-label="Browser menu" tabindex="-1">
+      <!-- The command palette is this list with a search field in front of it;
+           the bar and its message stay hidden for the ordinary menu. -->
+      <div id="palette-bar" class="palette-bar" hidden>
+        <input
+          id="palette-search"
+          class="palette-search"
+          type="text"
+          autocomplete="off"
+          spellcheck="false"
+          aria-label="Search commands"
+          aria-controls="menu"
+          placeholder="Search commands\u2026"
+        />
+      </div>
+      <div id="palette-empty" class="palette-empty" role="status" hidden>No matching command</div>
       <button type="button" class="menu-row" data-cmd="new-tab" data-shortcut="newTab">
         <svg class="menu-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
         <span>New tab</span><span class="menu-keys"><kbd>Ctrl</kbd><kbd>T</kbd></span>

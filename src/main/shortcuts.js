@@ -59,6 +59,9 @@ function attachShortcuts(webContents, actions, { getShortcuts = () => ({}) } = {
     // A strip of twenty tabs is not a list you scan by clicking: Ctrl+Shift+E
     // opens the searchable one, the way Chrome's tab search does.
     else if (mod && input.shift && lower === 'e') actions.tabSearch?.();
+    // P is print, Shift+P is save-as-PDF and Alt+P is pin, so the palette gets
+    // a chord of its own; it is reserved so a rebinding cannot take it away.
+    else if (mod && input.shift && lower === 'y') actions.palette?.();
     else if (mod && input.shift && key === 'Tab') actions.prevTab();
     else if (mod && key === 'Tab') actions.nextTab();
     // Ctrl+9 is "last tab" in every Chromium browser, not "the ninth tab".

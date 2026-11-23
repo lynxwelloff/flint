@@ -85,6 +85,10 @@ const RESERVED = new Set([
   'Mod+Shift+PageDown',
   'Mod+Shift+Delete',
   'Mod+Shift+P',
+  // The command palette: a browser-wide surface must not lose its only way in
+  // to a rebinding, and Save as PDF already owns Ctrl+Shift+P. K is left out on
+  // purpose: it is the free chord the remap tests and examples use.
+  'Mod+Shift+Y',
   'Mod+Alt+P',
   'Mod+Shift+I',
   ...'123456789'.split('').map((digit) => `Mod+${digit}`),

@@ -311,6 +311,12 @@ so it can be read and tested in one place.
   over the page instead of pushing it down, and dismisses on `Esc` or the next
   click outside it. The keyboard shortcuts are still there, and the menu shows
   them.
+- **A command palette** (`Ctrl+Shift+Y`) that lists every command the menu
+  offers with the shortcut that is live, filters as you type and runs the chosen
+  one. It is the menu's own verb list behind a search field, not a second set of
+  commands, so anything the menu refuses is not listed; `Enter` runs the first
+  match, the arrow keys move through them, and `Esc` closes it without running
+  anything.
 - **A minimal start page that grows only when asked** (`flint://newtab`): by
   default it is just the Flint mark and a search field for the chosen engine.
   Custom mode can add a time-aware or handwritten greeting, the date, the
@@ -497,7 +503,12 @@ so it can be read and tested in one place.
   uBlock Origin 1.76.4 and SponsorBlock 6.1.7 install, pass their signature
   check and load through this path, and what they do on a page is their own
   behaviour. The browser ships no YouTube script, so nothing of ours runs inside
-  the page and the no-content-script property is unchanged.
+  the page and the no-content-script property is unchanged. Smoke-tested on
+  2026-11-20 on a live video with Flint's own lists off: SponsorBlock moved the
+  clock straight to the end of that video's 0–61.27 s sponsor segment (the same
+  run without add-ons stayed at 0 s), while uBlock Origin loaded but the session
+  was served no ad, so its ad blocking is not demonstrated by this test.
+  `npm run test:addons` repeats it; it needs the network and is not part of CI.
 - **Downloads** (`Ctrl+J`): a toolbar button opens the list with live progress —
   the percentage, bytes so far, total size, how fast it is arriving and how long
   is left at that rate — the site it came from, and a way to open or reveal the
@@ -534,6 +545,7 @@ so it can be read and tested in one place.
 | Tab 1–9 / last tab | `Ctrl+1`…`Ctrl+9` / `Ctrl+9` |
 | Focus address bar | `Ctrl+L`, `F6`, `Alt+D` |
 | Menu | `Alt+E` |
+| Command palette | `Ctrl+Shift+Y` |
 | Back / forward | `Alt+←` / `Alt+→` |
 | Reload / hard reload | `Ctrl+R` / `Ctrl+Shift+R`, `F5` |
 | Find in page | `Ctrl+F` |
@@ -732,22 +744,30 @@ npm run test:rust # Rust core agrees with the shipping JavaScript on 426 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
 npm run check:bench -- bench.json # compare saved runs with the CI budget
 npm run bench:gecko # Gecko cold-start/page profile benchmark (needs Firefox)
-npm test          # 429 unit tests: policy, client hints, user agent, keybindings, settings, themes, start-page choices, news feed parsing, weather, error-log redaction, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts and remapping, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
+npm test          # 431 unit tests: policy, client hints, user agent, keybindings, settings, themes, start-page choices, news feed parsing, weather, error-log redaction, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts and remapping, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 495 checks against the real browser (needs a display; Xvfb on Linux)
+npm run test:e2e  # 505 checks against the real browser (needs a display; Xvfb on Linux)
 npm run test:update # updater fetches a local HTTPS feed, downloads, refuses a bad sha512
+npm run test:addons # live YouTube add-on smoke (needs the network and a display; not in CI)
 ```
 
 `npm run bench:network` is a network-dependent public-page profile, not part of
 CI. It clears caches between samples and rotates each setting, so it is useful
 for checking a network change without mistaking the first load for a trend.
+`npm run test:addons` is the other network-dependent check: it installs uBlock
+Origin and SponsorBlock into a throwaway profile, loads a live video and reports
+what the clock and the ad markers did. It repeats the dated result above rather
+than asserting one, and it is not part of CI for the same reason.
 
-All of them run in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on
+Everything here except the two network-dependent checks and `bench:gecko` runs in
+CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on
 every push to `main` and every pull request — as ten jobs: the parse, lint, typecheck,
 version check and unit suite together; the Rust policy crate against the
 JavaScript it mirrors; the Gecko profile, extension and a phishing-shield run
-inside Firefox; the same unit suite plus an unpacked package on Windows and macOS
+inside Firefox (the Gecko *benchmark* is not in that job: it needs its own
+Firefox install and is not a pass/fail check); the same unit suite plus an
+unpacked package on Windows and macOS
 (one matrix job, two runners), which also launches the packaged application; the
 offline performance budget (three runs, median, wide allowances); the real
 `rpmbuild`/`rpmsign` smoke test; the apt/dnf installs in clean Debian and Fedora
@@ -1210,6 +1230,9 @@ Intel Mac has nothing to install; the Linux and Windows builds are x64.
   is in and out of scope.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — how to build, test and send a change.
 - [RELEASING.md](RELEASING.md) — the release checklist.
+- [TEAM_PLAN.md](TEAM_PLAN.md) — the append-only record of finished work.
+- [PROJECT_COMPLETION_PLAN.md](PROJECT_COMPLETION_PLAN.md) — the prioritized
+  backlog for finishing 1.0, with what each task has to prove.
 - [LICENSE](LICENSE) — MIT.
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — the licences of the engine,
   the runtime dependencies and the filter lists.

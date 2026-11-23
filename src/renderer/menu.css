@@ -39,6 +39,56 @@ body::-webkit-scrollbar {
   outline: none;
 }
 
+/* `hidden` has to win over the row's own `display: grid`. */
+[hidden] {
+  display: none !important;
+}
+
+/* The command palette is the menu with a search field in front of it. The
+   field stays put while the filtered rows scroll under it, and a separator
+   between filtered rows would be a rule with nothing on one side. */
+.palette-bar {
+  position: sticky;
+  top: -6px;
+  z-index: 1;
+  display: flex;
+  gap: 8px;
+  padding: 6px 6px 8px;
+  background: var(--panel);
+}
+
+.palette-search {
+  flex: 1;
+  min-width: 0;
+  height: 30px;
+  padding: 0 9px;
+  border: 1px solid var(--line-strong);
+  border-radius: 7px;
+  background: var(--field);
+  color: var(--text);
+  font: inherit;
+  font-size: 12.5px;
+}
+
+.palette-search::placeholder {
+  color: var(--faint);
+}
+
+.palette-search:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
+.palette-empty {
+  padding: 10px 9px;
+  color: var(--faint);
+  font-size: 12.5px;
+}
+
+body.palette .menu-sep {
+  display: none;
+}
+
 .menu-row {
   display: grid;
   grid-template-columns: 16px minmax(0, 1fr) auto;
