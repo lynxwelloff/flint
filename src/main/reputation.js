@@ -13,6 +13,15 @@
  * for a network lookup, and no address the user types is sent to the list
  * provider. With no list the browser behaves as before rather than pretending
  * to have checked anything.
+ *
+ * The feed is currently frozen. abuse.ch retired every keyless URLhaus download
+ * on 2026-10-21, so LIST_URL answers 410 and only a cache or an injected list
+ * reaches `keys`; the fetch is kept so a keyless feed can be used again. A
+ * distribution cannot ship the Auth-Key the replacements require, and the
+ * keyless lists that remain are host-level or licence-restricted, so the
+ * documents say the path-level list is frozen rather than claiming coverage
+ * that no longer exists. `PRIVACY.md` and the README *Honest limits* carry that
+ * boundary; if a keyless feed returns, point LIST_URL at it and drop the note.
  */
 
 const fs = require('node:fs');
@@ -21,6 +30,8 @@ const path = require('node:path');
 const brand = require('./brand');
 const { browserFetch } = require('./http');
 
+// Dead since 2026-10-21 (HTTP 410): every keyless URLhaus download was retired.
+// Kept so a restored feed needs only a URL change; see the module comment.
 const LIST_URL = 'https://urlhaus.abuse.ch/downloads/text_recent/';
 const CACHE_FILE = `${brand.slug}-unsafe-urls.txt`;
 const REFRESH_MS = 7 * 24 * 60 * 60 * 1000;

@@ -302,7 +302,7 @@ machine-level file needs `npm run gecko -- --install-policies`.
 | Phishing | Hosts that mix Latin with a confusable script (`аpple.com`) are flagged in the address bar, and hostnames are always shown in punycode so a spoofed name cannot be read as the real one. Cited hosts (from a maintained malware/phishing hosts list, refreshed weekly) are never loaded at all: a top-level navigation or a redirect to one is replaced by a full-page warning |
 | DNS | Queries go through DNS-over-HTTPS (`secure` mode, two independent resolvers) instead of the plaintext system resolver |
 | Browsing data | Kept locally as JSON; the UI runs in a separate in-memory session, so page cookies are unreachable from the shell. Named profiles are separate data directories |
-| Privacy | WebRTC ICE restricted to the public interface; private windows use a throwaway in-memory partition and record no history; Chromium's own autofill, optimisation-hint and translation calls to Google are switched off at startup; page fingerprinting is blunted with canvas, WebGL, offline-audio and text-metric perturbation, and client hints are generalised on both sides — the `navigator.userAgentData` a page reads and the `Sec-CH-UA*` request headers Chromium would otherwise send with the exact build, CPU and OS version; a weekly URLhaus list catches malware URLs by host and path, with optional live Safe Browsing hash-prefix checks |
+| Privacy | WebRTC ICE restricted to the public interface; private windows use a throwaway in-memory partition and record no history; Chromium's own autofill, optimisation-hint and translation calls to Google are switched off at startup; page fingerprinting is blunted with canvas, WebGL, offline-audio and text-metric perturbation, and client hints are generalised on both sides — the `navigator.userAgentData` a page reads and the `Sec-CH-UA*` request headers Chromium would otherwise send with the exact build, CPU and OS version; known-bad hosts from a local phishing list, with optional live Safe Browsing hash-prefix checks; the path-level URLhaus list is frozen since abuse.ch retired keyless downloads on 2026-10-21 (see *Honest limits*) |
 
 The whole policy layer is pure functions in [`src/main/policy.js`](src/main/policy.js)
 so it can be read and tested in one place.
@@ -1151,8 +1151,15 @@ executable — because choosing a local file is your decision, not a silent
   that renders text to a canvas can measure the shift itself. It raises the cost
   of passive fingerprinting; it does not make the browser unlinkable.
   `SECURITY.md` states the boundary in full.
-- **URL reputation is local by default; Safe Browsing is opt-in.** The weekly
-  URLhaus list matches host and path with no network request. Set
+- **Malware-site reputation is local by default; Safe Browsing is opt-in.**
+  Known-bad hosts come from the phishing list. The path-level URLhaus list that
+  used to add malware URLs by host **and** path is frozen: abuse.ch retired
+  every keyless URLhaus download on 2026-10-21 and the endpoint the browser
+  asks for (`urlhaus.abuse.ch/downloads/text_recent/`) now answers 410, so a
+  fresh profile downloads nothing and matches nothing there, while an existing
+  profile keeps matching the list it last cached. No shared access key is
+  shipped, and the fetch stays in place so a keyless feed can be used again if
+  one returns. Set
   `FLINT_SAFE_BROWSING_KEY` to a Google Safe Browsing API key to download its
   hash-prefix lists and keep a local filter: a navigation that misses the filter
   is decided without contacting Google, and only a possible match sends its
