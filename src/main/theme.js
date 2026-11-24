@@ -44,7 +44,9 @@ const SURFACES = {
     '--line-strong': '#242c39',
     '--text': '#e2e8f2',
     '--muted': '#8b96a8',
-    '--faint': '#6b7788',
+    // Metadata still has to clear 4.5:1 on --bg and --panel; the old value did
+    // not, and 10.5px labels are text like any other.
+    '--faint': '#838e9f',
     '--ok': '#6fcf97',
     '--warn': '#e0b050',
     '--danger': '#ec6a6a',
@@ -61,9 +63,12 @@ const SURFACES = {
     '--line-strong': '#cbd3df',
     '--text': '#1a202b',
     '--muted': '#5b6675',
-    '--faint': '#717c8c',
-    '--ok': '#1f8f52',
-    '--warn': '#9a6a13',
+    '--faint': '#646f7d',
+    // Status text is 11–12px in the download and settings panels, so it needs
+    // the same 4.5:1 as body text on every light palette, including the warm
+    // and rose presets.
+    '--ok': '#1b7b47',
+    '--warn': '#8f6312',
     '--danger': '#c23b3b',
     '--shadow': 'rgb(15 23 42 / 14%)',
   },
@@ -94,13 +99,13 @@ const THEME_PRESETS = {
     label: 'Sand',
     hint: 'Warm paper, always light',
     mode: 'light',
-    colors: { bg: '#f3ede1', panel: '#fffaf0', text: '#2c251b', muted: '#6f6557' },
+    colors: { bg: '#f3ede1', panel: '#fffaf0', text: '#2c251b', muted: '#685f52' },
   },
   rose: {
     label: 'Rose',
     hint: 'Soft rose, always light',
     mode: 'light',
-    colors: { bg: '#f7edf2', panel: '#fff8fb', text: '#2c1f27', muted: '#7b6772' },
+    colors: { bg: '#f7edf2', panel: '#fff8fb', text: '#2c1f27', muted: '#6d5c65' },
   },
 };
 
@@ -130,6 +135,29 @@ function toHex(channels) {
       .map((channel) => Math.max(0, Math.min(255, Math.round(channel))).toString(16).padStart(2, '0'))
       .join('')
   );
+}
+
+function relativeLuminance(hex) {
+  const channels = parseHex(hex).map((value) => {
+    const channel = value / 255;
+    return channel <= 0.03928 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+  });
+  return 0.2126 * channels[0] + 0.7152 * channels[1] + 0.0722 * channels[2];
+}
+
+function contrastRatio(a, b) {
+  const first = relativeLuminance(a);
+  const second = relativeLuminance(b);
+  return (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+}
+
+/** Move `base` toward `target` until `test` accepts it, or all the way. */
+function blendUntil(base, target, test) {
+  for (let step = 0; step <= 1; step += 0.01) {
+    const candidate = mix(base, target, step);
+    if (test(candidate)) return candidate;
+  }
+  return mix(base, target, 1);
 }
 
 /** Linear blend: `t = 0` is `from`, `t = 1` is `to`. */
@@ -166,7 +194,9 @@ function buildPalette(mode, colors) {
     '--line-strong': mix(colors.bg, colors.text, dark ? 0.21 : 0.14),
     '--text': colors.text,
     '--muted': colors.muted,
-    '--faint': mix(colors.muted, colors.bg, 0.28),
+    // Faint is a dimmer muted, not an unreadable one: at 0.08 toward the
+    // surface it still clears 4.5:1 on every built-in palette.
+    '--faint': mix(colors.muted, colors.bg, 0.08),
   };
 }
 
@@ -232,12 +262,33 @@ function accentHue(accentName, custom) {
 function accentTokens(mode, accentName, custom, surfaces = null) {
   const hue = accentHue(accentName, custom);
   const surface = surfaces ?? SURFACES[mode];
+  // A light surface needs a darker accent to clear 3:1 for focus rings and
+  // icons, and a darker still accent-text to clear 4.5:1 on the tinted soft
+  // surface. A custom colour can be any hex, so the adjustment is driven by
+  // measured contrast rather than a fixed blend. Without this the raw hue is
+  // only decoration, not an indicator.
+  const bg = surface['--bg'];
+  const panel = surface['--panel'];
+  const seen = (candidate) => Math.min(contrastRatio(candidate, bg), contrastRatio(candidate, panel));
+  const base = mode === 'dark' ? hue : mix(hue, '#000000', 0.3);
+  const accent = blendUntil(base, mode === 'dark' ? '#ffffff' : '#000000', (candidate) =>
+    seen(candidate) >= 3,
+  );
+  const soft = mix(accent, panel, 0.88);
+  const textStart = mode === 'dark' ? mix(hue, '#ffffff', 0.34) : mix(hue, '#000000', 0.46);
+  const accentText = blendUntil(
+    textStart,
+    mode === 'dark' ? '#ffffff' : '#000000',
+    (candidate) =>
+      Math.min(contrastRatio(candidate, panel), contrastRatio(candidate, soft)) >= 4.5,
+  );
   return {
-    '--accent': hue,
-    '--accent-hover': mode === 'dark' ? mix(hue, '#000000', 0.16) : mix(hue, '#000000', 0.2),
-    '--accent-soft': mix(hue, surface['--panel'], 0.88),
-    '--accent-border': mix(hue, surface['--panel'], 0.58),
-    '--accent-text': mode === 'dark' ? mix(hue, '#ffffff', 0.34) : mix(hue, '#000000', 0.3),
+    '--accent': accent,
+    // Hover moves away from the surface, so it never drops below the floor.
+    '--accent-hover': mix(accent, mode === 'dark' ? '#ffffff' : '#000000', 0.12),
+    '--accent-soft': soft,
+    '--accent-border': mix(accent, panel, 0.58),
+    '--accent-text': accentText,
   };
 }
 

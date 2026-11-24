@@ -47,7 +47,8 @@
   },
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.20.3",
-    "electron-updater": "^6.8.11"
+    "electron-updater": "^6.8.11",
+    "pkijs": "^3.4.0"
   },
   "devDependencies": {
     "@types/node": "^22.20.5",

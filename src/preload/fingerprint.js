@@ -20,12 +20,16 @@
  *   - text metrics, which are how installed fonts are enumerated, by a
  *     sub-pixel, per-origin offset in `measureText`;
  *   - `navigator.userAgentData`, which otherwise reports the exact build and
- *     CPU, by a generic profile that keeps the platform the user agent names.
+ *     CPU, by a generic profile that keeps the platform the user agent names;
+ *   - the locale/timezone/display triplet (`navigator.language(s)`,
+ *     `Intl.DateTimeFormat`, `Date` local methods and `devicePixelRatio`), by a
+ *     fixed `en-US`/UTC/1 profile — the same answer on every machine.
  *
  * What it does not do: it is not Brave's farbling. The `Sec-CH-UA*` request
- * headers are still sent by the network stack, timezone and the CSS font list
- * are untouched, and a determined page can detect the perturbation itself. It
- * raises the cost of passive fingerprinting; it does not make a page unable to
+ * headers are still sent by the network stack, the CSS font list and screen
+ * geometry are untouched, `Intl` locale defaults other than dates still follow
+ * the OS, and a determined page can detect the perturbation itself. It raises
+ * the cost of passive fingerprinting; it does not make a page unable to
  * identify this browser. `SECURITY.md` records the boundary.
  */
 
@@ -121,6 +125,126 @@ function fingerprintShield(config) {
     define(Navigator.prototype, 'hardwareConcurrency', 4);
     define(Navigator.prototype, 'deviceMemory', 8);
     define(Navigator.prototype, 'webdriver', false);
+    // The interface language is a machine fact, not a preference a site needs:
+    // one fixed answer removes it from the fingerprint and matches the UTC
+    // clock the rest of this block reports.
+    define(Navigator.prototype, 'language', 'en-US');
+    define(Navigator.prototype, 'languages', Object.freeze(['en-US']));
+  }
+  // CSS pixels are unaffected; a page using this only for canvas backing-store
+  // resolution gets the same value everywhere instead of one per display.
+  define(window, 'devicePixelRatio', 1);
+
+  // Timezone is reported in several places. Normalise the value and make the
+  // formatting paths agree with it; otherwise the reported zone and the rendered
+  // date would disagree, which is itself a fingerprint.
+  try {
+    const originalGetOffset = Date.prototype.getTimezoneOffset;
+    if (typeof originalGetOffset === 'function') {
+      Date.prototype.getTimezoneOffset = function getTimezoneOffset() {
+        return 0;
+      };
+    }
+
+    const utcGetters = {
+      getFullYear: 'getUTCFullYear',
+      getMonth: 'getUTCMonth',
+      getDate: 'getUTCDate',
+      getDay: 'getUTCDay',
+      getHours: 'getUTCHours',
+      getMinutes: 'getUTCMinutes',
+      getSeconds: 'getUTCSeconds',
+      getMilliseconds: 'getUTCMilliseconds',
+    };
+    for (const [method, utcMethod] of Object.entries(utcGetters)) {
+      const original = Date.prototype[utcMethod];
+      if (typeof original !== 'function') continue;
+      try {
+        Date.prototype[method] = function utcRead(...args) {
+          return original.apply(this, args);
+        };
+      } catch {
+        /* an engine that forbids the override is left as it was */
+      }
+    }
+
+    const utcSetters = {
+      setFullYear: 'setUTCFullYear',
+      setMonth: 'setUTCMonth',
+      setDate: 'setUTCDate',
+      setHours: 'setUTCHours',
+      setMinutes: 'setUTCMinutes',
+      setSeconds: 'setUTCSeconds',
+      setMilliseconds: 'setUTCMilliseconds',
+    };
+    for (const [method, utcMethod] of Object.entries(utcSetters)) {
+      const original = Date.prototype[utcMethod];
+      if (typeof original !== 'function') continue;
+      try {
+        Date.prototype[method] = function utcWrite(...args) {
+          return original.apply(this, args);
+        };
+      } catch {
+        /* leave the native setter in place */
+      }
+    }
+
+    const legacyDate = /** @type {any} */ (Date.prototype);
+    if (typeof legacyDate.getYear === 'function') {
+      legacyDate.getYear = function getYear() {
+        return this.getUTCFullYear() - 1900;
+      };
+    }
+    if (typeof legacyDate.setYear === 'function') {
+      legacyDate.setYear = function setYear(year) {
+        return this.setUTCFullYear(Number(year) + 1900);
+      };
+    }
+
+    // `toString` and its two halves include the zone name and offset, so they
+    // read from UTC as well rather than exposing the clock that was hidden.
+    Date.prototype.toString = function toString() {
+      return this.toUTCString();
+    };
+    Date.prototype.toDateString = function toDateString() {
+      return this.toUTCString().slice(0, 16).replace(',', '');
+    };
+    Date.prototype.toTimeString = function toTimeString() {
+      return this.toUTCString().slice(17);
+    };
+
+    const OriginalDateTimeFormat = Intl.DateTimeFormat;
+    const localDateTime = (name) => {
+      const original = Date.prototype[name];
+      if (typeof original !== 'function') return;
+      Date.prototype[name] = function utcLocale(locales, options) {
+        const next = { ...(options && typeof options === 'object' ? options : {}), timeZone: 'UTC' };
+        return original.call(this, locales === undefined ? 'en-US' : locales, next);
+      };
+    };
+    for (const name of ['toLocaleString', 'toLocaleDateString', 'toLocaleTimeString']) {
+      localDateTime(name);
+    }
+
+    if (typeof OriginalDateTimeFormat === 'function') {
+      function DateTimeFormat(locales, options) {
+        const next = { ...(options && typeof options === 'object' ? options : {}) };
+        if (!next.timeZone) next.timeZone = 'UTC';
+        return new OriginalDateTimeFormat(locales === undefined ? 'en-US' : locales, next);
+      }
+      DateTimeFormat.prototype = OriginalDateTimeFormat.prototype;
+      const dateTimeFormat = /** @type {any} */ (DateTimeFormat);
+      if (typeof OriginalDateTimeFormat.supportedLocalesOf === 'function') {
+        dateTimeFormat.supportedLocalesOf = OriginalDateTimeFormat.supportedLocalesOf;
+      }
+      Object.defineProperty(Intl, 'DateTimeFormat', {
+        configurable: true,
+        writable: true,
+        value: dateTimeFormat,
+      });
+    }
+  } catch {
+    /* a page world that forbids one of these overrides keeps the native value */
   }
 
   const emptyPlugins = Object.freeze({

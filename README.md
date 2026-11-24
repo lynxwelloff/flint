@@ -61,6 +61,11 @@ installer and a macOS dmg — on the
 [releases page](https://github.com/lynxwelloff/flint/releases). Pick the one your
 system already knows how to install.
 
+**Supported platforms for 1.0** are x64 Linux (`.deb`, `.rpm`, AppImage, Arch
+PKGBUILD, Flatpak), x64 Windows (NSIS) and arm64 macOS (dmg). Arm64 Linux and
+Windows and Intel macOS are not built; that is deliberate scope for this release,
+not a missing download.
+
 **Debian, Ubuntu, Mint** — apt resolves the dependencies from the file:
 
 ```bash
@@ -500,8 +505,8 @@ so it can be read and tested in one place.
   permissions it asked for and every rewrite that was needed, and it can be
   disabled or removed without restarting. Add-ons do not run in private windows.
   **YouTube ads and sponsored segments are an add-on job, not a built-in one:**
-  uBlock Origin 1.76.4 and SponsorBlock 6.1.7 install, pass their signature
-  check and load through this path, and what they do on a page is their own
+  uBlock Origin 1.76.4 and SponsorBlock 6.1.7 install, pass the manifest and
+  Mozilla-signer checks and load through this path, and what they do on a page is their own
   behaviour. The browser ships no YouTube script, so nothing of ours runs inside
   the page and the no-content-script property is unchanged. Smoke-tested on
   2026-11-20 on a live video with Flint's own lists off: SponsorBlock moved the
@@ -731,6 +736,12 @@ reports its own paint through JavaScript.
 instead of generating an AMO policy, which is the path [`gecko/FORK.md`](gecko/FORK.md)
 describes; stock Firefox still needs a signature.
 
+The shield is **not published signed while this repository is private**, so a
+stock Firefox installs it only as a temporary add-on that disappears when the
+browser exits. Until a signed XPI and its forced-install URL are published, the
+Gecko profile has **no phishing protection** from the shield; the profile notes
+this rather than implying a protection it does not deliver.
+
 It does not change the Electron app, and it is not a substitute for the measured
 engine decision in [`rust/ENGINE.md`](rust/ENGINE.md).
 
@@ -744,10 +755,10 @@ npm run test:rust # Rust core agrees with the shipping JavaScript on 426 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
 npm run check:bench -- bench.json # compare saved runs with the CI budget
 npm run bench:gecko # Gecko cold-start/page profile benchmark (needs Firefox)
-npm test          # 431 unit tests: policy, client hints, user agent, keybindings, settings, themes, start-page choices, news feed parsing, weather, error-log redaction, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts and remapping, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
+npm test          # 439 unit tests: policy, client hints, user agent, keybindings, settings, themes and their contrast, start-page choices, news feed parsing, weather, error-log redaction, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts and remapping, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 505 checks against the real browser (needs a display; Xvfb on Linux)
+npm run test:e2e  # 515 checks against the real browser (needs a display; Xvfb on Linux)
 npm run test:update # updater fetches a local HTTPS feed, downloads, refuses a bad sha512
 npm run test:addons # live YouTube add-on smoke (needs the network and a display; not in CI)
 ```
@@ -1119,21 +1130,27 @@ and the weekly lists remain the whole check.
 - Icons are cached per host, so two sites on one host (shared hosting, `localhost`
   ports) can show the same icon.
 - Add-on packages are only downloaded from `addons.mozilla.org` itself (not any
-  `*.mozilla.org` host). A package with a signed manifest has every file checked
-  against its digest before it is unpacked, and a mismatch is refused; the
-  signer itself is **not** authenticated, because the PKCS#7 chain is not
-  validated. An unsigned `.xpi` is installed with a warning — treat one from
-  anywhere else like an executable.
+  `*.mozilla.org` host). A signed package is checked three ways before it is
+  unpacked: `mozilla.sf` must record the digest of the manifest read, every file
+  the manifest names must still hash to its recorded digest, and the CMS
+  signature must verify to Mozilla's add-on-signing root. A digest mismatch and
+  an untrusted signer are refused with different messages. An unsigned `.xpi` is
+  still installed with a warning — treat one from anywhere else like an
+executable — because choosing a local file is your decision, not a silent
+  upgrade.
 - **Fingerprint protection is API-level, not engine-level.** It perturbs canvas
   reads, offline audio renders and measured text, hides hardware and WebGL
   details, replaces `navigator.userAgentData` with a version-less profile,
-  rewrites the `Sec-CH-UA*` request headers to that same profile, and reduces the
+  rewrites the `Sec-CH-UA*` request headers to that same profile, reduces the
   `User-Agent` to the engine major and the platform — no `Electron/<version>`, no
-  exact build. What it does not reach is still wide: the platform and CPU wording
-  in `User-Agent`, the CSS font list and timezone, `devicePixelRatio` and screen
-  geometry are untouched, and a page that renders text to a canvas can measure
-  the shift itself. It raises the cost of passive fingerprinting; it does not
-  make the browser unlinkable. `SECURITY.md` states the boundary in full.
+  exact build — and reports one `en-US`/UTC/1 profile for
+  `navigator.language(s)`, timezone, `Date` local methods and
+  `devicePixelRatio`. What it does not reach is still wide: the platform and CPU
+  wording in `User-Agent`, the CSS font list, screen geometry, `Intl` number and
+  collation locale defaults, and codec/TLS fingerprints are untouched, and a page
+  that renders text to a canvas can measure the shift itself. It raises the cost
+  of passive fingerprinting; it does not make the browser unlinkable.
+  `SECURITY.md` states the boundary in full.
 - **URL reputation is local by default; Safe Browsing is opt-in.** The weekly
   URLhaus list matches host and path with no network request. Set
   `FLINT_SAFE_BROWSING_KEY` to a Google Safe Browsing API key to download its
@@ -1184,9 +1201,10 @@ and the weekly lists remain the whole check.
 - Sleeping is incremental: one sweep a minute, at most four tabs each, so twenty
   idle tabs take about five minutes to all go — and a tab must have been in the
   background for a minute before it can be released even when memory is tight.
-- Unsigned builds unless the signing secrets above are configured. The macOS
-dmg is pinned to arm64 and built on the arm64 `macos-latest` runner, so an
-Intel Mac has nothing to install; the Linux and Windows builds are x64.
+- Unsigned builds unless the signing secrets above are configured. The supported
+set is x64 Linux, x64 Windows and arm64 macOS; the macOS dmg is built on the
+arm64 `macos-latest` runner, so an Intel Mac has nothing to install, and arm64
+Linux/Windows are not built.
 - The one-command installer is Linux only, and it installs what a release
   publishes: a release from before `SHA256SUMS` was attached has to be
   downloaded by hand, or installed with `--no-verify`. The AppImage it places in
@@ -1235,4 +1253,5 @@ Intel Mac has nothing to install; the Linux and Windows builds are x64.
   backlog for finishing 1.0, with what each task has to prove.
 - [LICENSE](LICENSE) — MIT.
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — the licences of the engine,
-  the runtime dependencies and the filter lists.
+  the runtime dependencies (including the PKI/ASN.1 verifier) and the filter
+  lists.

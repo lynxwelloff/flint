@@ -18,6 +18,12 @@ contains and where each licence and source live.
 | --- | --- | --- |
 | `@ghostery/adblocker` and `@ghostery/adblocker-electron` | Mozilla Public License 2.0 | <https://github.com/ghostery/adblocker> |
 | `electron-updater` | MIT | <https://github.com/electron-userland/electron-builder> |
+| `pkijs` | BSD-3-Clause | <https://github.com/PeculiarVentures/PKI.js> |
+| `asn1js` | BSD-3-Clause | <https://github.com/PeculiarVentures/ASN1.js> |
+| `bytestreamjs` | BSD-3-Clause | <https://github.com/PeculiarVentures/Bytestream.js> |
+| `pvtsutils`, `pvutils` | MIT | <https://github.com/PeculiarVentures/pvtsutils>, <https://github.com/PeculiarVentures/pvutils> |
+| `@noble/hashes` | MIT | <https://github.com/paulmillr/noble-hashes> |
+| `tslib` | 0BSD | <https://github.com/Microsoft/tslib> |
 
 The two MPL-2.0 packages are used unmodified. Their source is available at the
 address above, which is what MPL-2.0 asks for when the files are distributed

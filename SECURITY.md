@@ -51,7 +51,9 @@ Anything that breaks a claim the browser makes, particularly:
   checks being bypassed),
 - a private window leaving traces in history, closed tabs, downloads or the saved
   session,
-- code execution or path traversal through an installed add-on package.
+- code execution or path traversal through an installed add-on package. A
+  package whose signer does not chain to Mozilla's add-on root is refused before
+  it is unpacked; an unsigned file is the user's explicit choice.
 
 ## Fingerprint protection
 
@@ -74,6 +76,15 @@ Covered:
 - `navigator.userAgentData`, including `getHighEntropyValues`, replaced by a
   generic profile that keeps the platform the user agent already names and
   drops the build version, architecture and OS version;
+- the locale/timezone/display triplet: `navigator.language` and
+  `navigator.languages` report `en-US`; `Intl.DateTimeFormat` defaults to
+  `en-US`/UTC; `Date.prototype.getTimezoneOffset` returns 0 and the local
+  getters, setters and string forms read and write UTC; `devicePixelRatio` is
+  1. These are one fixed answer on every machine, not a per-origin value, so
+  they cannot be used to tell two Flint users apart. Site content is shown in
+  UTC rather than the system zone, and pages that format dates in `Intl`
+  `NumberFormat` or `Collator` still see the OS locale — and the CSS font list,
+  screen geometry, codec support and TLS/HTTP2 fingerprints are untouched;
 - the matching `Sec-CH-UA*` request headers, which Chromium attaches before any
   page script runs and the shield therefore cannot reach: the main process
   rewrites them on the way out (`src/main/client-hints.js`) to the same generic
@@ -92,8 +103,8 @@ Not covered — a page using all of these can still recognise this browser:
 - the platform and CPU wording inside `User-Agent` (`Windows NT 10.0; Win64;
   x64`, `X11; Linux x86_64`), which is left as Chromium sends it; the exact build
   and `Electron/<version>` are removed, matching the hint headers;
-- the CSS font list, timezone, screen geometry, `navigator.language`,
-  `devicePixelRatio`, codec support and TLS/HTTP2 fingerprints;
+- the CSS font list, screen geometry, codec support, `Intl.NumberFormat`/
+  `Intl.Collator` locale defaults and TLS/HTTP2 fingerprints;
 - live audio output, which page script cannot read back, and so needs no
   perturbation;
 - detection of the perturbation itself: a page that renders text or a gradient
@@ -109,9 +120,12 @@ anti-fingerprinting feature and does not make the browser unlinkable.
 
 - Vulnerabilities in Chromium or Electron itself — report those upstream (or to
   Electron's security process) and tell us the version so we can bump.
-- Add-ons you installed from a file: signature verification is deliberately not
-  attempted, and an `.xpi` you chose is treated like a program you ran. An add-on
-  misbehaving inside its own permissions is what you agreed to.
+- Add-ons you installed from a file: an unsigned `.xpi` is installed with a
+  warning and treated like a program you ran. A package that carries a
+  signature is authenticated: its manifest digest is checked, its files are
+  checked, and its CMS chain must reach Mozilla's add-on-signing root; an
+  untrusted signer is refused. An add-on misbehaving inside its own permissions
+  is still what you agreed to.
 - Unsigned builds warning at install time; that is documented, not a flaw.
 - Missing hardening that the README does not claim (no profiles, no sync, no
   password manager, no per-site process isolation beyond Chromium's).

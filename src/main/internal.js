@@ -1907,9 +1907,9 @@ function addonsPage({ addons, params, accent, blocking = true }) {
       They run on Chromium, which implements a smaller extension API than Firefox: add-ons built on
       content scripts, storage and messaging work, Firefox-only APIs do not. Anything removed to
       make a package load is listed above.<br>
-      A signed package's files are checked against its manifest before install; an unsigned one
-      is labelled above. An add-on can read and change the pages you visit. Install only what you
-      trust.
+      A signed package's manifest, file digests and Mozilla signer are checked before install; a
+      package whose signer is not trusted is refused. An unsigned one is labelled above. An add-on
+      can read and change the pages you visit. Install only what you trust.
     </p>`;
 
   return layout({ title: `${brand.name} — Add-ons`, body, section: 'addons', accent });

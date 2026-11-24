@@ -18,16 +18,17 @@
  * Trust: an installed add-on is code running inside the browser with extension
  * privileges. Nothing here sandboxes it beyond what Chromium does for extensions,
  * and the install path never hides what was dropped or refusals that happened.
- * A package carrying a signed manifest is checked against its file digests
- * before it is unpacked; an unsigned package is installed but labelled, because
- * a file the user chose is still their decision, not a silent upgrade.
+ * A package carrying a signed manifest is checked against its file digests and
+ * its CMS signer is verified to Mozilla's add-on root before it is unpacked. An
+ * unsigned package is installed but labelled, because a file the user chose is
+ * still their decision, not a silent upgrade.
  */
 
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
 
-const { verifyAddonIntegrity } = require('./addon-signature');
+const { verifyAddonIntegrity, verifyAddonSignature } = require('./addon-signature');
 const { readEntries } = require('./zip');
 
 const MAX_ARCHIVE_BYTES = 32 * 1024 * 1024;
@@ -450,6 +451,15 @@ class AddonManager {
     const integrity = verifyAddonIntegrity(entries);
     if (integrity.signed && !integrity.verified) {
       throw new Error(`the package does not match its signed manifest (${integrity.problems[0]})`);
+    }
+    // A digest match only says the archive matches the manifest it carries. The
+    // signature over that manifest is what says Mozilla signed it, so an
+    // untrusted signer is refused before anything is written to the profile.
+    if (integrity.signed) {
+      const signature = await verifyAddonSignature(entries);
+      if (!signature.trusted) {
+        throw new Error(`the package's signer is not trusted (${signature.reason})`);
+      }
     }
 
     const manifestRaw = entries.get('manifest.json');
