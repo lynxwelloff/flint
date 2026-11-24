@@ -761,7 +761,7 @@ test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
 npm run test:e2e  # 515 checks against the real browser (needs a display; Xvfb on Linux)
 npm run test:update # updater fetches a local HTTPS feed, downloads, refuses a bad sha512
 npm run test:addons # live YouTube add-on smoke (needs the network and a display; not in CI)
-npm run check:feeds # every remote source the browser fetches still answers with usable data (needs the network; not in CI)
+npm run check:feeds # every remote source the browser fetches still answers with usable data (needs the network; runs weekly in its own workflow)
 ```
 
 `npm run bench:network` is a network-dependent public-page profile, not part of
@@ -772,12 +772,17 @@ news feeds and the weather endpoint — for the status, size and shape the parse
 expects, so a retired or moved feed fails a check instead of quietly going stale.
 The frozen URLhaus list is deliberately not among them: it is known dead and
 documented as frozen, and a check that always fails teaches people to ignore it.
+It runs on a schedule rather than in the push gate —
+[`.github/workflows/feeds.yml`](.github/workflows/feeds.yml), every Monday —
+because a provider's outage says nothing about the commit being tested. A red
+run there names the source that moved and the reason it gave; if the source is
+gone for good, the README is what changes.
 `npm run test:addons` is the other network-dependent check: it installs uBlock
 Origin and SponsorBlock into a throwaway profile, loads a live video and reports
 what the clock and the ad markers did. It repeats the dated result above rather
 than asserting one, and it is not part of CI for the same reason.
 
-Everything here except the three network-dependent checks and `bench:gecko` runs
+Everything here that is about this repository's own correctness runs
 in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on
 every push to `main` and every pull request — as ten jobs: the parse, lint, typecheck,
 version check and unit suite together; the Rust policy crate against the
@@ -800,7 +805,9 @@ skipped on the other two runners, which still counts them in the total; the
 package check builds `--dir` on each of those runners, so the Windows unpacked
 tree and the macOS `.app` are produced on the platform that runs them.
 The release workflow calls that same file, so a tag is gated on exactly what a
-pull request is.
+pull request is. `check:feeds` is the one check in CI outside that gate: its own
+workflow runs it weekly, so a dead source is a named failure on a Monday instead
+of a line in a log nobody reads.
 
 The unit suite covers URL resolution, permission decisions, the installer script
 (its syntax under a POSIX shell, the options it documents, the asset each package
