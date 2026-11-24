@@ -755,24 +755,30 @@ npm run test:rust # Rust core agrees with the shipping JavaScript on 426 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
 npm run check:bench -- bench.json # compare saved runs with the CI budget
 npm run bench:gecko # Gecko cold-start/page profile benchmark (needs Firefox)
-npm test          # 439 unit tests: policy, client hints, user agent, keybindings, settings, themes and their contrast, start-page choices, news feed parsing, weather, error-log redaction, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts and remapping, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
+npm test          # 444 unit tests: policy, client hints, user agent, keybindings, settings, themes and their contrast, start-page choices, news feed parsing, weather, error-log redaction, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts and remapping, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, remote feed health, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
 npm run test:e2e  # 515 checks against the real browser (needs a display; Xvfb on Linux)
 npm run test:update # updater fetches a local HTTPS feed, downloads, refuses a bad sha512
 npm run test:addons # live YouTube add-on smoke (needs the network and a display; not in CI)
+npm run check:feeds # every remote source the browser fetches still answers with usable data (needs the network; not in CI)
 ```
 
 `npm run bench:network` is a network-dependent public-page profile, not part of
 CI. It clears caches between samples and rotates each setting, so it is useful
 for checking a network change without mistaking the first load for a trend.
+`npm run check:feeds` asks each remote source — the phishing hosts list, the four
+news feeds and the weather endpoint — for the status, size and shape the parser
+expects, so a retired or moved feed fails a check instead of quietly going stale.
+The frozen URLhaus list is deliberately not among them: it is known dead and
+documented as frozen, and a check that always fails teaches people to ignore it.
 `npm run test:addons` is the other network-dependent check: it installs uBlock
 Origin and SponsorBlock into a throwaway profile, loads a live video and reports
 what the clock and the ad markers did. It repeats the dated result above rather
 than asserting one, and it is not part of CI for the same reason.
 
-Everything here except the two network-dependent checks and `bench:gecko` runs in
-CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on
+Everything here except the three network-dependent checks and `bench:gecko` runs
+in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on
 every push to `main` and every pull request — as ten jobs: the parse, lint, typecheck,
 version check and unit suite together; the Rust policy crate against the
 JavaScript it mirrors; the Gecko profile, extension and a phishing-shield run

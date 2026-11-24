@@ -40,6 +40,7 @@
     "bench": "xvfb-run -a electron test/bench.cjs",
     "bench:network": "xvfb-run -a electron test/bench-network.cjs",
     "bench:gecko": "node scripts/bench-gecko.cjs",
+    "check:feeds": "node scripts/check-feeds.cjs",
     "dist": "electron-builder --linux",
     "dist:dir": "electron-builder --dir",
     "repo": "node scripts/build-repo.cjs",
