@@ -1256,8 +1256,8 @@ Linux/Windows are not built.
 - [CONTRIBUTING.md](CONTRIBUTING.md) — how to build, test and send a change.
 - [RELEASING.md](RELEASING.md) — the release checklist.
 - [TEAM_PLAN.md](TEAM_PLAN.md) — the append-only record of finished work.
-- [PROJECT_COMPLETION_PLAN.md](PROJECT_COMPLETION_PLAN.md) — the prioritized
-  backlog for finishing 1.0, with what each task has to prove.
+- [PROJECT_COMPLETION_PLAN.md](PROJECT_COMPLETION_PLAN.md) — only the goals
+  still open for 1.0, with what each has to prove.
 - [LICENSE](LICENSE) — MIT.
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — the licences of the engine,
   the runtime dependencies (including the PKI/ASN.1 verifier) and the filter
