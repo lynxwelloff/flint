@@ -1,6 +1,17 @@
+# Repository-local secrets and signing material. Test certificates are generated
+# at run time and the only tracked .pem files are Mozilla's public add-on roots,
+# so nothing matched here is needed to build or test Flint.
+.env
+.env.*
+!.env.example
+*.p12
+*.pfx
+*.key
+
 node_modules/
 dist/
 out/
+bench.json
 rust/target/
 rust/spikes/*/target/
 repo/
