@@ -80,7 +80,7 @@ modules:
       # Move the commit forward when preparing a new Flathub release.
       - type: git
         url: https://github.com/lynxwelloff/flint.git
-        commit: 0bd5e09a62754385b4e8f21a9bae2380f1ce9773
+        commit: fe257d7560fc9f7d657dead4483e52e0a1b6c3ef
         dest: flint
 
       - node-sources.json

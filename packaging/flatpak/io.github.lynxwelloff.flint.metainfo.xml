@@ -43,25 +43,25 @@
 
   <screenshots>
     <screenshot type="default">
-      <image>https://raw.githubusercontent.com/lynxwelloff/flint/10655260b03df48a6506a52479e637551f9b81d6/assets/screenshots/browsing.png</image>
+      <image>https://raw.githubusercontent.com/lynxwelloff/flint/fe257d7560fc9f7d657dead4483e52e0a1b6c3ef/assets/screenshots/browsing.png</image>
       <caption>Browsing with the shield panel open</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/lynxwelloff/flint/10655260b03df48a6506a52479e637551f9b81d6/assets/screenshots/newtab.png</image>
+      <image>https://raw.githubusercontent.com/lynxwelloff/flint/fe257d7560fc9f7d657dead4483e52e0a1b6c3ef/assets/screenshots/newtab.png</image>
       <caption>The new tab page</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/lynxwelloff/flint/10655260b03df48a6506a52479e637551f9b81d6/assets/screenshots/settings.png</image>
+      <image>https://raw.githubusercontent.com/lynxwelloff/flint/fe257d7560fc9f7d657dead4483e52e0a1b6c3ef/assets/screenshots/settings.png</image>
       <caption>Settings for theme, search, and DNS</caption>
     </screenshot>
     <screenshot>
-      <image>https://raw.githubusercontent.com/lynxwelloff/flint/10655260b03df48a6506a52479e637551f9b81d6/assets/screenshots/bookmarks.png</image>
+      <image>https://raw.githubusercontent.com/lynxwelloff/flint/fe257d7560fc9f7d657dead4483e52e0a1b6c3ef/assets/screenshots/bookmarks.png</image>
       <caption>Bookmarks grouped into folders</caption>
     </screenshot>
   </screenshots>
 
   <releases>
-    <release version="1.0.0" date="2026-11-03">
+    <release version="1.0.0" date="2026-12-15">
       <description>
         <p>First release.</p>
       </description>
