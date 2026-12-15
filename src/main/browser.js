@@ -978,6 +978,11 @@ async function createBrowserWindow({
   let menuView = null;
   /** Which surface the menu view is currently showing: the menu or the palette. */
   let menuMode = 'menu';
+  /** The query the menu view was last loaded with, so an unchanged menu can be shown without reloading. */
+  let menuQuery = null;
+  /** The in-flight menu load, so an early open can wait for it instead of starting another. */
+  let menuLoading = null;
+  let menuLoadToken = 0;
 
   const send = (channel, payload) => {
     if (!chrome.isDestroyed()) chrome.send(channel, payload);
@@ -1583,6 +1588,9 @@ async function createBrowserWindow({
 
   const ensureMenuView = () => {
     if (menuView && !menuView.webContents.isDestroyed()) return menuView;
+    // A fresh view has no loaded menu yet.
+    menuQuery = null;
+    menuLoading = null;
     menuView = new WebContentsView({
       webPreferences: secureWebPreferences({
         preload: MENU_PRELOAD,
@@ -1626,6 +1634,53 @@ async function createBrowserWindow({
     return menuView;
   };
 
+  /** The query values the menu view needs for one mode. */
+  const menuQueryFor = (mode) => {
+    const settings = getStore().settings();
+    // The menu shows the binding that is actually live, including a remap.
+    const shortcutLabels = Object.fromEntries(
+      [...resolveShortcuts(settings.shortcuts).specs].map(([id, spec]) => [
+        id,
+        shortcutParts(spec),
+      ]),
+    );
+    const resolved = resolveTheme(
+      settings.theme,
+      settings.customThemes,
+      nativeTheme.shouldUseDarkColors,
+    );
+    return {
+      zoom: String(Math.round(Number(tabs.active?.zoom ?? 1) * 100)),
+      accent: accentHue(settings.accent, settings.accentCustom),
+      surfaceTokens: JSON.stringify(resolved.surfaces),
+      accentTokens: JSON.stringify(
+        accentTokens(resolved.mode, settings.accent, settings.accentCustom, resolved.surfaces),
+      ),
+      font: fontStack(settings.fontFamily),
+      shortcuts: JSON.stringify(shortcutLabels),
+      palette: mode === 'palette' ? '1' : '0',
+    };
+  };
+
+  const loadMenuView = (view, query) => {
+    const token = ++menuLoadToken;
+    menuQuery = query;
+    menuLoading = view.webContents
+      .loadFile(MENU_HTML, { query })
+      .then(() => {
+        if (token !== menuLoadToken) return;
+        menuLoading = null;
+        if (menuOpen && !view.webContents.isDestroyed()) view.webContents.focus();
+      })
+      .catch(() => {
+        if (token !== menuLoadToken) return;
+        menuLoading = null;
+        menuQuery = null;
+        hideMenu();
+      });
+    return menuLoading;
+  };
+
   /**
    * Open the menu view in one of its two modes, or close it when that mode is
    * already showing. The button, Alt+E and the palette chord each toggle the
@@ -1649,37 +1704,20 @@ async function createBrowserWindow({
     win.contentView.addChildView(view);
     view.setVisible(true);
     layout();
-    const settings = getStore().settings();
-    // The menu shows the binding that is actually live, including a remap.
-    const shortcutLabels = Object.fromEntries(
-      [...resolveShortcuts(settings.shortcuts).specs].map(([id, spec]) => [
-        id,
-        shortcutParts(spec),
-      ]),
-    );
-    const resolved = resolveTheme(
-      settings.theme,
-      settings.customThemes,
-      nativeTheme.shouldUseDarkColors,
-    );
-    view.webContents
-      .loadFile(MENU_HTML, {
-        query: {
-          zoom: String(Math.round(Number(tabs.active?.zoom ?? 1) * 100)),
-          accent: accentHue(settings.accent, settings.accentCustom),
-          surfaceTokens: JSON.stringify(resolved.surfaces),
-          accentTokens: JSON.stringify(
-            accentTokens(resolved.mode, settings.accent, settings.accentCustom, resolved.surfaces),
-          ),
-          font: fontStack(settings.fontFamily),
-          shortcuts: JSON.stringify(shortcutLabels),
-          palette: mode === 'palette' ? '1' : '0',
-        },
-      })
-      .then(() => {
-        if (menuOpen && !view.webContents.isDestroyed()) view.webContents.focus();
-      })
-      .catch(() => hideMenu());
+    const query = menuQueryFor(mode);
+    const sameQuery = menuQuery !== null && JSON.stringify(query) === JSON.stringify(menuQuery);
+    if (!sameQuery) {
+      loadMenuView(view, query);
+    } else if (menuLoading) {
+      // The warm load is still finishing; focus it once it lands.
+      menuLoading.then(() => {
+        if (menuOpen && menuMode === mode && !view.webContents.isDestroyed()) {
+          view.webContents.focus();
+        }
+      });
+    } else if (!view.webContents.isDestroyed()) {
+      view.webContents.focus();
+    }
   };
 
   const showBrowserMenu = () => openMenu('menu');
@@ -1715,6 +1753,18 @@ async function createBrowserWindow({
       'duplicate-tab': () => {
         if (!details.url) return;
         tabs.add(details.url, { index: details.index + 1 });
+      },
+      'open-tab-window': async () => {
+        const snapshot = await tabs.snapshotForDetach(id);
+        if (!snapshot) return;
+        const wasOnly = tabs.tabs.length === 1;
+        try {
+          await openWindow({ isPrivate, restore: false, initialTabs: [snapshot] });
+        } catch {
+          return;
+        }
+        tabs.removeDetached(id);
+        if (wasOnly && !win.isDestroyed()) win.close();
       },
       'move-tab-left': () => tabs.move(id, -1),
       'move-tab-right': () => tabs.move(id, 1),
@@ -2617,6 +2667,15 @@ async function createBrowserWindow({
   // Maximized is a state the window has to be asked for; the rectangle alone
   // would only make it look like a maximized window without being one.
   if (remembered?.maximized) win.maximize();
+  // Warm the hidden menu after the window has painted. Most opens show the
+  // same theme, shortcuts and zoom, so they only have to show an already
+  // loaded view instead of paying for a reload first.
+  const warmTimer = setTimeout(() => {
+    if (win.isDestroyed() || menuQuery !== null) return;
+    const view = ensureMenuView();
+    loadMenuView(view, menuQueryFor('menu'));
+  }, 900);
+  warmTimer.unref?.();
 
   return {
     window: win,

@@ -143,6 +143,7 @@ function tabMenuItems({
   const blockEnd = pinned ? Math.max(0, pinnedCount - 1) : count - 1;
   return [
     { id: 'duplicate-tab', label: 'Duplicate tab', enabled: Boolean(canDuplicate) },
+    { id: 'open-tab-window', label: 'Open in new window', enabled: Boolean(canDuplicate) },
     { id: 'move-tab-left', label: 'Move tab left', enabled: index > blockStart },
     { id: 'move-tab-right', label: 'Move tab right', enabled: index < blockEnd },
     { id: 'pin-tab', label: pinned ? 'Unpin tab' : 'Pin tab' },

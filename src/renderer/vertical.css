@@ -263,3 +263,14 @@ svg {
   margin-left: auto;
   flex: 0 0 auto;
 }
+
+/* Reduced motion: the rail's entrance and hover transitions are decoration. */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

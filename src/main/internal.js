@@ -231,7 +231,8 @@ const STYLE = `
   ::-webkit-scrollbar-thumb:hover { background: var(--faint); }
   ::-webkit-scrollbar-track { background: transparent; }
 
-  a:focus-visible, button:focus-visible, input:focus-visible {
+  a:focus-visible, button:focus-visible, input:focus-visible,
+  select:focus-visible, textarea:focus-visible, summary:focus-visible {
     outline: 2px solid var(--accent); outline-offset: 2px;
   }
 

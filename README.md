@@ -344,7 +344,8 @@ so it can be read and tested in one place.
   browser and settings — so none of it depends on knowing a keystroke. It floats
   over the page instead of pushing it down, and dismisses on `Esc` or the next
   click outside it. The keyboard shortcuts are still there, and the menu shows
-  them.
+  them. The menu is loaded in the background after the window opens, so opening
+  it with nothing changed only has to show it.
 - **A command palette** (`Ctrl+Shift+Y`) that lists every command the menu
   offers with the shortcut that is live, filters as you type and runs the chosen
   one. It is the menu's own verb list behind a search field, not a second set of
@@ -366,7 +367,8 @@ so it can be read and tested in one place.
   cross-window adoption (drop it on another window's strip to move it there),
   keyboard reordering (`Ctrl+Shift+PageUp`/`PageDown`), a searchable list of the
   open tabs (`Ctrl+Shift+E`) and a right-click menu for pinning a tab,
-  duplicating it, moving it, muting it, closing it or closing every other tab.
+  duplicating it, opening it in a new window, moving it, muting it, closing it or
+  closing every other tab.
 - **Pinned tabs**: pinning from that menu (`Ctrl+Alt+P` on the tab in front)
   puts a tab at the front of the strip and drops its title and close button, so
   it is an icon and cannot squeeze the tabs you are reading; the menu or `Ctrl+W`
