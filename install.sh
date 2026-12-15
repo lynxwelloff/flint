@@ -158,9 +158,11 @@ esac
 # ---------- which release ----------
 
 if [ -z "$VERSION" ]; then
-  tag=$(fetch "https://api.github.com/repos/$REPO/releases/latest" - |
+  tag=$(fetch "https://api.github.com/repos/$REPO/releases/latest" - 2>/dev/null |
     sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
-  [ -n "$tag" ] || die "could not read the latest release of $REPO; pass --version"
+  if [ -z "$tag" ]; then
+    die "no published release found for $REPO. The first release may not be published yet; pass --version or install from source (see README)"
+  fi
   VERSION="${tag#v}"
 fi
 

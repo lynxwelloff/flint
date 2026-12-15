@@ -738,12 +738,10 @@ executable — because choosing a local file is your decision, not a silent
 - **Malware-site reputation is local by default; Safe Browsing is opt-in.**
   Known-bad hosts come from the phishing list. The path-level URLhaus list that
   used to add malware URLs by host **and** path is frozen: abuse.ch retired
-  every keyless URLhaus download on 2026-10-21 and the endpoint the browser
-  asks for (`urlhaus.abuse.ch/downloads/text_recent/`) now answers 410, so a
-  fresh profile downloads nothing and matches nothing there, while an existing
-  profile keeps matching the list it last cached. No shared access key is
-  shipped, and the fetch stays in place so a keyless feed can be used again if
-  one returns. Set
+  every keyless URLhaus download on 2026-10-21 and the endpoint answered 410, so
+  the browser no longer fetches it at all. A fresh profile matches nothing
+  there, while an existing profile keeps matching the list it last cached. No
+  shared access key is shipped. Set
   `FLINT_SAFE_BROWSING_KEY` to a Google Safe Browsing API key to download its
   hash-prefix lists and keep a local filter: a navigation that misses the filter
   is decided without contacting Google, and only a possible match sends its
