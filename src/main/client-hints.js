@@ -14,8 +14,8 @@
  * shield presents: the engine's real major version (sites need it to choose a
  * bundle, and the user agent string already names it), the platform the user
  * agent already names, and nothing about the CPU, the OS version or the full
- * build. The rewrite is a pure function so the decision is tested without a
- * browser; `test/e2e.cjs` then proves the headers on the wire.
+ * build. The rewrite is a pure function so the decision can be checked without
+ * a browser.
  */
 
 /** Headers that name the build, the CPU or the OS version: removed entirely. */

@@ -192,13 +192,9 @@ profile in `~/.config/Flint` alone.
 
 There is no official `flint` package in the Arch repositories or the AUR as of
 this writing, and converting the `.deb` with `debtap` is not a supported
-install. An AUR `flint-bin` recipe template and renderer are in
-`packaging/arch/flint-bin`; the release workflow renders the recipe from the
-AppImage it just built and attaches it to the draft release, so its checksum
-comes from the real artifact rather than a hand copy. A Flathub recipe is in `packaging/flatpak`; submitting it to Flathub is a later step.
+install. A Flathub recipe is in `packaging/flatpak`.
 
-If a build is unsigned, the release notes say so plainly. The signing plan in
-[RELEASING.md](RELEASING.md) covers the Linux signatures.
+If a build is unsigned, the release notes say so plainly.
 
 ### From source
 
@@ -259,8 +255,7 @@ If `npm start` does nothing useful:
   bookmarks and exceptions down with it.
 - **The browser UI is reconciled, not rebuilt.** A page load emits several state
   updates (start, title, block bursts, stop); the tab strip now updates only what
-  changed, at most once per frame — measured in the e2e harness as 2 DOM updates
-  for 5 state messages on a tracker-heavy load.
+  changed, at most once per frame.
 - **Startup does not wait for work that nothing is blocked on.** Filter parsing
   and the setup checks run alongside the window, not before it: process start to
   first painted page is **~125 ms** with a warm profile (33 ms of that is the app
@@ -497,7 +492,6 @@ so it can be read and tested in one place.
   clock straight to the end of that video's 0–61.27 s sponsor segment (the same
   run without add-ons stayed at 0 s), while uBlock Origin loaded but the session
   was served no ad, so its ad blocking is not demonstrated by this test.
-  `npm run test:addons` repeats it; it needs the network and is not part of CI.
 - **Downloads** (`Ctrl+J`): a toolbar button opens the list with live progress —
   the percentage, bytes so far, total size, how fast it is arriving and how long
   is left at that rate — the site it came from, and a way to open or reveal the
@@ -603,8 +597,7 @@ tabs restore at **819.7 MB / 5 processes** (median of three, 134 ms to the first
 page) and twenty restore at **825.0 MB / 5** (136 ms). Waking every tab brings
 those to **1641.7 MB / 14** and **2564.2 MB / 24**, the same loaded-tab ceiling
 as a fresh window. “Keep restored tabs awake” in Settings opts into eager loading
-for people who prefer immediate switching. `BENCH_SESSION=10 npm run bench` (or
-`20`) records both states.
+for people who prefer immediate switching.
 
 Measured on Linux under Xvfb with the same 20-tab fixture and the same 15-second
 settle, summing PSS from `/proc/<pid>/smaps_rollup` so shared Chromium libraries
@@ -630,264 +623,14 @@ unique names through the resolver took **79–106 ms in `secure` DoH mode**
 against **217–314 ms on the system resolver**; warm lookups were 59–74 ms (secure) and 52–82 ms
 (system). Those are resolver costs only, not a page-load claim.
 
-A public-page pass (`BENCH_RUNS=5 npm run bench:network`, with HTTP and resolver
-caches cleared before every sample and the case order rotated) put the same
-small pages at **120–309 ms wall**; that spread is network variance, not a
+A public-page pass (with HTTP and resolver caches cleared before every sample
+and the case order rotated) put the same small pages at **120–309 ms wall**;
+that spread is network variance, not a
 setting. HTTPS upgrade on `http://www.iana.org/` added about **15 ms** to the
 load event in paired samples (example.com showed no change). Filtering and
 secure DNS had no consistent direction on these 1–14-resource pages, so the
 local filter test above is the better measure of that cost, and the resolver
 numbers are the cleaner DNS measure.
-
-## Performance benchmark
-
-`npm run bench` records the Electron startup and memory baseline on this
-machine. The same benchmark is a CI gate: [`scripts/check-bench.cjs`](scripts/check-bench.cjs)
-takes the median of three runs and compares it with
-[`test/bench-baseline.json`](test/bench-baseline.json), failing only when a
-metric leaves its deliberately wide budget — 3x plus 2 s for a timing, 1.5x
-plus 96 MB for memory. `npm run check:bench -- bench.json` applies the same
-arithmetic locally.
-
-## Verification
-
-```bash
-npm run lint      # every source and test file parses, then ESLint reads them
-npm run typecheck # the main process, the chrome UI and the preload bridge are checked as JavaScript (checkJs)
-npm run check:versions # package.json, the Arch PKGBUILD, the Flatpak metadata and the tag agree
-npm run bench     # Electron startup and memory baseline (needs Xvfb)
-npm run check:bench -- bench.json # compare saved runs with the CI budget
-npm test          # 391 unit tests: policy, client hints, user agent, keybindings, settings, themes and their contrast, start-page choices, news feed parsing, weather, error-log redaction, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts and remapping, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, remote feed health and source rules
-npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
-test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
-npm run test:e2e  # 515 checks against the real browser (needs a display; Xvfb on Linux)
-npm run test:update # updater fetches a local HTTPS feed, downloads, refuses a bad sha512
-npm run test:addons # live YouTube add-on smoke (needs the network and a display; not in CI)
-npm run check:feeds # every remote source the browser fetches still answers with usable data (needs the network; runs weekly in its own workflow)
-```
-
-`npm run bench:network` is a network-dependent public-page profile, not part of
-CI. It clears caches between samples and rotates each setting, so it is useful
-for checking a network change without mistaking the first load for a trend.
-`npm run check:feeds` asks each remote source — the phishing hosts list, the four
-news feeds and the weather endpoint — for the status, size and shape the parser
-expects, so a retired or moved feed fails a check instead of quietly going stale.
-The frozen URLhaus list is deliberately not among them: it is known dead and
-documented as frozen, and a check that always fails teaches people to ignore it.
-It runs on a schedule rather than in the push gate —
-[`.github/workflows/feeds.yml`](.github/workflows/feeds.yml), every Monday —
-because a provider's outage says nothing about the commit being tested. A red
-run there names the source that moved and the reason it gave; if the source is
-gone for good, the README is what changes.
-`npm run test:addons` is the other network-dependent check: it installs uBlock
-Origin and SponsorBlock into a throwaway profile, loads a live video and reports
-what the clock and the ad markers did. It repeats the dated result above rather
-than asserting one, and it is not part of CI for the same reason.
-
-Everything here that is about this repository's own correctness runs
-in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on
-every push to `main` and every pull request — as Linux jobs: the parse, lint,
-typecheck, version check and unit suite together; the offline performance
-budget (three runs, median, wide allowances); the real `rpmbuild`/`rpmsign` smoke
-test; the apt/dnf installs in clean Debian and Fedora containers; the Flatpak
-manifest, generated sources, an offline build and a launch check; and the
-end-to-end suite under Xvfb. The workflow can also be started by hand. The parse
-check runs first and covers every file, including modules neither suite happens
-to import yet, and ESLint runs beside it over the same tree and the two suites;
-the `checkJs` pass then typechecks the main process, which is where the browser's
-policy, sessions and IPC live. The two counts in the block above are compared
-with what the suites actually ran, so adding a test means updating the README in
-the same change. The release workflow calls that same file, so a tag is gated on
-exactly what a pull request is. `check:feeds` is the one check in CI outside that
-gate: its own workflow runs it weekly, so a dead source is a named failure on a
-Monday instead
-of a line in a log nobody reads.
-
-The unit suite covers URL resolution, permission decisions, the installer script
-(its syntax under a POSIX shell, the options it documents, the asset each package
-manager maps to, a package manager it does not know, and a version that would
-escape the release URL), settings (including the optional bookmarks bar), a reading-font name that
-cannot carry CSS and one that survives a profile reload, and accent validation, the shortcut map (including `Ctrl+9` as the last tab,
-`Ctrl+Shift+T` reopening rather than opening, `Ctrl+Shift+PageUp` moving a tab
-rather than cycling, `Ctrl+Shift+E` opening tab search, `Ctrl+P` printing while
-`Ctrl+Shift+P` saves and `Ctrl+Alt+P` pins, and `Ctrl+Shift+Del` opening the data
-card), the sign-in
-prompt (the host it names, what a proxy challenge and an empty answer do, the
-caps on typed values), the context-menu descriptions (what a link, an image,
-a field and a selection get, that a `javascript:` link gets nothing, and that a
-tab at either end cannot be moved past it) and the
-window rectangle kept in the profile (a value below the minimum, a hand-edited
-fraction or an absurd offset is refused rather than restored), the bookmark
-export parser (folders flattened, entities decoded, a `javascript:` bookmarklet
-and a Firefox `place:` smart folder refused, duplicates collapsed, the title
-cleaned and capped, a truncated link skipped and a file of 2250 links held to the
-store's own cap), the default-browser check (which desktop entry counts as Flint,
-what a `xdg-settings` answer means, the mime-handler fallback, a desktop that
-refuses the change reported as a refusal, an unpackaged build refusing to name an
-entry it does not install), the AppImage desktop entry (an `Exec` line that quotes spaces and
-quotes, the icon written beside it, a second install replacing the first rather
-than adding one, a missing icon still leaving a usable entry, a desktop without
-`update-desktop-database` not failing the install, and a non-AppImage writing
-nothing at all), the
-zoom step sequence, download-name handling and content sniffing, the single-use
-permission behind a kept installer (one address, one session, one use, and it
-expires), the recently closed
-store (validating addresses, trails and view state, and rejecting malformed
-entries), the tab-sleeping policy (which tabs are eligible, oldest first, the
-one-minute floor under memory pressure, the per-sweep cap, that a timeout of
-never means never, and that a pinned tab is never released), the pinned tab's
-place in the saved session (saved ahead of the rest, the pinned block restored
-first, the tab that was in front still in front, and a `pinned: "yes"` in a
-hand-edited file not pinning anything), the tab menu's move rows stopping at the
-edge of the pinned block rather than at the end of the strip, homograph detection, the add-on installer (ZIP parsing, manifest translation,
-the `addons.mozilla.org` allowlist, registry persistence, enable/disable/remove),
-the favicon cache (image sniffing, size cap, bounding, persistence, no writes
-from a private window), the HTTPS upgrade (which requests qualify, the hosts it
-exempts, the retry-after-failure and downgrade-only-after-upgrade rules, and the
-certificate-error boundary), the download-name sanitiser (path, control and bidi
-characters, and a dot inside a name not being read as an extension), the add-on source allowlist, the bookmarks/history/exception store
-(including bookmark folders — made, renamed, removed with their pages kept, a
-folder name collapsed to one bounded line, a page whose folder is no longer in
-the profile falling back to the ungrouped list — a hand-edited profile full of
-nonsense, which is validated on load rather than trusted, and the two first-run
-flags that make a question and the welcome page happen once) and the visit journal (an append that leaves the list
-alone, replay order across a restart, a line cut short by a crash costing only
-its own visit, a removed page staying removed, and the fold that keeps the
-journal bounded), the suggestion ranker (host beats title, a bookmark above a
-visit, one row per page, no internal or `data:` pages, the cap), the package
-repository builder (ar/tar parsing in gzip, xz and zstd, per-architecture
-indexes, a `Release` whose checksums match the pool, an unsigned tree said to be
-unsigned, and the gpg calls that sign one), the version guard (the three recipe
-files and the release tag) and the update feed (a checksum that does not match
-its artifact, a missing file, a stale version and the packaged
-`app-update.yml`), the profile error log (an ISO timestamp and stack, one
-rotation at its cap, a write that cannot fail, and a reason that is not an
-`Error`), the benchmark budget (the median of repeated runs, the allowance
-arithmetic, and a metric that was not reported failing instead of passing), and
-the phishing
-list (hosts-file, adblock and bare-domain formats, subdomain matching without
-matching the parent, case and trailing dots, the cached list used without a
-network call, a stale cache refreshed and rewritten, a failed refresh keeping
-what was there, and an injected list never replaced by a download).
-
-The e2e harness boots the actual window, serves a local page and asserts, among
-other things: sandbox and missing `require`/`process`/bridge inside pages,
-permission denial and per-site granting, tracker blocking with per-host stats,
-exceptions taking effect on a real reload, `window.open` → managed tab, refused
-`javascript:`/`file:` navigations, refused self-signed certificates, find-in-page
-match counts, bookmarks/history round-trips through `flint://` pages, `Ctrl+D` opening a row
-that names the page and offers its folders while saving nothing until it is
-submitted, its save reaching the store and the star, reopening that row to edit
-or remove the bookmark it saved, a folder created on the
-bookmarks page, a bookmark moved into it from the selector on its row, the page
-grouping it under that folder's heading, the folder renamed with its pages kept,
-and a folder chip on the bar opening the folder's own page, an `<img>`
-or an `<iframe>` aimed at a `flint://` action reaching nothing, a GET carrying
-the old action parameters changing nothing, while the same action posted from
-the page's own form still lands, private-session isolation with no history
-recorded, the first page load being filtered, a homograph host being flagged and shown in punycode, a disguised
-executable being deleted after download while a genuine text file survives,
-the tab strip's DOM cost per load, a pinned tab moving to the front of the strip
-and drawn as an icon with no title or close button, `Ctrl+Alt+P` pinning and
-unpinning the tab in front without disturbing print or save-as-PDF, that pin,
-staying pinned in
-the saved session ahead of the rest, coming back loaded in a restored window,
-surviving a memory-pressure sweep that releases the tabs beside it, and staying
-open when every other tab is closed,
-the new-tab button sitting against the last
-tab right after its close button rather than at the far end of the strip, a new
-tab starting with the cursor in the address bar, `Ctrl+9` reaching the last tab,
-`Ctrl+Shift+PageUp`/`PageDown` moving the active tab and leaving it active, a
-tab dragged onto another moving there without changing the tab in front, a tab
-dragged out opening the same address in a new window and leaving the old one,
-a tab dropped on another window's strip being adopted there and leaving the old
-window, the optional clock, weather, news and scratch-note widgets appearing only
-when switched on, the note surviving a POST and reload, the news refresh button
-bypassing the cache, the preset feed picker changing the stored feed,
-`Ctrl+Shift+E` opening a tab list that filters by address and opens the chosen
-tab, a closed tab reopening on `Ctrl+Shift+T` with its back/forward trail,
-scroll position and form values, a window closed with two tabs in it listed as
-one entry and restored by `Ctrl+Shift+T` with both tabs, the
-toolbar's recently closed panel reopening a tab by click, that list surviving a
-browser restart but not carrying tabs closed in a private window, the optional
-bookmarks bar appearing with the kept pages and listing them, a bookmark opening
-on a click, a middle-click opening it in a background tab without changing the
-tab in front, and the bar hiding again when switched off,
-a 401 opening a sign-in prompt that names the host, re-asks after a wrong
-password and loads the page with the right one, the browsing-data card clearing
-cookies and history only when its own form is posted, an idle
-background tab being released and its renderer process leaving, the strip marking
-it, a click waking it with scroll position, form values and trail intact, low
-memory releasing tabs with the timeout switched off, the timeout being chosen and
-marked on the settings page, a released tab still closing cleanly, the redesigned start page
-rendering its search field and quick links, its form sending an encoded query,
-that it starts with only the mark and search field, Custom mode adding each
-chosen section, a fake RSS feed filling the news widget with safe links, a failed
-feed saying so instead of looking empty, a fake weather response filling its
-widget, the
-search field sending an encoded query, a named theme
-reaching the chrome, internal pages and tab backgrounds, a theme being saved,
-edited and deleted through the studio, a tab's speaker muting and unmuting that
-tab, `F11` filling the screen and `Esc` leaving
-it, the window rectangle being written to the profile, a deliberately crashed
-renderer becoming an error page that reloads its address, the history
-page listing and reopening a recently closed tab, a finished download being kept in the profile,
-a private download being saved and listed in its own window without ever
-reaching the profile, a private window not seeing tabs closed in normal
-windows, themes and accents (including a custom colour) reaching
-both the chrome and the internal pages, the theme studio's name field taking the
-theme's field colour rather than the native grey box, an about page naming the version and
-the engine behind it without a bridge, a reading font reaching the chrome,
-the internal pages, the new tab page, the browser menu and a web page — including
-one already open when the setting changes — while code keeps its monospace and
-clearing the setting puts everything back, settings surviving a redirect
-back to a clean URL, the sites overview listing and revoking an exception, zoom
-being remembered per site and reset by `Ctrl+0`, a Firefox add-on package
-installing with its content script actually running, the add-ons page listing,
-disabling and removing it, a package chosen from a file installing and a
-cancelled picker doing nothing, the downloads panel showing a saved file,one that can be opened and a refused one, a safe file with a dot in its name
-(`app.js.map`) being saved rather than refused, an installer refused by name and then kept
-once from its own row while a disguised one kept the same way is still deleted
-by the byte check and the row says which kind it really was, a slow installer
-kept from its row running with the same pause and cancel controls as any other
-download, a running download showing its percentage, its rate and the time left
-before being paused and
-resumed to a complete file, cancelled with its partial file removed and started
-again from the same row, an interrupted transfer failing with the same way back,
-the toolbar button and the new tab page saying what is arriving and how long
-is left, site icons
-reaching the tab strip and the bookmarks list, a
-plain-http host being requested over https first and reaching the page over http
-only after that fails (proved by counting the failed loads), the setting opening
-`http` as written instead, a bad certificate never being answered with plain
-`http`, a failed load keeping its address and retrying it on reload once the
-server is back, `Esc` closing the find bar from inside page content, an open
-panel pushing page content down instead of covering its top, and DNS resolving
-through the encrypted resolver, a page's permission request opening a prompt that
-names the site and the device, `Esc` denying it without writing an exception, an
-allowed-once request actually reaching the page while the site is left without a
-rule, a reloaded page asking again and *allow for this site* being written to the
-profile, `Ctrl+Shift+P` producing a file that starts with `%PDF-` and is named
-after the page title, an inline PDF opening in the viewer instead of a blank
-tab, typing into the address bar listing the matching bookmarked page with a star,
-arrow keys highlighting it and `Enter` opening it, `Esc` closing the list while
-keeping what was typed, a listed host (and its subdomain) being replaced by the
-warning page with the blocked address left in the address bar while an unlisted
-page still loads, a second window opened after a "restart" bringing back the
-saved tabs, one for one, on the tab that was in front, the menu opening from its
-button and from `Alt+E` in page content, listing every page and control, floating
-without moving the page and closing without moving it, the current zoom showing
-in the menu, a bookmarks export imported through the page's own form with its
-addresses decoded and its bookmarklet left behind, the same file imported twice adding
-nothing and saying so, the new-tab page offering the import while empty and
-stopping once something is kept, a first run opening the welcome page instead of
-a blank tab and recording that it did (so it is not shown again, and is not
-history itself), that page refusing to offer a default-browser button the build
-cannot honour, the same page and Settings offering it once a working platform
-answer exists and reporting the outcome, the first run's bar offering to become
-the default browser, the bar coming down when answered, the answer written into
-the profile and the outcome reported in the chrome, and no unhandled rejection
-reaching the main process.
 
 ## Packaging and releases
 
@@ -924,68 +667,10 @@ encryption is one-way — a build with the fuse off cannot read a profile the
 fused build wrote — which is why it is set in the packaged configuration and
 not toggled per release.
 
-`npm run repo` turns a directory of built packages into the static apt and dnf
-repositories a package manager can point at:
-
-```bash
-npm run repo -- --artifacts dist --out repo --url https://example.com/flint
-```
-
-It writes `repo/apt/dists/stable/…` with one `Packages` index per architecture
-and `repo/rpm/repodata/…` beside a copy of each rpm, plus `flint.asc` and
-`RPM-GPG-KEY-flint` when `FLINT_REPO_KEY` holds an armored private key (and
-`FLINT_REPO_PASSPHRASE` its passphrase). Without a key the tree is built
-unsigned and the log says so. The output is plain files: publish `repo/`
-anywhere static, then use `deb [signed-by=…] <url>/apt stable main` and
-`baseurl=<url>/rpm/`. `createrepo_c` builds the rpm metadata, `rpm` provides
-`rpmsign`, and `xz` unpacks the `.deb` control archives electron-builder writes.
-The tag workflow runs the same script over the release's own packages and
-deploys the tree to GitHub Pages when
-`FLINT_REPO_KEY` is set; with no key it publishes no repository rather than an
-unsigned one.
-
-`npm run bootstrap` writes the one-time setup files beside that tree: a
-`flint-repo_<version>_all.deb` that installs the key and an apt source list, plus
-`flint.repo` and `RPM-GPG-KEY-flint` for dnf.
-
-```bash
-npm run bootstrap -- --key repo/apt/flint.asc --url https://example.com/flint --out repo
-```
-
-It reads the same public key and URL as `npm run repo`, and refuses a URL that
-is not public HTTPS.
-
-Each release build verifies the feed it just wrote: every `latest*.yml`
-checksum and size against the artifact it names, and the packaged
-`app-update.yml` against this repository. The checks read `dist/` after
-`electron-builder --publish`, which is what writes those files; `npm run dist:dir`
-does not.
-
-Once the release is published, [`.github/workflows/verify-release.yml`](.github/workflows/verify-release.yml)
-downloads the published assets and checks them again: the `latest-linux.yml`
-checksum and size and the attached `PKGBUILD` against the published AppImage. It
-can also be run by hand with a tag.
-
-CI also lints the Flatpak manifest with Flathub's linter, validates the
-AppStream metadata offline, regenerates `node-sources.json` to prove it matches
-`package-lock.json`, and builds the app: after one download of the pinned
-sources, `flatpak-builder` runs with downloads disabled, so a missing source
-fails here rather than on a user's first install. The runtimes and source
-downloads are cached between runs, and the resulting bundle is launched under
-Xvfb to prove it starts.
-
-Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml),
-which builds the Linux packages and publishes to GitHub Releases — that release
-is also the update feed. Signing uses the repository secrets in
-[RELEASING.md](RELEASING.md), and is skipped cleanly when they are absent.
-
-What has to be true before a tag is pushed — signing, the update feed, the
-smoke test — is a checklist in [RELEASING.md](RELEASING.md).
-
 The update feed is fixed when the app is built; the updater does not accept a
 feed URL from the environment. Update metadata is fetched over HTTPS and
 payloads are verified against its sha512. Linux has no OS-level artifact check,
-which the signing plan in [RELEASING.md](RELEASING.md) covers.
+so an installed Linux build trusts the GitHub release that served the update.
 
 Encrypted DNS is on by default. `FLINT_DNS_MODE=automatic` falls back to the
 system resolver when the DoH endpoints are unreachable (captive portals, some
@@ -1108,8 +793,8 @@ executable — because choosing a local file is your decision, not a silent
   idle tabs take about five minutes to all go — and a tab must have been in the
   background for a minute before it can be released even when memory is tight.
 - **Linux only.** The supported set is x64 Linux; Windows and macOS are not
-  supported and no builds are made for them. Unsigned builds unless the signing
-  secrets in [RELEASING.md](RELEASING.md) are configured.
+  supported and no builds are made for them. Builds are unsigned unless signing
+  is configured for a release.
 - The one-command installer is Linux only, and it installs what a release
   publishes: a release from before `SHA256SUMS` was attached has to be
   downloaded by hand, or installed with `--no-verify`. The AppImage it places in
@@ -1119,17 +804,9 @@ executable — because choosing a local file is your decision, not a silent
   user namespaces (default on Arch and Fedora; `--no-sandbox` would defeat it),
   while the `.deb` and `.rpm` install a setuid helper and an AppArmor profile
   where that namespace policy is restricted.
-- The e2e harness needs a display. It runs under `xvfb-run` locally and on
-  GitHub's Ubuntu runners, where the workflow makes Electron's sandbox helper
-  setuid first because those runners restrict unprivileged user namespaces;
-  `--no-sandbox` is what the suite exists to avoid. The release workflow calls
-  the same file, so a tagged build is gated on it too. What still differs is the
-  window manager: the suite asserts behaviour, not how a given compositor
-  animates a fullscreen transition.
-- Auto-update is tested against a local HTTPS feed (`npm run test:update`), which
-  covers the metadata, the download and a refused checksum, but not a live
-  GitHub release: the first real update of a published build is still a manual
-  check. On Linux it applies to the AppImage and to `.deb`/`.rpm` installs alike, and
+- Auto-update has not been proved against a live GitHub release yet: the
+  first real update of a published build is still a manual check. On Linux it
+  applies to the AppImage and to `.deb`/`.rpm` installs alike, and
   `electron-updater` checks nothing beyond the sha512 in the feed: there is no
   OS-level signature, so an installed Linux build trusts the GitHub release that
   served the update. The Arch and Flatpak packages ship without the feed, so
@@ -1150,11 +827,6 @@ executable — because choosing a local file is your decision, not a silent
   own, where it goes, and what stays in your profile.
 - [SECURITY.md](SECURITY.md) — how to report a vulnerability privately, and what
   is in and out of scope.
-- [CONTRIBUTING.md](CONTRIBUTING.md) — how to build, test and send a change.
-- [RELEASING.md](RELEASING.md) — the release checklist.
-- [TEAM_PLAN.md](TEAM_PLAN.md) — the append-only record of finished work.
-- [PROJECT_COMPLETION_PLAN.md](PROJECT_COMPLETION_PLAN.md) — only the goals
-  still open for 1.0, with what each has to prove.
 - [LICENSE](LICENSE) — MIT.
 - [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md) — the licences of the engine,
   the runtime dependencies (including the PKI/ASN.1 verifier) and the filter

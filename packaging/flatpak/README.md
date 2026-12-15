@@ -17,9 +17,7 @@ flatpak run io.github.lynxwelloff.flint
 
 The manifest uses the Freedesktop 26.08 runtime, SDK, and
 `org.electronjs.Electron2.BaseApp`, plus the Node 24 SDK extension. The build is
-offline: every npm and Electron archive is listed in `node-sources.json`. CI
-proves that by fetching the pinned sources once and then running
-`flatpak-builder --disable-download` from the cache.
+offline: every npm and Electron archive is listed in `node-sources.json`.
 
 ## Updating the npm sources
 
@@ -42,9 +40,7 @@ Do not edit `node-sources.json` by hand.
 
 Install the generator from the pinned commit above, not from PyPI: the 0.1.1
 release predates Electron 44 dropping `linux-armv7l` and stops with a
-`KeyError` on this lockfile. CI installs the same commit and checks that
-regenerating the file produces no diff, so a different generator version also
-shows up as a failure.
+`KeyError` on this lockfile.
 
 ## Releasing on Flathub
 

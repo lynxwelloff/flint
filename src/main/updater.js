@@ -9,9 +9,9 @@
  * attacker who can set environment variables can change too.
  *
  * Trust model: metadata is fetched over HTTPS and the payload is checked
- * against the sha512 in that metadata; macOS and Windows additionally verify
- * the installer signature. A Linux AppImage has no OS-level signature check —
- * the release signing plan in RELEASING.md covers that gap.
+ * against the sha512 in that metadata. A Linux AppImage has no OS-level
+ * signature check, so an installed build trusts the GitHub release that served
+ * the update.
  */
 
 const fs = require('node:fs');

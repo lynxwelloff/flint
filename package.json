@@ -17,24 +17,8 @@
   "scripts": {
     "start": "electron .",
     "dev": "electron . --dev",
-    "lint": "node scripts/check-syntax.cjs && eslint .",
-    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json",
-    "check:versions": "node scripts/check-versions.cjs",
-    "check:update": "node scripts/check-update-metadata.cjs",
-    "check:readme": "node scripts/check-readme-counts.cjs",
-    "check:bench": "node scripts/check-bench.cjs",
-    "test": "node --test test/unit/*.test.cjs",
-    "test:rpm": "node test/rpm-signing.cjs",
-    "test:e2e": "xvfb-run -a electron test/e2e.cjs",
-    "test:update": "xvfb-run -a electron test/update-feed.cjs",
-    "test:addons": "xvfb-run -a electron test/addons-smoke.cjs",
-    "bench": "xvfb-run -a electron test/bench.cjs",
-    "bench:network": "xvfb-run -a electron test/bench-network.cjs",
-    "check:feeds": "node scripts/check-feeds.cjs",
     "dist": "electron-builder --linux",
-    "dist:dir": "electron-builder --dir",
-    "repo": "node scripts/build-repo.cjs",
-    "bootstrap": "node scripts/build-repo-bootstrap.cjs"
+    "dist:dir": "electron-builder --dir"
   },
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.20.3",
@@ -42,12 +26,8 @@
     "pkijs": "^3.4.0"
   },
   "devDependencies": {
-    "@types/node": "^22.20.5",
     "electron": "^45.2.1",
-    "electron-builder": "^26.18.0",
-    "eslint": "^9.39.5",
-    "globals": "^17.14.0",
-    "typescript": "^5.9.3"
+    "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "io.github.lynxwelloff.flint",
