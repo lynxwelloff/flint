@@ -27,7 +27,7 @@ effort went into the policies layered on top of the engine.
 </p>
 <p align="center">
   <img src="assets/screenshots/settings.png" width="49%" alt="Settings: the built-in themes, the theme studio and the accent colours">
-  <img src="assets/screenshots/bookmarks.png" width="49%" alt="Bookmarks grouped into folders, in the light theme, with a chip per folder and a selector to move one">
+  <img src="assets/screenshots/bookmarks.png" width="49%" alt="Bookmarks as a plain folder-grouped list, with folder chips, a filter field and small Edit and Manage menus">
 </p>
 
 ## Install and run
@@ -408,10 +408,12 @@ so it can be read and tested in one place.
 - **Bookmarks with folders** (`Ctrl+D`, `flint://bookmarks`): `Ctrl+D` opens a
   row in the chrome that names the page and picks its folder — one that exists,
   or a new one typed into the same row — and the same row edits or removes a
-  page that is already saved. The bookmarks page lists each folder under its own
-  heading and count, moves a bookmark with the selector on its row, and makes,
-  renames and deletes folders; deleting a folder keeps the pages it held and
-  returns them to the ungrouped list. The optional **bookmarks bar** under the
+  page that is already saved. The bookmarks page is a plain list grouped under
+  folder headings: each row shows the favicon, title and host, with an **Edit**
+  menu to move or remove it. Folder chips and a filter field sit above the list.
+  **Manage** on a folder heading renames or deletes it; an **Organize** menu
+  holds new folder and export, and **Import bookmarks…** stays on its own.
+  Deleting a folder keeps the pages it held and returns them to No folder. The optional **bookmarks bar** under the
   toolbar gives each folder one chip that opens its pages, and shows the pages
   in no folder beside it — it is off until switched on in Settings, stays out of
   the way when nothing is kept, scrolls sideways instead of pushing the toolbar
@@ -612,7 +614,7 @@ so it can be read and tested in one place.
 a privileged scheme. They are rendered as inert HTML with a strict response CSP,
 no bridge: the only scripts are per-response nonce'd handlers over
 what is already on the page (row filtering on the lists, moving a bookmark with
-the folder selector on its own row, the colour picker on settings, and the start
+the folder selector in its Edit menu, the colour picker on settings, and the start
 page's search field, which navigates to the configured engine after the query is
 encoded).
 

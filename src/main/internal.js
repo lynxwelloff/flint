@@ -243,6 +243,8 @@ const STYLE = `
   /* Actions are forms so they can be POSTs, and display:contents keeps the form
      out of the layout: the button lands where the link used to be. */
   form.act { display: contents; }
+  /* A hidden row or group must stay hidden even when its class sets display. */
+  [hidden] { display: none !important; }
 
   header {
     position: sticky; top: 0; z-index: 2; display: flex; align-items: center; gap: 16px;
@@ -317,9 +319,51 @@ const STYLE = `
   .row .remove:hover { background: var(--accent-soft); color: var(--danger); }
   .empty { padding: 20px 11px; color: var(--faint); }
 
-  /* Bookmarks: a folder is the grouping, so it gets a chip, a heading and the
-     two actions that change it. The row keeps a selector for moving one page. */
-  .folder-chips { display: flex; flex-wrap: wrap; gap: 7px; margin: 0 0 14px; }
+  /* Bookmarks: a plain list grouped by folder. Edit and Manage controls open
+     small menus, so the page reads as a list first instead of a wall of forms. */
+  .bookmarks-head {
+    display: flex; flex-wrap: wrap; align-items: flex-start; justify-content: space-between;
+    gap: 12px;
+  }
+  .bookmarks-head .sub { margin-bottom: 0; }
+  .bookmark-actions { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 8px; }
+  .bookmark-actions .action, .bookmark-actions summary.action {
+    display: inline-flex; align-items: center; height: 30px; padding: 0 14px;
+    border: 1px solid var(--line-strong); border-radius: 999px;
+    background: var(--raised); color: var(--text); font-size: 12px; text-decoration: none;
+    cursor: pointer; white-space: nowrap; list-style: none;
+  }
+  .bookmark-actions .action:hover, .bookmark-actions summary.action:hover {
+    border-color: var(--accent-border); color: var(--accent-text);
+  }
+  .bookmark-actions summary.action::-webkit-details-marker { display: none; }
+  .bookmark-tools, .folder-menu, .row-menu { position: relative; }
+  .bookmark-tools-panel {
+    position: absolute; right: 0; top: calc(100% + 7px); z-index: 3;
+    width: min(330px, 78vw); padding: 13px;
+    border: 1px solid var(--line-strong); border-radius: 12px;
+    background: var(--panel); box-shadow: 0 16px 40px -24px var(--shadow);
+  }
+  .bookmark-tools-panel .new-folder { display: flex; align-items: center; gap: 7px; }
+  .bookmark-tools-panel .new-folder input {
+    flex: 1; min-width: 0; height: 30px; padding: 0 9px; border: 1px solid var(--line-strong);
+    border-radius: 8px; background: var(--field); color: var(--text);
+    font: inherit; font-size: 12px; outline: none;
+  }
+  .bookmark-tools-panel .new-folder input::placeholder { color: var(--faint); }
+  .bookmark-tools-panel .new-folder input:focus {
+    border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+  }
+  .bookmark-tools-panel .tool-row { margin-top: 11px; padding-top: 11px; border-top: 1px solid var(--line); }
+  .bookmark-tools-panel .pick-hint { margin: 9px 0 0; line-height: 1.6; }
+  .bookmark-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 16px 0 18px; }
+  .bookmark-bar .folder-chips { margin: 0; flex: 1 1 auto; }
+  .bookmark-bar .search { flex: 1 1 220px; max-width: 300px; margin: 0 0 0 auto; }
+  .bookmark-bar .search input { width: 100%; height: 34px; }
+  @media (max-width: 620px) {
+    .bookmark-bar .search { max-width: none; margin-left: 0; }
+  }
+  .folder-chips { display: flex; flex-wrap: wrap; gap: 7px; }
   .folder-chips a {
     display: inline-flex; align-items: center; gap: 7px; padding: 5px 11px;
     border: 1px solid var(--line-strong); border-radius: 999px;
@@ -332,45 +376,79 @@ const STYLE = `
   .folder-chips a span { color: var(--faint); font-variant-numeric: tabular-nums; }
   .folder-chips a[aria-current="true"] span { color: var(--accent-text); }
   .group { margin: 0 0 18px; }
-  .group-head { display: flex; align-items: center; gap: 8px; margin: 0 0 6px; padding: 0 2px; }
+  .group-head { display: flex; align-items: center; gap: 8px; margin: 0 0 5px; padding: 0 2px; }
   .group-head h2 { margin: 0; }
   .group-head .count {
     margin-left: 7px; padding: 1px 7px; border-radius: 999px; background: var(--accent-soft);
     color: var(--accent-text); font-size: 10.5px; font-variant-numeric: tabular-nums;
   }
-  .group-head .rename { margin-left: auto; display: flex; align-items: center; gap: 6px; }
-  .group-head .rename input {
-    width: 130px; height: 26px; padding: 0 9px; border: 1px solid var(--line);
+  .group-head .folder-menu { margin-left: auto; }
+  .group-head .folder-menu > summary, .bookmark-row .row-menu > summary {
+    display: inline-flex; align-items: center; padding: 2px 9px;
+    border: 1px solid transparent; border-radius: 999px;
+    color: var(--faint); font-size: 11px; cursor: pointer; white-space: nowrap; list-style: none;
+  }
+  .group-head .folder-menu > summary::-webkit-details-marker,
+  .bookmark-row .row-menu > summary::-webkit-details-marker { display: none; }
+  .group-head .folder-menu > summary:hover,
+  .group-head .folder-menu[open] > summary,
+  .bookmark-row .row-menu > summary:hover,
+  .bookmark-row .row-menu[open] > summary {
+    border-color: var(--line-strong); color: var(--text);
+  }
+  .folder-menu-panel, .row-menu-panel {
+    position: absolute; right: 0; top: calc(100% + 6px); z-index: 3;
+    display: flex; flex-direction: column; gap: 8px; padding: 10px;
+    border: 1px solid var(--line-strong); border-radius: 11px;
+    background: var(--panel); box-shadow: 0 16px 40px -24px var(--shadow);
+  }
+  .folder-menu-panel { width: 260px; }
+  .row-menu-panel { width: 220px; }
+  .folder-menu-panel .rename { display: flex; align-items: center; gap: 6px; }
+  .folder-menu-panel .rename input {
+    flex: 1; min-width: 0; height: 29px; padding: 0 8px; border: 1px solid var(--line-strong);
     border-radius: 7px; background: var(--field); color: var(--text);
     font: inherit; font-size: 11.5px; outline: none;
   }
-  .group-head .rename input:focus {
+  .folder-menu-panel .rename input:focus {
     border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
   }
-  .group-head .rename button, .group-head .folder-remove {
-    padding: 3px 9px; border: 1px solid var(--line-strong); border-radius: 999px;
+  .folder-menu-panel button {
+    padding: 4px 10px; border: 1px solid var(--line-strong); border-radius: 999px;
     background: transparent; color: var(--muted); font-size: 11px; cursor: pointer; white-space: nowrap;
   }
-  .group-head .rename button:hover { border-color: var(--accent-border); color: var(--accent-text); }
-  .group-head .folder-remove:hover { border-color: var(--danger); color: var(--danger); }
-  .row .move select {
-    max-width: 134px; height: 24px; padding: 0 6px; border: 1px solid var(--line);
-    border-radius: 7px; background: var(--field); color: var(--muted);
-    font: inherit; font-size: 11px; outline: none; cursor: pointer;
+  .folder-menu-panel button:hover { border-color: var(--accent-border); color: var(--accent-text); }
+  .folder-menu-panel .folder-remove { align-self: flex-start; }
+  .folder-menu-panel .folder-remove:hover { border-color: var(--danger); color: var(--danger); }
+  .folder-menu-panel .pick-hint { margin: 0; line-height: 1.55; }
+  .bookmarks-main .bookmark-row {
+    display: flex; align-items: center; gap: 11px; padding: 10px 6px;
+    border-radius: 0; border-top: 1px solid var(--line);
   }
-  .row .move select:hover { border-color: var(--line-strong); color: var(--text); }
-  .row .move select:focus { border-color: var(--accent); color: var(--text); }
-  .new-folder { display: flex; align-items: center; gap: 8px; }
-  .new-folder input {
-    width: 150px; height: 30px; padding: 0 10px; border: 1px solid var(--line-strong);
-    border-radius: 8px; background: var(--field); color: var(--text);
-    font: inherit; font-size: 12px; outline: none;
+  .bookmarks-main .bookmark-group ul { border-bottom: 1px solid var(--line); }
+  .bookmarks-main .bookmark-row:hover { background: var(--raised); }
+  .bookmark-row .row-icon { width: 18px; height: 18px; border-radius: 4px; flex: none; object-fit: contain; }
+  .bookmark-row .row-icon.placeholder { background: var(--line-strong); opacity: 0.45; }
+  .bookmark-row .bookmark-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+  .bookmark-row .title {
+    overflow: hidden; color: var(--text); font-size: 13px; text-decoration: none;
+    text-overflow: ellipsis; white-space: nowrap;
   }
-  .new-folder input::placeholder { color: var(--faint); }
-  .new-folder input:focus {
-    border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft);
+  .bookmark-row .title:hover { color: var(--accent-text); }
+  .bookmark-row .bookmark-host {
+    overflow: hidden; color: var(--faint); font-size: 11px;
+    text-overflow: ellipsis; white-space: nowrap;
   }
-  .new-folder button { cursor: pointer; }
+  .bookmark-row .row-menu { flex: none; }
+  .row-menu-panel label { display: flex; flex-direction: column; gap: 5px; color: var(--muted); font-size: 11px; }
+  .row-menu-panel select {
+    width: 100%; height: 29px; padding: 0 7px; border: 1px solid var(--line-strong);
+    border-radius: 7px; background: var(--field); color: var(--text);
+    font: inherit; font-size: 11.5px; outline: none; cursor: pointer;
+  }
+  .row-menu-panel select:focus { border-color: var(--accent); }
+  .row-menu-panel .action { align-self: flex-start; }
+  .bookmark-empty { padding: 26px 4px; border-top: 1px solid var(--line); line-height: 1.7; }
 
   .card {
     border: 1px solid var(--line); border-radius: 14px; padding: 18px;
@@ -1746,7 +1824,9 @@ function bookmarksPage({ store, params, nonce, accent, favicons }) {
 
   const chips = [
     chipFor('All', '', total),
-    chipFor('No folder', 'none', counts.get('') ?? 0),
+    ...(counts.get('') || selected === 'none'
+      ? [chipFor('No folder', 'none', counts.get('') ?? 0)]
+      : []),
     ...folders.map((folder) => chipFor(folder.name, folder.id, counts.get(folder.id) ?? 0)),
   ].join('');
 
@@ -1755,9 +1835,6 @@ function bookmarksPage({ store, params, nonce, accent, favicons }) {
     const title = bookmark.title || host;
     const searchable = `${bookmark.title ?? ''} ${host} ${bookmark.url}`.toLowerCase();
     const icon = favicons ? favicons.getForUrl(bookmark.url) : '';
-    // Every folder is one choice, so moving a page is a single selector rather
-    // than a dialog; the form posts on change, and a POST is the only thing that
-    // can change what is stored.
     const options = [
       `<option value=""${bookmark.folderId ? '' : ' selected'}>No folder</option>`,
       ...folders.map(
@@ -1767,54 +1844,63 @@ function bookmarksPage({ store, params, nonce, accent, favicons }) {
           }>${escapeHtml(folder.name)}</option>`,
       ),
     ].join('');
-    return `<li class="row" data-search="${escapeHtml(searchable)}">
+    return `<li class="row bookmark-row" data-search="${escapeHtml(searchable)}">
         ${
           icon
             ? `<img class="row-icon" src="${escapeHtml(icon)}" alt="">`
             : '<span class="row-icon placeholder" aria-hidden="true"></span>'
         }
-        <a class="title" href="${escapeHtml(bookmark.url)}">${escapeHtml(title)}</a>
-        <span class="host">${escapeHtml(host)}</span>
-        <form class="act move" method="post" action="${escapeHtml(internalUrl('bookmarks'))}">
-          <input type="hidden" name="move" value="${escapeHtml(bookmark.id)}">
-          <input type="hidden" name="q" value="${escapeHtml(query)}">
-          <input type="hidden" name="keep" value="${escapeHtml(selected)}">
-          <select name="folder" aria-label="Folder for ${escapeHtml(title)}" data-autosubmit>${options}</select>
-        </form>
-        ${actionForm('bookmarks', { remove: bookmark.id, q: query, keep: selected }, '&times;', {
-          className: 'remove',
-          title: 'Remove bookmark',
-          ariaLabel: 'Remove bookmark',
-        })}
+        <div class="bookmark-main">
+          <a class="title" href="${escapeHtml(bookmark.url)}">${escapeHtml(title)}</a>
+          <span class="bookmark-host">${escapeHtml(host)}</span>
+        </div>
+        <details class="row-menu">
+          <summary aria-label="Edit ${escapeHtml(title)}">Edit</summary>
+          <div class="row-menu-panel">
+            <form class="act move" method="post" action="${escapeHtml(internalUrl('bookmarks'))}">
+              <input type="hidden" name="move" value="${escapeHtml(bookmark.id)}">
+              <input type="hidden" name="q" value="${escapeHtml(query)}">
+              <input type="hidden" name="keep" value="${escapeHtml(selected)}">
+              <label>Folder
+                <select name="folder" aria-label="Folder for ${escapeHtml(title)}" data-autosubmit>${options}</select>
+              </label>
+            </form>
+            ${actionForm('bookmarks', { remove: bookmark.id, q: query, keep: selected }, 'Remove', {
+              className: 'action deny',
+            })}
+          </div>
+        </details>
       </li>`;
   };
 
   const sectionFor = (heading, list, folder) => {
-    const controls = folder
-      ? `<form class="act rename" method="post" action="${escapeHtml(internalUrl('bookmarks'))}">
-          <input type="hidden" name="renameFolder" value="${escapeHtml(folder.id)}">
-          <input name="name" type="text" value="${escapeHtml(
-            folder.name,
-          )}" maxlength="${FOLDER_NAME_LIMIT}" aria-label="Rename folder ${escapeHtml(
-            folder.name,
-          )}" spellcheck="false" required>
-          <button type="submit">Rename</button>
-        </form>
-        <form class="act" method="post" action="${escapeHtml(internalUrl('bookmarks'))}">
-          <input type="hidden" name="removeFolder" value="${escapeHtml(folder.id)}">
-          <button type="submit" class="folder-remove" title="Delete this folder. The pages in it are kept.">Delete folder</button>
-        </form>`
+    const manage = folder
+      ? `<details class="folder-menu">
+          <summary aria-label="Manage folder ${escapeHtml(heading)}">Manage</summary>
+          <div class="folder-menu-panel">
+            <form class="act rename" method="post" action="${escapeHtml(internalUrl('bookmarks'))}">
+              <input type="hidden" name="renameFolder" value="${escapeHtml(folder.id)}">
+              <input name="name" type="text" value="${escapeHtml(
+                folder.name,
+              )}" maxlength="${FOLDER_NAME_LIMIT}" aria-label="Rename folder ${escapeHtml(
+                folder.name,
+              )}" spellcheck="false" required>
+              <button type="submit">Rename</button>
+            </form>
+            <form class="act" method="post" action="${escapeHtml(internalUrl('bookmarks'))}">
+              <input type="hidden" name="removeFolder" value="${escapeHtml(folder.id)}">
+              <button type="submit" class="folder-remove">Delete folder</button>
+            </form>
+            <p class="pick-hint">Deleting a folder keeps the pages in it.</p>
+          </div>
+        </details>`
       : '';
-    return `<section class="group" data-group>
+    return `<section class="group bookmark-group" data-group>
       <div class="group-head">
         <h2>${escapeHtml(heading)}<span class="count">${list.length}</span></h2>
-        ${controls}
+        ${manage}
       </div>
-      ${
-        list.length
-          ? `<ul>${list.map(rowFor).join('')}</ul>`
-          : '<p class="empty">Nothing in this folder yet. A bookmark moves here from its other group.</p>'
-      }
+      ${list.length ? `<ul>${list.map(rowFor).join('')}</ul>` : ''}
     </section>`;
   };
 
@@ -1850,37 +1936,60 @@ function bookmarksPage({ store, params, nonce, accent, favicons }) {
   }
 
   const folderWord = `folder${folders.length === 1 ? '' : 's'}`;
+  const emptyCopy =
+    total === 0
+      ? 'No bookmarks yet. Press <kbd>Ctrl</kbd>+<kbd>D</kbd> on a page to save it.'
+      : query
+        ? 'No bookmarks match this filter.'
+        : selected === 'none'
+          ? 'No bookmarks without a folder.'
+          : selected
+            ? 'Nothing in this folder yet. Use Edit on a bookmark to move it here.'
+            : 'No bookmarks to show.';
   const body = `
-    <h1>Bookmarks</h1>
-    <p class="sub">${total} saved on this machine${
-      folders.length ? `, in ${folders.length} ${folderWord}` : ''
-    }. Nothing leaves this device.</p>
-    ${notice}
-    <div class="pick">
-      <form class="act new-folder" method="post" action="${escapeHtml(internalUrl('bookmarks'))}">
-        <input name="newFolder" type="text" maxlength="${FOLDER_NAME_LIMIT}" placeholder="New folder" aria-label="New folder name" spellcheck="false" required>
-        <button type="submit" class="action">Create folder</button>
-      </form>
-      <div class="pick-pair">
-        ${actionForm('bookmarks', { import: '1' }, 'Import from another browser…')}
-        <span class="pick-hint">Imports the <code>bookmarks.html</code> Chrome, Firefox, Edge and Safari export; imported pages arrive ungrouped.</span>
+    <div class="bookmarks-head">
+      <div>
+        <h1>Bookmarks</h1>
+        <p class="sub">${total} saved on this machine${
+          folders.length ? `, in ${folders.length} ${folderWord}` : ''
+        }. Nothing leaves this device.</p>
       </div>
-      <div class="pick-pair">
-        ${actionForm('bookmarks', { export: '1' }, 'Export…')}
-        <span class="pick-hint">Writes every kept page, folders included, as the same <code>bookmarks.html</code> another browser can read.</span>
+      <div class="bookmark-actions">
+        ${actionForm('bookmarks', { import: '1' }, 'Import bookmarks…')}
+        <details class="bookmark-tools">
+          <summary class="action">Organize</summary>
+          <div class="bookmark-tools-panel">
+            <form class="act new-folder" method="post" action="${escapeHtml(internalUrl('bookmarks'))}">
+              <input name="newFolder" type="text" maxlength="${FOLDER_NAME_LIMIT}" placeholder="New folder" aria-label="New folder name" spellcheck="false" required>
+              <button type="submit" class="action">Create folder</button>
+            </form>
+            <div class="tool-row">
+              ${actionForm('bookmarks', { export: '1' }, 'Export bookmarks…')}
+            </div>
+            <p class="pick-hint">Import reads a <code>bookmarks.html</code> file from Chrome, Firefox, Edge or Safari; imported pages arrive in No folder. Export writes the same file.</p>
+          </div>
+        </details>
       </div>
     </div>
-    <div class="folder-chips">${chips}</div>
-    <form class="search" method="get" action="${escapeHtml(internalUrl('bookmarks'))}">
-      ${selected ? `<input type="hidden" name="folder" value="${escapeHtml(selected)}">` : ''}
-      <input id="q" name="q" type="search" placeholder="Filter bookmarks" value="${escapeHtml(query)}" aria-label="Filter bookmarks">
-    </form>
+    ${notice}
     ${
-      total === 0
-        ? `<p class="empty" id="empty">No bookmarks yet. Press <kbd>Ctrl</kbd>+<kbd>D</kbd> on a page to save it, and name a folder while you are there.</p>`
-        : sections.join('')
+      total > 0
+        ? `<div class="bookmark-bar">
+            <div class="folder-chips">${chips}</div>
+            <form class="search" method="get" action="${escapeHtml(internalUrl('bookmarks'))}">
+              ${selected ? `<input type="hidden" name="folder" value="${escapeHtml(selected)}">` : ''}
+              <input id="q" name="q" type="search" placeholder="Filter bookmarks" value="${escapeHtml(query)}" aria-label="Filter bookmarks">
+            </form>
+          </div>`
+        : ''
     }
-    <p class="footnote"><span id="shown">${shown.length}</span> shown. Press <kbd>Ctrl</kbd>+<kbd>D</kbd> to save the page you are on.</p>`;
+    ${sections.join('')}
+    <p class="empty bookmark-empty" id="empty"${shown.length > 0 ? ' hidden' : ''}>${emptyCopy}</p>
+    ${
+      total > 0
+        ? `<p class="footnote"><span id="shown">${shown.length}</span> shown. Press <kbd>Ctrl</kbd>+<kbd>D</kbd> to save the page you are on.</p>`
+        : ''
+    }`;
 
   return layout({
     title: `${brand.name} — Bookmarks`,
@@ -1889,6 +1998,7 @@ function bookmarksPage({ store, params, nonce, accent, favicons }) {
     nonce,
     script: FILTER_SCRIPT,
     accent,
+    mainClass: 'bookmarks-main',
   });
 }
 
