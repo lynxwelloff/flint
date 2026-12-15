@@ -12,8 +12,6 @@ node_modules/
 dist/
 out/
 bench.json
-rust/target/
-rust/spikes/*/target/
 repo/
 packaging/arch/pkg/
 packaging/arch/src/

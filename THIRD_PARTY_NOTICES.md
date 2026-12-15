@@ -42,6 +42,5 @@ terms:
 ## Development-only tools
 
 Nothing in this section ships in a release, but it builds one: `electron-builder`
-and `electron`, ESLint, TypeScript (used only to check JavaScript, never to emit),
-`web-ext` and the Rust toolchain. Their licences are in `node_modules` and in each
-project's repository.
+and `electron`, ESLint and TypeScript (used only to check JavaScript, never to
+emit). Their licences are in `node_modules` and in each project's repository.

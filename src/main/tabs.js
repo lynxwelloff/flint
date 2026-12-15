@@ -1504,8 +1504,8 @@ class TabManager {
               click: () => this.#contextAction(tab, wc, item.id, params, item.word),
             },
       );
-      // The frame lets macOS attach its own services (Look Up, Writing Tools)
-      // to the menu; everywhere else it is ignored.
+      // The frame parameter is accepted on every platform and used where the
+      // desktop supports attachable context menus.
       Menu.buildFromTemplate(template).popup({ window: this.window, frame: params.frame });
     });
 

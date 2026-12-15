@@ -33,7 +33,6 @@ const { getActiveLists, installBlocker, registerBlockedSink } = require('./block
 const { createDefaultBrowser } = require('./default-browser');
 const { InstallerAllowance, markUntrusted, removeIfExecutable } = require('./downloads');
 const { FaviconCache } = require('./favicons');
-const { launchHardenedFirefox } = require('./gecko');
 const { shouldUpgradeRequest } = require('./https');
 const { tabMenuItems } = require('./menu');
 const { buildSuggestions } = require('./omnibox');
@@ -167,7 +166,7 @@ function getStore() {
 /** One answer for the process: the platform does not change under us. */
 function getDefaultBrowser() {
   if (!defaultBrowserInstance) {
-    defaultBrowserInstance = createDefaultBrowser({ app, isPackaged: app.isPackaged });
+    defaultBrowserInstance = createDefaultBrowser({ isPackaged: app.isPackaged });
   }
   return defaultBrowserInstance;
 }
@@ -1334,9 +1333,9 @@ async function createBrowserWindow({
   /**
    * The menu's "Make Flint the default browser", and the prompt's button.
    *
-   * Whatever the platform says, the bar comes down and the outcome is reported:
-   * a refusal is the normal case on Windows, where the change is offered in
-   * Settings rather than made for the user.
+   * Whatever the desktop says, the bar comes down and the outcome is reported:
+   * a refusal is a desktop that did not keep the entry, and reporting it as
+   * success would leave the user wondering why links still open elsewhere.
    */
   const makeDefaultBrowser = async () => {
     const manager = getDefaultBrowser();
@@ -1510,16 +1509,6 @@ async function createBrowserWindow({
     home: () => actions.home(),
     'search-tabs': openTabSearch,
     'new-private-window': actions.newPrivateWindow,
-    gecko: () => {
-      try {
-        const result = launchHardenedFirefox({
-          profile: path.join(app.getPath('userData'), 'gecko-profile'),
-        });
-        if ('reason' in result) dialog.showErrorBox('Hardened Firefox', result.reason);
-      } catch (error) {
-        dialog.showErrorBox('Hardened Firefox', error.message);
-      }
-    },
     history: () => openInternal('history'),
     bookmarks: () => openInternal('bookmarks'),
     downloads: () => send('chrome:toggle-downloads'),
@@ -1586,7 +1575,7 @@ async function createBrowserWindow({
     contents.on('before-input-event', (event, input) => {
       if (input.type !== 'keyDown') return;
       const key = typeof input.key === 'string' ? input.key.toLowerCase() : '';
-      const mod = process.platform === 'darwin' ? input.meta : input.control;
+      const mod = input.control;
       if (input.key === 'Escape' || (input.alt && key === 'e')) {
         event.preventDefault();
         hideMenu({ focusPage: true });

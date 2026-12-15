@@ -28,7 +28,7 @@ effort went into the policies layered on top of the engine.
 
 ## Install and run
 
-### One command (Linux)
+### One command (x64 Linux)
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/lynxwelloff/flint/main/install.sh | sh
@@ -56,15 +56,13 @@ done by hand are described below.
 
 ### Download a build
 
-Releases carry installable builds — a Linux `.deb`, `.rpm` and AppImage, a Windows
-installer and a macOS dmg — on the
+Releases carry installable builds — a Linux `.deb`, `.rpm` and AppImage — on the
 [releases page](https://github.com/lynxwelloff/flint/releases). Pick the one your
 system already knows how to install.
 
-**Supported platforms for 1.0** are x64 Linux (`.deb`, `.rpm`, AppImage, Arch
-PKGBUILD, Flatpak), x64 Windows (NSIS) and arm64 macOS (dmg). Arm64 Linux and
-Windows and Intel macOS are not built; that is deliberate scope for this release,
-not a missing download.
+**Supported platform for 1.0** is x64 Linux (`.deb`, `.rpm`, AppImage, Arch
+PKGBUILD, Flatpak). Flint does not support Windows or macOS. Arm64 Linux is not
+built; that is deliberate scope for this release, not a missing download.
 
 **Debian, Ubuntu, Mint** — apt resolves the dependencies from the file:
 
@@ -199,24 +197,15 @@ install. An AUR `flint-bin` recipe template and renderer are in
 AppImage it just built and attaches it to the draft release, so its checksum
 comes from the real artifact rather than a hand copy. A Flathub recipe is in `packaging/flatpak`; submitting it to Flathub is a later step.
 
-**macOS** — open the dmg and drag Flint into Applications. The build is pinned
-to arm64 and runs on the arm64 `macos-latest` runner, so an Intel Mac has no
-build here.
-
-**Windows** — run the installer. It installs for the current user and lets you
-choose the folder rather than requiring an administrator.
-
-If a build is unsigned, macOS Gatekeeper and Windows SmartScreen will warn on
-first launch. The release notes say which builds are affected and the exact
-click-through to use; everything else on this page assumes the warning has been
-handled the way your platform documents it.
+If a build is unsigned, the release notes say so plainly. The signing plan in
+[RELEASING.md](RELEASING.md) covers the Linux signatures.
 
 ### From source
 
 | Requirement | |
 | --- | --- |
 | Node.js 20 or newer | check with `node -v`; `package.json` declares `engines`, so npm warns on older versions |
-| Linux, macOS or Windows | a Linux desktop also needs unprivileged user namespaces so the Chromium sandbox can start (default on Arch and Fedora, restricted on Ubuntu 24.04 and later) |
+| Linux (x64) | a Linux desktop also needs unprivileged user namespaces so the Chromium sandbox can start (default on Arch and Fedora, restricted on Ubuntu 24.04 and later) |
 | ~400 MB of disk | mostly the Electron download |
 
 ```bash
@@ -226,7 +215,7 @@ npm run dev     # same window, with DevTools open
 ```
 
 `npm start` opens a real window with a real Chromium engine. The first launch
-creates a profile at `~/.config/Flint` (or the platform equivalent) and warms the
+creates a profile at `~/.config/Flint` and warms the
 filter engine; later launches reuse both. It also opens a welcome page — once,
 not on every empty profile — that offers to import bookmarks and to become your
 default browser. Both answers are optional and live in the menu and Settings
@@ -245,10 +234,6 @@ If `npm start` does nothing useful:
 - **Pages do not load at all on an offline or captive network** — encrypted DNS is
   on by default; `FLINT_DNS_MODE=automatic npm start` falls back to the system
   resolver.
-
-For the optional Gecko path (`npm run gecko`), `Firefox was not found` means
-install Firefox or set `FLINT_GECKO_FIREFOX`; a policy failure means the
-machine-level file needs `npm run gecko -- --install-policies`.
 
 ## What makes it fast
 
@@ -295,10 +280,10 @@ machine-level file needs `npm run gecko -- --install-policies`.
 | Sign-in | A page's HTTP 401 is answered by a prompt the chrome draws, naming the host that asked; a proxy challenge is refused rather than guessed at, and page script never sees the password |
 | Navigation | Only `http(s)` and internal pages load; `javascript:`, `file:`, `data:` typed into the address bar become searches. Pages cannot navigate to internal pages |
 | Address bar | `192.168.1.1`, `10.0.0.5:8080` and `nas/admin` are addresses to visit, not queries to search for |
-| Windows | `window.open` becomes a managed tab with no attacker-controlled geometry; `did-create-window` children are closed |
+| Pop-ups | `window.open` becomes a managed tab with no attacker-controlled geometry; `did-create-window` children are closed |
 | Certificates | `certificate-error` is always cancelled — expired, misissued and self-signed certs never render |
 | Transport | Every plain-`http` page request is rewritten to `https` before it is sent, so the unencrypted request never leaves the browser. A host with no working TLS falls back to `http` once per hour; a certificate failure is never a reason to fall back |
-| Downloads | Executables, installers and macro-enabled Office documents are cancelled by name; every saved file's first bytes are then checked, so a `.pdf` that is really a PE/ELF/Mach-O binary or a script is deleted on arrival. A file that passes is then marked as having come from the internet (`Zone.Identifier` on Windows, `com.apple.quarantine` on macOS, and on Linux both the origin URL and GNOME's `download-uri` record), so the rest of the system treats it as untrusted too. **Keep anyway** on a refused row retries that one address, once, and the byte check still runs when it arrives |
+| Downloads | Executables, installers and macro-enabled Office documents are cancelled by name; every saved file's first bytes are then checked, so a `.pdf` that is really a PE/ELF/Mach-O binary or a script is deleted on arrival. A file that passes is then marked as having come from the internet (both the origin URL and GNOME's `download-uri` record), so the rest of the desktop treats it as untrusted too. **Keep anyway** on a refused row retries that one address, once, and the byte check still runs when it arrives |
 | Phishing | Hosts that mix Latin with a confusable script (`аpple.com`) are flagged in the address bar, and hostnames are always shown in punycode so a spoofed name cannot be read as the real one. Cited hosts (from a maintained malware/phishing hosts list, refreshed weekly) are never loaded at all: a top-level navigation or a redirect to one is replaced by a full-page warning |
 | DNS | Queries go through DNS-over-HTTPS (`secure` mode, two independent resolvers) instead of the plaintext system resolver |
 | Browsing data | Kept locally as JSON; the UI runs in a separate in-memory session, so page cookies are unreachable from the shell. Named profiles are separate data directories |
@@ -407,10 +392,9 @@ so it can be read and tested in one place.
 - **The default browser** is offered once on the welcome page and in a bar under
   the toolbar rather than as a modal, and can be asked for again from the menu or
   from Settings. It is the real setting on
-  each platform — `xdg-settings` with the `flint.desktop` entry on Linux, the
-  registered `http`/`https` handlers on macOS and Windows — and the answer is
-  reported honestly: where the system keeps the choice for itself (Windows,
-  usually) the browser says to pick Flint there instead of claiming success.
+  Linux — `xdg-settings` with the `flint.desktop` entry — and the answer is
+  reported honestly: a desktop that ignores the entry is reported as a refusal
+  instead of claiming success.
 - **Recently closed tabs and windows**: a toolbar button (and a section on the
   history page) that reopens a tab with its back/forward trail, scroll position
   and filled-in form fields. Closing a window with more than one tab in it is one
@@ -567,8 +551,6 @@ so it can be read and tested in one place.
 | DevTools | `Ctrl+Shift+I`, `F12` |
 | Stop loading / close find / leave fullscreen | `Esc` |
 
-On macOS `Cmd` replaces `Ctrl`.
-
 ## Internal pages
 
 `flint://welcome`, `flint://newtab`, `flint://bookmarks`, `flint://history`,
@@ -657,93 +639,15 @@ secure DNS had no consistent direction on these 1–14-resource pages, so the
 local filter test above is the better measure of that cost, and the resolver
 numbers are the cleaner DNS measure.
 
-## Rust migration
+## Performance benchmark
 
-`rust/flint-core` is the first crate of the move away from Electron. It holds
-only engine-independent decisions — URL admission, address-bar resolution,
-download safety, permissions, host classification, the phishing host list,
-idle-tab planning and profile validation — ported from `src/main/policy.js`,
-`phishing.js`, `sleep.js` and `store.js`. The Electron shell still ships. A
-wry/WebKitGTK spike was built in a Flatpak GNOME SDK: with one tab it used
-491.8 MB and reached first load in 94 ms, against 816.8 MB and 324 ms for
-Electron; with ten tabs it used 2328.9 MB against 1633.1 MB, because each tab
-gets its own web process. wry does not enable WebKit's sandbox by default, and
-it was off in that measurement; forcing it works but adds processes and load
-time. `.xpi`/DevTools parity is also missing. It failed the engine gates and is not
-being adopted; the harness and raw data are in `rust/spikes/wry-shell`. A CEF
-spike using the official Chromium-156 binary distribution and stock `cefsimple`
-was also measured: with ten native windows it used 2268.9 MB across 18
-processes, against 1628.4 MB / 14 processes for Electron, even with CEF's
-sandbox off. It is rejected too; both Rust-shell candidates failed the engine
-gates. The shipping browser stays on Electron, with `rust/flint-core` as its
-tested policy layer. Dropping Chromium without a measured replacement would
-still cost extension support and site isolation. Servo was added to the same gate
-on 2026-11-19 and is not adopted either, by inspection rather than by
-measurement: it has no per-site isolation or documented renderer sandbox yet, no
-WebExtensions path, and a compatibility record built one site at a time. The
-gate status and the conditions for reopening it are in [`rust/ENGINE.md`](rust/ENGINE.md).
-
-`npm run test:rust` runs both implementations over 426 shared cases and fails on
-disagreement, so the port cannot drift from the browser it is meant to replace.
-The crate is not packaged into the app and adds no runtime dependency.
 `npm run bench` records the Electron startup and memory baseline on this
 machine. The same benchmark is a CI gate: [`scripts/check-bench.cjs`](scripts/check-bench.cjs)
 takes the median of three runs and compares it with
 [`test/bench-baseline.json`](test/bench-baseline.json), failing only when a
 metric leaves its deliberately wide budget — 3x plus 2 s for a timing, 1.5x
 plus 96 MB for memory. `npm run check:bench -- bench.json` applies the same
-arithmetic locally. See [`rust/README.md`](rust/README.md) for the milestone order and
-[`rust/ENGINE.md`](rust/ENGINE.md) for the wry-vs-CEF gates and numbers.
-
-## Gecko (optional, not the shipping engine)
-
-Flint ships on Electron, and Electron cannot run Gecko: its API is Chromium's
-content layer, and Firefox has had no supported desktop embedding API since
-XULRunner was removed. A Gecko Flint is therefore a Firefox distribution, not a
-flag on this app.
-
-[`gecko/`](gecko/README.md) is that distribution layer: a `user.js` with
-resist-fingerprinting and letterboxing, telemetry and recommendations off,
-permanent private browsing, tracking protection and partitioned cookies,
-Mullvad DoH without fallback, WebRTC address limiting, NTLM and OS root
-certificates off, a `policies.json` for what only a distribution can lock (no
-Pocket, Sync or studies, HTTPS-Only, uBlock Origin force-installed), a
-phishing-shield WebExtension that replaces the Safe Browsing lookups the profile
-turns off, and Standard/Safer/Safest levels. [`gecko/FORK.md`](gecko/FORK.md) is
-what a branded Firefox fork would still need.
-
-```bash
-npm run gecko                                # hardened profile, standard level
-npm run gecko -- --security-level safer      # Standard, Safer or Safest
-npm run gecko:install                        # desktop entry and icon (Linux, no root)
-npm run gecko:uninstall                      # remove the menu entry
-npm run gecko -- --install-policies          # the lockable policy file (needs root)
-npm run gecko:xpi                            # package the phishing shield as an XPI
-npm run gecko:version                        # manifest, built XPI and AMO listing agree
-npm run test:gecko                           # prove a listed host is blocked in Firefox
-npm run bench:gecko                          # plain Firefox vs the Flint profile (needs Firefox)
-```
-
-`bench:gecko` runs a deterministic ten-page loopback corpus through a plain
-Firefox profile and the Flint profile, alternating the order, and reports cold
-start, per-page paint and the total. The committed baseline is
-`test/gecko-bench-baseline.json`; it is an offline profile comparison on one
-machine, not a public-site speed claim. Safest is excluded because the corpus
-reports its own paint through JavaScript.
-
-
-`--distribution-dir` writes the shield into a fork's `distribution/extensions`
-instead of generating an AMO policy, which is the path [`gecko/FORK.md`](gecko/FORK.md)
-describes; stock Firefox still needs a signature.
-
-The shield is **not published signed while this repository is private**, so a
-stock Firefox installs it only as a temporary add-on that disappears when the
-browser exits. Until a signed XPI and its forced-install URL are published, the
-Gecko profile has **no phishing protection** from the shield; the profile notes
-this rather than implying a protection it does not deliver.
-
-It does not change the Electron app, and it is not a substitute for the measured
-engine decision in [`rust/ENGINE.md`](rust/ENGINE.md).
+arithmetic locally.
 
 ## Verification
 
@@ -751,11 +655,9 @@ engine decision in [`rust/ENGINE.md`](rust/ENGINE.md).
 npm run lint      # every source and test file parses, then ESLint reads them
 npm run typecheck # the main process, the chrome UI and the preload bridge are checked as JavaScript (checkJs)
 npm run check:versions # package.json, the Arch PKGBUILD, the Flatpak metadata and the tag agree
-npm run test:rust # Rust core agrees with the shipping JavaScript on 426 cases
 npm run bench     # Electron startup and memory baseline (needs Xvfb)
 npm run check:bench -- bench.json # compare saved runs with the CI budget
-npm run bench:gecko # Gecko cold-start/page profile benchmark (needs Firefox)
-npm test          # 446 unit tests: policy, client hints, user agent, keybindings, settings, themes and their contrast, start-page choices, news feed parsing, weather, error-log redaction, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts and remapping, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, remote feed health, source rules, the Gecko profile, phishing extension, XPI packaging, fork packaging, version sync and security levels
+npm test          # 391 unit tests: policy, client hints, user agent, keybindings, settings, themes and their contrast, start-page choices, news feed parsing, weather, error-log redaction, sleep, https, add-ons, zoom, downloads, icons, store, bookmark folders, pinned tabs, vertical tabs, profile names, security, shortcuts and remapping, menu, sign-in, suggestions, phishing list, Safe Browsing hashing, prefix lists and lookups, bookmark import, default-browser detection, AppImage desktop entry, the install script, package repository and RPM signing, AUR recipe rendering, Flatpak CI staging, version consistency, update-feed metadata, README counts, remote feed health and source rules
 npm run test:rpm  # real rpmbuild/rpmsign smoke test (needs rpm; CI installs it)
 test/repo-install.sh # signed apt/dnf installs in containers (needs Docker)
 npm run test:e2e  # 515 checks against the real browser (needs a display; Xvfb on Linux)
@@ -784,29 +686,21 @@ than asserting one, and it is not part of CI for the same reason.
 
 Everything here that is about this repository's own correctness runs
 in CI — [`.github/workflows/ci.yml`](.github/workflows/ci.yml) on
-every push to `main` and every pull request — as ten jobs: the parse, lint, typecheck,
-version check and unit suite together; the Rust policy crate against the
-JavaScript it mirrors; the Gecko profile, extension and a phishing-shield run
-inside Firefox (the Gecko *benchmark* is not in that job: it needs its own
-Firefox install and is not a pass/fail check); the same unit suite plus an
-unpacked package on Windows and macOS
-(one matrix job, two runners), which also launches the packaged application; the
-offline performance budget (three runs, median, wide allowances); the real
-`rpmbuild`/`rpmsign` smoke test; the apt/dnf installs in clean Debian and Fedora
-containers; the Flatpak manifest, generated sources, an offline build and a
-launch check; and the end-to-end suite under Xvfb. The workflow can also be started by hand now. The parse check runs
-first and covers every file, including modules neither suite happens to import
-yet, and ESLint runs beside it over the same tree and the two suites; the
-`checkJs` pass then typechecks the main process, which is where the browser's
-policy, sessions and IPC live. The two counts in the block above are compared with what the suites
-actually ran, so adding a test means updating the README in the same change.
-The AppImage desktop-entry and `install.sh` checks are Linux-only and report as
-skipped on the other two runners, which still counts them in the total; the
-package check builds `--dir` on each of those runners, so the Windows unpacked
-tree and the macOS `.app` are produced on the platform that runs them.
-The release workflow calls that same file, so a tag is gated on exactly what a
-pull request is. `check:feeds` is the one check in CI outside that gate: its own
-workflow runs it weekly, so a dead source is a named failure on a Monday instead
+every push to `main` and every pull request — as Linux jobs: the parse, lint,
+typecheck, version check and unit suite together; the offline performance
+budget (three runs, median, wide allowances); the real `rpmbuild`/`rpmsign` smoke
+test; the apt/dnf installs in clean Debian and Fedora containers; the Flatpak
+manifest, generated sources, an offline build and a launch check; and the
+end-to-end suite under Xvfb. The workflow can also be started by hand. The parse
+check runs first and covers every file, including modules neither suite happens
+to import yet, and ESLint runs beside it over the same tree and the two suites;
+the `checkJs` pass then typechecks the main process, which is where the browser's
+policy, sessions and IPC live. The two counts in the block above are compared
+with what the suites actually ran, so adding a test means updating the README in
+the same change. The release workflow calls that same file, so a tag is gated on
+exactly what a pull request is. `check:feeds` is the one check in CI outside that
+gate: its own workflow runs it weekly, so a dead source is a named failure on a
+Monday instead
 of a line in a log nobody reads.
 
 The unit suite covers URL resolution, permission decisions, the installer script
@@ -830,8 +724,7 @@ cleaned and capped, a truncated link skipped and a file of 2250 links held to th
 store's own cap), the default-browser check (which desktop entry counts as Flint,
 what a `xdg-settings` answer means, the mime-handler fallback, a desktop that
 refuses the change reported as a refusal, an unpackaged build refusing to name an
-entry it does not install, and macOS/Windows reading Electron's handler
-registration), the AppImage desktop entry (an `Exec` line that quotes spaces and
+entry it does not install), the AppImage desktop entry (an `Exec` line that quotes spaces and
 quotes, the icon written beside it, a second install replacing the first rather
 than adding one, a missing icon still leaving a usable entry, a desktop without
 `update-desktop-database` not failing the install, and a non-AppImage writing
@@ -1003,8 +896,8 @@ npm run dist       # AppImage, .deb and .rpm under dist/
 npm run dist:dir   # unpacked build, faster for checking packaging
 ```
 
-`electron-builder` config lives in `package.json` (AppImage, deb, rpm, dmg,
-nsis), with icons generated from [`assets/flint.svg`](assets/flint.svg).
+`electron-builder` config lives in `package.json` (AppImage, deb, rpm),
+with icons generated from [`assets/flint.svg`](assets/flint.svg).
 
 The rpm target goes through `rpmbuild`, so it needs that tool installed
 (`sudo apt install rpm`, or `rpm-tools` on Arch); the other two build anywhere.
@@ -1026,7 +919,7 @@ is opened by the first normal window, including when Flint is already running.
 The packaged binary has Electron's fuses set (`build.electronFuses`):
 `ELECTRON_RUN_AS_NODE`, `NODE_OPTIONS` and `--inspect` are all refused, the
 cookie store is encrypted with the OS keychain, and the app loads only from an
-`app.asar` whose integrity Electron checks on macOS and Windows. Cookie
+`app.asar` whose integrity Electron checks at startup. Cookie
 encryption is one-way — a build with the fuse off cannot read a profile the
 fused build wrote — which is why it is set in the packaged configuration and
 not toggled per release.
@@ -1064,17 +957,14 @@ is not public HTTPS.
 
 Each release build verifies the feed it just wrote: every `latest*.yml`
 checksum and size against the artifact it names, and the packaged
-`app-update.yml` against this repository. When a signing secret is set it also
-proves the artifact was signed — a macOS app carrying a Developer ID signature
-(with a stapled app when notarized), or a Windows installer whose Authenticode
-signature verifies. The checks read `dist/` after `electron-builder --publish`,
-which is what writes those files; `npm run dist:dir` does not.
+`app-update.yml` against this repository. The checks read `dist/` after
+`electron-builder --publish`, which is what writes those files; `npm run dist:dir`
+does not.
 
 Once the release is published, [`.github/workflows/verify-release.yml`](.github/workflows/verify-release.yml)
-downloads the published assets and checks them again: every `latest*.yml`
-checksum and size, the attached `PKGBUILD` against the published AppImage, and
-the macOS and Windows signatures when certificates are configured. It can also
-be run by hand with a tag.
+downloads the published assets and checks them again: the `latest-linux.yml`
+checksum and size and the attached `PKGBUILD` against the published AppImage. It
+can also be run by hand with a tag.
 
 CI also lints the Flatpak manifest with Flathub's linter, validates the
 AppStream metadata offline, regenerates `node-sources.json` to prove it matches
@@ -1085,21 +975,17 @@ downloads are cached between runs, and the resulting bundle is launched under
 Xvfb to prove it starts.
 
 Pushing a `v*` tag runs [`.github/workflows/release.yml`](.github/workflows/release.yml),
-which builds all three platforms and publishes to GitHub Releases — that release is
-also the update feed. Signing uses these repository secrets, and is skipped
-cleanly when they are absent:
-
-- `CSC_LINK`, `CSC_KEY_PASSWORD` — code-signing certificate (macOS `.p12`, Windows)
-- `APPLE_ID`, `APPLE_APP_SPECIFIC_PASSWORD`, `APPLE_TEAM_ID` — macOS notarization
+which builds the Linux packages and publishes to GitHub Releases — that release
+is also the update feed. Signing uses the repository secrets in
+[RELEASING.md](RELEASING.md), and is skipped cleanly when they are absent.
 
 What has to be true before a tag is pushed — signing, the update feed, the
-per-platform smoke test — is a checklist in [RELEASING.md](RELEASING.md).
+smoke test — is a checklist in [RELEASING.md](RELEASING.md).
 
 The update feed is fixed when the app is built; the updater does not accept a
 feed URL from the environment. Update metadata is fetched over HTTPS and
-payloads are verified against its sha512 (plus the installer signature on
-macOS/Windows). Linux has no OS-level artifact check, which the signing plan
-in [RELEASING.md](RELEASING.md) covers.
+payloads are verified against its sha512. Linux has no OS-level artifact check,
+which the signing plan in [RELEASING.md](RELEASING.md) covers.
 
 Encrypted DNS is on by default. `FLINT_DNS_MODE=automatic` falls back to the
 system resolver when the DoH endpoints are unreachable (captive portals, some
@@ -1221,10 +1107,9 @@ executable — because choosing a local file is your decision, not a silent
 - Sleeping is incremental: one sweep a minute, at most four tabs each, so twenty
   idle tabs take about five minutes to all go — and a tab must have been in the
   background for a minute before it can be released even when memory is tight.
-- Unsigned builds unless the signing secrets above are configured. The supported
-set is x64 Linux, x64 Windows and arm64 macOS; the macOS dmg is built on the
-arm64 `macos-latest` runner, so an Intel Mac has nothing to install, and arm64
-Linux/Windows are not built.
+- **Linux only.** The supported set is x64 Linux; Windows and macOS are not
+  supported and no builds are made for them. Unsigned builds unless the signing
+  secrets in [RELEASING.md](RELEASING.md) are configured.
 - The one-command installer is Linux only, and it installs what a release
   publishes: a release from before `SHA256SUMS` was attached has to be
   downloaded by hand, or installed with `--no-verify`. The AppImage it places in
@@ -1237,11 +1122,10 @@ Linux/Windows are not built.
 - The e2e harness needs a display. It runs under `xvfb-run` locally and on
   GitHub's Ubuntu runners, where the workflow makes Electron's sandbox helper
   setuid first because those runners restrict unprivileged user namespaces;
-  `--no-sandbox` is what the suite exists to avoid. The Windows and macOS
-  runners draw it on their own display, so the same suite runs there, and the
-  release workflow calls the same file, so a tagged build is gated on it too.
-  What still differs by platform is the window manager: the suite asserts
-  behaviour, not how a given compositor animates a fullscreen transition.
+  `--no-sandbox` is what the suite exists to avoid. The release workflow calls
+  the same file, so a tagged build is gated on it too. What still differs is the
+  window manager: the suite asserts behaviour, not how a given compositor
+  animates a fullscreen transition.
 - Auto-update is tested against a local HTTPS feed (`npm run test:update`), which
   covers the metadata, the download and a refused checksum, but not a live
   GitHub release: the first real update of a published build is still a manual

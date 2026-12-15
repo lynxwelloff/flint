@@ -83,7 +83,6 @@ if (process.argv.includes('--install')) {
     getStore,
     openFromCommandLine,
     openWindow,
-    windowCount,
   } = require('./browser');
   const { warmBlocker } = require('./blocker');
   const { warmPhishingList } = require('./phishing');
@@ -133,22 +132,10 @@ if (process.argv.includes('--install')) {
 
   app.on('window-all-closed', () => {
     flushStore();
-    // On macOS closing the last window leaves the app running, and `activate`
-    // opens a new one; everywhere else there is nothing left to do.
-    if (process.platform !== 'darwin') app.quit();
+    app.quit();
   });
 
   app.on('before-quit', () => flushStore());
-
-  app.on('activate', () => {
-    if (!windowCount()) {
-      openWindow({ show: true }).catch((error) =>
-        console.error(`[${brand.slug}] window failed:`, error),
-      );
-    } else {
-      focusExistingWindow();
-    }
-  });
 
   app
     .whenReady()

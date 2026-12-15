@@ -12,8 +12,7 @@
  *     moved somewhere else.
  *
  * A binding is stored as one canonical string, `Mod+Shift+T`, where `Mod` is
- * Ctrl on Linux and Windows and Command on macOS. Keeping it platform-neutral in
- * the profile means one profile opened on another platform still makes sense.
+ * Ctrl on Linux.
  *
  * What is deliberately fixed: `Escape`, the F-keys, `Mod`+1..9 (tab positions),
  * tab moving, hard reload, print-to-PDF, devtools and pinning. Those are either
@@ -185,17 +184,14 @@ function buildSpec({ mod, shift, alt, key }) {
 
 /**
  * The binding a keystroke describes, for comparison with a stored one.
- * `platform` is injected so the macOS Command key can be tested anywhere.
  *
- * @param {{key?: string, control?: boolean, meta?: boolean, shift?: boolean, alt?: boolean}} input
- * @param {string} [platform]
+ * @param {{key?: string, control?: boolean, shift?: boolean, alt?: boolean}} input
  * @returns {string}
  */
-function specFromInput(input, platform = process.platform) {
+function specFromInput(input) {
   const key = canonicalKey(input?.key);
   if (!key) return '';
-  const mod = platform === 'darwin' ? Boolean(input?.meta) : Boolean(input?.control);
-  return buildSpec({ mod, shift: Boolean(input?.shift), alt: Boolean(input?.alt), key });
+  return buildSpec({ mod: Boolean(input?.control), shift: Boolean(input?.shift), alt: Boolean(input?.alt), key });
 }
 
 /** The default spec for every command, for conflict checks and reset. */
@@ -213,20 +209,17 @@ const DEFAULTS = defaultSpecs();
 
 /**
  * The parts of a binding as a person reads them, e.g. `['Ctrl', 'Shift', 'T']`.
- * macOS shows the Command glyph, because the key that is actually pressed is
- * the Command key there.
  *
  * @param {string} spec
- * @param {{mac?: boolean}} [options]
  * @returns {string[]}
  */
-function shortcutParts(spec, { mac = process.platform === 'darwin' } = {}) {
+function shortcutParts(spec) {
   const parsed = parseShortcut(spec);
   if (!parsed) return [];
   const parts = [];
-  if (parsed.mod) parts.push(mac ? '\u2318' : 'Ctrl');
-  if (parsed.shift) parts.push(mac ? '\u21e7' : 'Shift');
-  if (parsed.alt) parts.push(mac ? '\u2325' : 'Alt');
+  if (parsed.mod) parts.push('Ctrl');
+  if (parsed.shift) parts.push('Shift');
+  if (parsed.alt) parts.push('Alt');
   parts.push(displayKey(parsed.key));
   return parts;
 }

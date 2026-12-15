@@ -2459,7 +2459,7 @@ function settingsPage({
         (choice) =>
           `<option value="${choice}"${choice === mods ? ' selected' : ''}>${choice.replace(
             'Mod',
-            process.platform === 'darwin' ? 'Cmd' : 'Ctrl',
+            'Ctrl',
           )}</option>`,
       )
       .join('');

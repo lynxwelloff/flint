@@ -55,8 +55,7 @@ and is never written to the profile.
 
 ## Kept on this machine, and nowhere else
 
-In the profile directory for your platform (`~/.config/Flint` on Linux,
-`~/Library/Application Support/Flint` on macOS, `%APPDATA%\Flint` on Windows).
+In the profile directory (`~/.config/Flint` on Linux).
 A named profile gets its own directory under `profiles/<id>`; the default
 profile keeps the original path. `profiles.json` stores only each profile's id
 and chosen name — no browsing data is kept in it, and nothing is copied between

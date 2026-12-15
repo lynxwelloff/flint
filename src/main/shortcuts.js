@@ -31,7 +31,7 @@ function attachShortcuts(webContents, actions, { getShortcuts = () => ({}) } = {
       }
     }
 
-    const mod = process.platform === 'darwin' ? input.meta : input.control;
+    const mod = input.control;
     const key = typeof input.key === 'string' ? input.key : '';
     const lower = key.toLowerCase();
 

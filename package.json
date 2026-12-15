@@ -16,14 +16,6 @@
   },
   "scripts": {
     "start": "electron .",
-    "gecko": "node scripts/flint-gecko.cjs",
-    "gecko:install": "node scripts/install-gecko.cjs",
-    "gecko:uninstall": "node scripts/install-gecko.cjs --uninstall",
-    "gecko:xpi": "node scripts/build-gecko-xpi.cjs",
-    "gecko:xpi:sign": "node scripts/build-gecko-xpi.cjs --sign",
-    "gecko:version": "node scripts/check-gecko-version.cjs",
-    "gecko:fork": "node scripts/prepare-gecko-fork.cjs",
-    "test:gecko": "node test/gecko-e2e.cjs",
     "dev": "electron . --dev",
     "lint": "node scripts/check-syntax.cjs && eslint .",
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.renderer.json",
@@ -32,14 +24,12 @@
     "check:readme": "node scripts/check-readme-counts.cjs",
     "check:bench": "node scripts/check-bench.cjs",
     "test": "node --test test/unit/*.test.cjs",
-    "test:rust": "node scripts/check-rust-policy.cjs",
     "test:rpm": "node test/rpm-signing.cjs",
     "test:e2e": "xvfb-run -a electron test/e2e.cjs",
     "test:update": "xvfb-run -a electron test/update-feed.cjs",
     "test:addons": "xvfb-run -a electron test/addons-smoke.cjs",
     "bench": "xvfb-run -a electron test/bench.cjs",
     "bench:network": "xvfb-run -a electron test/bench-network.cjs",
-    "bench:gecko": "node scripts/bench-gecko.cjs",
     "check:feeds": "node scripts/check-feeds.cjs",
     "dist": "electron-builder --linux",
     "dist:dir": "electron-builder --dir",
@@ -57,8 +47,7 @@
     "electron-builder": "^26.18.0",
     "eslint": "^9.39.5",
     "globals": "^17.14.0",
-    "typescript": "^5.9.3",
-    "web-ext": "^10.8.0"
+    "typescript": "^5.9.3"
   },
   "build": {
     "appId": "io.github.lynxwelloff.flint",
@@ -81,9 +70,6 @@
       "src/**/*",
       "assets/**/*",
       "!assets/screenshots/**",
-      "scripts/flint-gecko.cjs",
-      "gecko/profile/user.js",
-      "gecko/policies.json",
       "package.json",
       "THIRD_PARTY_NOTICES.md"
     ],
@@ -111,28 +97,6 @@
       },
       "synopsis": "Fast, security-hardened web browser",
       "maintainer": "Flint <344101452+lynxwelloff@users.noreply.github.com>"
-    },
-    "mac": {
-      "target": [
-        {
-          "target": "dmg",
-          "arch": [
-            "arm64"
-          ]
-        }
-      ],
-      "category": "public.app-category.utilities",
-      "hardenedRuntime": true
-    },
-    "win": {
-      "target": [
-        "nsis"
-      ]
-    },
-    "nsis": {
-      "oneClick": false,
-      "perMachine": false,
-      "allowToChangeInstallationDirectory": true
     }
   }
 }

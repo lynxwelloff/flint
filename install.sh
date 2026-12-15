@@ -95,7 +95,7 @@ done
 # ---------- what this machine is ----------
 
 [ "$(uname -s)" = "Linux" ] ||
-  die "this installer is for Linux; the macOS dmg and Windows installer are on https://github.com/$REPO/releases"
+  die "this installer is for Linux only; releases are at https://github.com/$REPO/releases"
 
 case "$(uname -m)" in
   x86_64 | amd64) ;;
