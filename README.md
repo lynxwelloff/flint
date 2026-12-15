@@ -427,7 +427,8 @@ so it can be read and tested in one place.
   toolbar gives each folder one chip that opens its pages, and shows the pages
   in no folder beside it — it is off until switched on in Settings, stays out of
   the way when nothing is kept, scrolls sideways instead of pushing the toolbar
-  around, and opens a bookmark in a background tab on a middle-click. Imported
+  around, and opens a bookmark in a background tab on a middle-click or
+  Ctrl+click. Imported
   pages arrive ungrouped and are sorted afterwards.  **History** (`Ctrl+H`,
   `flint://history`) has the same search, delete and clear-all. Both pages can
   also write out what they keep — bookmarks as the `bookmarks.html` another

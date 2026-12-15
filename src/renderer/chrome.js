@@ -273,7 +273,16 @@ function renderBookmarksBar() {
     const chip = element('button', 'bookmark-chip', label);
     chip.type = 'button';
     chip.title = `${label}\n${bookmark.url}`;
-    chip.addEventListener('click', () => api.openBookmark(bookmark.url));
+    chip.addEventListener('click', (event) => {
+      // Ctrl+click (or Cmd+click) follows the browser convention: open the page
+      // in a background tab and leave the page you are reading in front.
+      if (event.ctrlKey || event.metaKey) {
+        event.preventDefault();
+        api.openBookmark(bookmark.url, { background: true });
+        return;
+      }
+      api.openBookmark(bookmark.url);
+    });
     chip.addEventListener('auxclick', (event) => {
       if (event.button !== 1) return;
       event.preventDefault();
