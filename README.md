@@ -110,7 +110,7 @@ it. Running the AppImage without the flag still works and writes nothing.
 
 Flint has no official pacman package. An AUR recipe for the binary package
 `flint-browser-bin` is in `packaging/aur/flint-browser-bin`; it is not submitted
-yet and needs the published release asset first. The `flint` name is already an
+with the AUR yet. The `flint` name is already an
 official Arch library package, so the browser uses `flint-browser-bin` in the
 AUR. The AppImage is the simplest install on Arch Linux and the distributions
 built on it — Omarchy, EndeavourOS, CachyOS, Manjaro, Garuda Linux and the rest.
@@ -152,8 +152,8 @@ update-desktop-database ~/.local/share/applications 2>/dev/null || true
 ```
 
 Your profile at `~/.config/Flint` is not touched; delete it separately if you
-want a clean start. The AppImage does not self-update until a published release
-feed exists, and it is not updated by `pacman -Syu`.
+want a clean start. The AppImage updates itself from the release feed when a
+new version is published, and it is not updated by `pacman -Syu`.
 
 `fuse2`, not `fuse3`, is what the AppImage runtime needs. If it reports that
 `libfuse.so.2` is missing, install `fuse2` rather than running the browser as
@@ -203,8 +203,8 @@ profile in `~/.config/Flint` alone.
 The AUR recipe is in `packaging/aur/flint-browser-bin` and installs the same
 tree from the release AppImage, without FUSE at runtime. It checks the AppImage
 SHA-256, installs under `/opt/flint`, links `/usr/bin/flint`, adds the desktop
-entry and icon, and removes the updater feed so pacman owns the files. Publish
-the GitHub release before submitting the recipe; the package name is
+entry and icon, and removes the updater feed so pacman owns the files. The
+release asset it downloads is published; the package name is
 `flint-browser-bin` because `flint` already belongs to an official Arch library
 package. Converting the `.deb` with `debtap` is not a supported install. A
 Flathub recipe is in `packaging/flatpak`.
