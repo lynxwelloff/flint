@@ -18,8 +18,12 @@ effort went into the policies layered on top of the engine.
 ## Screenshots
 
 <p align="center">
-  <img src="assets/screenshots/browsing.png" width="49%" alt="A page open with ten tracker requests stopped, listed by host in the shield panel">
+  <img src="assets/screenshots/welcome.png" width="49%" alt="The welcome page: import bookmarks, make Flint the default browser, or install YouTube Cleanup">
   <img src="assets/screenshots/newtab.png" width="49%" alt="The start page: the Flint mark and one search field">
+</p>
+<p align="center">
+  <img src="assets/screenshots/browsing.png" width="49%" alt="A page open with eight tracker requests stopped, listed by host in the shield panel">
+  <img src="assets/screenshots/addons.png" width="49%" alt="Add-ons: uBlock Origin and SponsorBlock installed from addons.mozilla.org, with the permissions each asked for">
 </p>
 <p align="center">
   <img src="assets/screenshots/settings.png" width="49%" alt="Settings: the built-in themes, the theme studio and the accent colours">

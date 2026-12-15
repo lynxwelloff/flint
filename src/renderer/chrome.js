@@ -116,6 +116,7 @@ let bookmarks = [];
 let bookmarkFolders = [];
 let bookmarksBarEnabled = false;
 let bookmarksSignature = '';
+let appliedTheme = '';
 
 /** Icons arrive per host, once, instead of riding along in every state message. */
 const favicons = new Map();
@@ -140,6 +141,16 @@ function shortcutTitle(base, command) {
 
 function applyTheme(theme) {
   if (!theme) return;
+  // Every state message carries the theme, but only a real change should touch
+  // the stylesheet: rewriting the custom properties restyles the whole chrome.
+  let signature = '';
+  try {
+    signature = JSON.stringify(theme);
+  } catch {
+    signature = '';
+  }
+  if (signature && signature === appliedTheme) return;
+  appliedTheme = signature;
   for (const key of Object.keys(shortcutLabels)) delete shortcutLabels[key];
   if (theme.shortcuts && typeof theme.shortcuts === 'object') {
     for (const [command, label] of Object.entries(theme.shortcuts)) {
@@ -319,8 +330,23 @@ function audioButton() {
  * made the UI do work proportional to the tab count on every tick.
  */
 const tabNodes = new Map();
+/** Child elements of each tab node, so a state update does not query the DOM again. */
+const tabParts = new Map();
+
+function setText(node, value) {
+  if (node.textContent !== value) node.textContent = value;
+}
+
+function setAttr(node, name, value) {
+  if (node.getAttribute(name) !== value) node.setAttribute(name, value);
+}
+
+function setTitle(node, value) {
+  if (node.title !== value) node.title = value;
+}
 
 function createTabNode(tab) {
+  const parts = {};
   const node = element('div', 'tab');
   node.dataset.id = String(tab.id);
   node.setAttribute('role', 'tab');
@@ -334,9 +360,13 @@ function createTabNode(tab) {
   icon.alt = '';
   icon.decoding = 'async';
   icon.draggable = false;
-  node.append(icon, element('span', 'tab-title', tab.title || 'New tab'));
+  const title = element('span', 'tab-title', tab.title || 'New tab');
+  node.append(icon, title);
+  parts.icon = icon;
+  parts.title = title;
 
   const audio = audioButton();
+  parts.audio = audio;
   audio.addEventListener('click', (event) => {
     // Muting is not selecting: the page you are reading stays in front. The
     // button's own appearance comes from the next state message, not from here.
@@ -348,11 +378,13 @@ function createTabNode(tab) {
   const close = element('button', 'tab-close', '\u00d7');
   close.type = 'button';
   close.title = shortcutTitle('Close tab', 'closeTab');
+  parts.close = close;
   close.addEventListener('click', (event) => {
     event.stopPropagation();
     api.closeTab(Number(node.dataset.id));
   });
   node.append(close);
+  tabParts.set(node, parts);
 
   node.addEventListener('click', () => api.selectTab(Number(node.dataset.id)));
   node.addEventListener('auxclick', (event) => {
@@ -381,45 +413,46 @@ function createTabNode(tab) {
 }
 
 function updateTabNode(node, tab) {
+  const parts = tabParts.get(node);
+  if (!parts) return;
   const label = tab.title || 'New tab';
-  const title = node.querySelector('.tab-title');
-  if (title.textContent !== label) title.textContent = label;
+  const { title, icon, audio, close } = parts;
+  setText(title, label);
   // A sleeping tab has no page behind it until it is clicked, so say so rather
   // than letting it look like a tab that simply will not respond.
   const tooltip = tab.sleeping ? `${label} — sleeping, click to reload` : label;
-  if (node.title !== tooltip) node.title = tooltip;
+  setTitle(node, tooltip);
 
-  const icon = node.querySelector('.tab-icon');
   const data = (tab.host && favicons.get(tab.host)) || '';
   if (data) {
     if (icon.getAttribute('src') !== data) icon.setAttribute('src', data);
-    icon.classList.remove('placeholder');
+    if (icon.classList.contains('placeholder')) icon.classList.remove('placeholder');
   } else {
     if (icon.hasAttribute('src')) icon.removeAttribute('src');
-    icon.classList.add('placeholder');
+    if (!icon.classList.contains('placeholder')) icon.classList.add('placeholder');
   }
 
   node.classList.toggle('active', Boolean(tab.active));
   node.classList.toggle('loading', Boolean(tab.loading));
   node.classList.toggle('sleeping', Boolean(tab.sleeping));
   node.classList.toggle('pinned', Boolean(tab.pinned));
-  node.setAttribute('aria-selected', tab.active ? 'true' : 'false');
+  setAttr(node, 'aria-selected', tab.active ? 'true' : 'false');
   // A pinned tab draws no title, so its name has to come from somewhere.
-  if (tab.pinned) node.setAttribute('aria-label', `${label}, pinned`);
-  else node.removeAttribute('aria-label');
+  if (tab.pinned) setAttr(node, 'aria-label', `${label}, pinned`);
+  else if (node.hasAttribute('aria-label')) node.removeAttribute('aria-label');
 
-  const audio = node.querySelector('.tab-audio');
   const muted = Boolean(tab.muted);
   audio.classList.toggle('on', Boolean(tab.audible) || muted);
   audio.classList.toggle('muted', muted);
-  audio.setAttribute('aria-pressed', muted ? 'true' : 'false');
-  audio.title = muted ? 'Unmute tab' : 'Mute tab';
-  audio.setAttribute('aria-label', `${muted ? 'Unmute' : 'Mute'} ${label}`);
+  setAttr(audio, 'aria-pressed', muted ? 'true' : 'false');
+  setTitle(audio, muted ? 'Unmute tab' : 'Mute tab');
+  setAttr(audio, 'aria-label', `${muted ? 'Unmute' : 'Mute'} ${label}`);
 
-  const close = node.querySelector('.tab-close');
-  const closeLabel = `Close ${label}`;
-  if (close.getAttribute('aria-label') !== closeLabel) close.setAttribute('aria-label', closeLabel);
+  setAttr(close, 'aria-label', `Close ${label}`);
 }
+
+let tabsOrderKey = '';
+let scrolledActiveId = null;
 
 function renderTabs() {
   const seen = new Set();
@@ -441,21 +474,27 @@ function renderTabs() {
     if (seen.has(id)) continue;
     node.remove();
     tabNodes.delete(id);
+    tabParts.delete(node);
   }
 
   // The strip scrolls once the tabs no longer fit, and the new-tab button now
   // sits against the last tab instead of the far edge: activating a tab that is
   // scrolled out of sight would hide the very tab the button sits next to, so
   // bring it back into view. Only when it is actually outside, so a click on a
-  // visible tab never nudges the strip.
-  const activeNode = state.active ? tabNodes.get(state.active.id) : null;
-  if (activeNode) {
+  // visible tab never nudges the strip. Measuring forces a layout, so do it only
+  // when the active tab or the order changed, not on every title or shield tick.
+  const activeId = state.active ? state.active.id : null;
+  const orderKey = state.tabs.map((tab) => tab.id).join(',');
+  const activeNode = activeId != null ? tabNodes.get(activeId) : null;
+  if (activeNode && (activeId !== scrolledActiveId || orderKey !== tabsOrderKey)) {
     const nodeRect = activeNode.getBoundingClientRect();
     const listRect = tabsEl.getBoundingClientRect();
     if (nodeRect.left < listRect.left - 1 || nodeRect.right > listRect.right + 1) {
       activeNode.scrollIntoView({ inline: 'nearest', block: 'nearest' });
     }
   }
+  scrolledActiveId = activeId;
+  tabsOrderKey = orderKey;
 }
 
 // ---------- dragging tabs ----------
@@ -704,8 +743,8 @@ function renderToolbar() {
   forwardButton.disabled = !active?.canGoForward;
 
   reloadButton.classList.toggle('stop', Boolean(active?.loading));
-  reloadButton.title = active?.loading ? 'Stop (Esc)' : 'Reload (Ctrl+R)';
-  reloadButton.setAttribute('aria-label', active?.loading ? 'Stop loading' : 'Reload');
+  setTitle(reloadButton, active?.loading ? 'Stop (Esc)' : 'Reload (Ctrl+R)');
+  setAttr(reloadButton, 'aria-label', active?.loading ? 'Stop loading' : 'Reload');
 
   if (!editing) {
     const value = active?.displayUrl ?? '';
@@ -719,7 +758,7 @@ function renderToolbar() {
   // confused at a glance.
   const homograph = active?.hostRisk === 'homograph';
   riskBadge.classList.toggle('on', homograph);
-  riskBadge.setAttribute('aria-label', homograph ? 'Suspicious address: mixed alphabets' : '');
+  setAttr(riskBadge, 'aria-label', homograph ? 'Suspicious address: mixed alphabets' : '');
 
   // A failed load shows an error page; the address in the bar is the one that
   // failed, so no verdict about its connection can be given — reporting "not
@@ -733,8 +772,9 @@ function renderToolbar() {
         : active.secure
           ? 'secure'
           : 'insecure';
-  omnibox.dataset.security = level;
-  security.title =
+  if (omnibox.dataset.security !== level) omnibox.dataset.security = level;
+  setTitle(
+    security,
     level === 'secure'
       ? 'Encrypted connection (HTTPS) with a valid certificate'
       : level === 'insecure'
@@ -743,22 +783,24 @@ function renderToolbar() {
           ? 'Flint page stored on this machine — no network access'
           : level === 'failed'
             ? 'This page did not load'
-            : 'No page loaded';
+            : 'No page loaded',
+  );
 
   bookmarkButton.hidden = !active?.canBookmark;
   bookmarkButton.disabled = !active?.canBookmark;
   bookmarkButton.classList.toggle('on', Boolean(active?.bookmarked));
-  bookmarkButton.setAttribute('aria-pressed', active?.bookmarked ? 'true' : 'false');
-  bookmarkButton.title = active?.bookmarked
-    ? 'Edit bookmark (Ctrl+D)'
-    : 'Bookmark this page (Ctrl+D)';
+  setAttr(bookmarkButton, 'aria-pressed', active?.bookmarked ? 'true' : 'false');
+  setTitle(
+    bookmarkButton,
+    active?.bookmarked ? 'Edit bookmark (Ctrl+D)' : 'Bookmark this page (Ctrl+D)',
+  );
 
   // Zoom is per site and remembered, so the chip doubles as the way to undo it.
   const zoom = Number(active?.zoom ?? 1);
   const zoomOff = !Number.isFinite(zoom) || Math.abs(zoom - 1) < 0.001;
   zoomButton.hidden = zoomOff;
-  zoomButton.textContent = zoomOff ? '' : `${Math.round(zoom * 100)}%`;
-  zoomButton.title = `Page zoom ${Math.round(zoom * 100)}% — click to reset (Ctrl+0)`;
+  setText(zoomButton, zoomOff ? '' : `${Math.round(zoom * 100)}%`);
+  setTitle(zoomButton, `Page zoom ${Math.round(zoom * 100)}% — click to reset (Ctrl+0)`);
 
   renderDownloadsButton();
   renderClosedButton();
@@ -768,14 +810,20 @@ function renderToolbar() {
   // A paused site has a zero count, which would otherwise hide the shield and
   // leave the pause with no visible state anywhere in the chrome.
   shieldButton.hidden = blocked === 0 && !paused && !panelOpen;
-  shieldButton.dataset.paused = paused ? 'true' : 'false';
-  shieldCount.textContent = paused ? '×' : String(blocked);
-  shieldButton.title = paused
-    ? 'Ad blocking is paused on this site — click to resume'
-    : `${blocked} tracker${blocked === 1 ? '' : 's'} and ad request${
-        blocked === 1 ? '' : 's'
-      } blocked on this page`;
-  shieldButton.setAttribute(
+  if (shieldButton.dataset.paused !== (paused ? 'true' : 'false')) {
+    shieldButton.dataset.paused = paused ? 'true' : 'false';
+  }
+  setText(shieldCount, paused ? '×' : String(blocked));
+  setTitle(
+    shieldButton,
+    paused
+      ? 'Ad blocking is paused on this site — click to resume'
+      : `${blocked} tracker${blocked === 1 ? '' : 's'} and ad request${
+          blocked === 1 ? '' : 's'
+        } blocked on this page`,
+  );
+  setAttr(
+    shieldButton,
     'aria-label',
     paused ? 'Ad blocking paused on this site' : `${blocked} requests blocked on this page`,
   );

@@ -217,6 +217,7 @@ const STYLE = `
     animation-duration: 140ms;
   }
 
+  html { background: var(--bg); }
   body {
     margin: 0; background: var(--bg); color: var(--text);
     font: 14px/1.55 -apple-system, "Segoe UI", Inter, system-ui, sans-serif;
@@ -459,7 +460,8 @@ const STYLE = `
   .addon-desc { margin: 5px 0 0; color: var(--muted); font-size: 12.5px; }
   .addon-actions { display: flex; gap: 8px; margin-top: 13px; }
   .addon-actions .action { padding: 5px 13px; font-size: 12px; cursor: pointer; }
-  .pick { display: flex; align-items: center; gap: 10px; margin: -6px 0 18px; }
+  .pick { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: -6px 0 18px; }
+  .pick-pair { display: flex; flex: 1 1 420px; align-items: center; gap: 10px; min-width: 0; }
   .pick .action { padding: 6px 13px; font-size: 12px; }
   .pick-hint { color: var(--faint); font-size: 11.5px; }
   .card.off .addon-name { color: var(--muted); }
@@ -1531,10 +1533,14 @@ function bookmarksPage({ store, params, nonce, accent, favicons }) {
         <input name="newFolder" type="text" maxlength="${FOLDER_NAME_LIMIT}" placeholder="New folder" aria-label="New folder name" spellcheck="false" required>
         <button type="submit" class="action">Create folder</button>
       </form>
-      ${actionForm('bookmarks', { import: '1' }, 'Import from another browser…')}
-      <span class="pick-hint">Imports the <code>bookmarks.html</code> Chrome, Firefox, Edge and Safari export; imported pages arrive ungrouped.</span>
-      ${actionForm('bookmarks', { export: '1' }, 'Export…')}
-      <span class="pick-hint">Writes every kept page, folders included, as the same <code>bookmarks.html</code> another browser can read.</span>
+      <div class="pick-pair">
+        ${actionForm('bookmarks', { import: '1' }, 'Import from another browser…')}
+        <span class="pick-hint">Imports the <code>bookmarks.html</code> Chrome, Firefox, Edge and Safari export; imported pages arrive ungrouped.</span>
+      </div>
+      <div class="pick-pair">
+        ${actionForm('bookmarks', { export: '1' }, 'Export…')}
+        <span class="pick-hint">Writes every kept page, folders included, as the same <code>bookmarks.html</code> another browser can read.</span>
+      </div>
     </div>
     <div class="folder-chips">${chips}</div>
     <form class="search" method="get" action="${escapeHtml(internalUrl('bookmarks'))}">

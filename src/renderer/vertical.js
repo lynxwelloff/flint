@@ -31,6 +31,11 @@ let state = { tabs: [], active: null, profile: '', isPrivate: false, theme: null
 const favicons = new Map();
 /** @type {Map<number, HTMLElement>} */
 const rows = new Map();
+/** @type {Map<HTMLElement, {title: HTMLElement, close: HTMLElement, icon: HTMLImageElement}>} */
+const rowParts = new Map();
+let appliedTheme = '';
+let scrolledActiveId = null;
+let rowsOrderKey = '';
 
 /** @param {string} tag @param {string} [className] @param {string} [text] */
 function element(tag, className, text) {
@@ -43,6 +48,16 @@ function element(tag, className, text) {
 /** @param {any} theme */
 function applyTheme(theme) {
   if (!theme) return;
+  // Every state message carries the theme; rewriting the CSS variables when it
+  // has not changed restyles the whole rail for nothing.
+  let signature = '';
+  try {
+    signature = JSON.stringify(theme);
+  } catch {
+    signature = '';
+  }
+  if (signature && signature === appliedTheme) return;
+  appliedTheme = signature;
   document.documentElement.dataset.mode = theme.mode === 'light' ? 'light' : 'dark';
   for (const [name, value] of Object.entries(theme.surfaces ?? {})) {
     document.documentElement.style.setProperty(name, value);
@@ -74,6 +89,7 @@ function createRow(tab) {
     api.closeTab(Number(row.dataset.id));
   });
   row.append(close);
+  rowParts.set(row, { title, close, icon });
 
   row.addEventListener('click', () => api.selectTab(Number(row.dataset.id)));
   row.addEventListener('auxclick', (event) => {
@@ -90,24 +106,25 @@ function createRow(tab) {
 
 /** @param {HTMLElement} row @param {any} tab */
 function updateRow(row, tab) {
+  const parts = rowParts.get(row);
+  if (!parts) return;
   const label = String(tab.title || 'New tab');
   row.classList.toggle('active', Boolean(tab.active));
   row.classList.toggle('pinned', Boolean(tab.pinned));
-  row.setAttribute('aria-selected', tab.active ? 'true' : 'false');
-  const title = /** @type {HTMLElement | null} */ (row.querySelector('.tab-title'));
-  if (title && title.textContent !== label) title.textContent = label;
-  const close = /** @type {HTMLElement | null} */ (row.querySelector('.tab-close'));
-  if (close) close.setAttribute('aria-label', `Close ${label}`);
+  const selected = tab.active ? 'true' : 'false';
+  if (row.getAttribute('aria-selected') !== selected) row.setAttribute('aria-selected', selected);
+  if (parts.title.textContent !== label) parts.title.textContent = label;
+  const closeLabel = `Close ${label}`;
+  if (parts.close.getAttribute('aria-label') !== closeLabel) parts.close.setAttribute('aria-label', closeLabel);
 
-  const icon = /** @type {HTMLImageElement | null} */ (row.querySelector('.tab-icon'));
-  if (!icon) return;
+  const { icon } = parts;
   const data = tab.host ? favicons.get(String(tab.host)) : '';
   if (data) {
     if (icon.getAttribute('src') !== data) icon.setAttribute('src', data);
-    icon.classList.remove('placeholder');
+    if (icon.classList.contains('placeholder')) icon.classList.remove('placeholder');
   } else {
     if (icon.hasAttribute('src')) icon.removeAttribute('src');
-    icon.classList.add('placeholder');
+    if (!icon.classList.contains('placeholder')) icon.classList.add('placeholder');
   }
 }
 
@@ -123,6 +140,8 @@ function render() {
   const all = [...pinned, ...ordinary];
   const seen = new Set();
 
+  let pinnedIndex = 0;
+  let ordinaryIndex = 0;
   for (const tab of all) {
     const id = Number(tab.id);
     seen.add(id);
@@ -133,19 +152,25 @@ function render() {
     }
     updateRow(row, tab);
     const parent = tab.pinned ? pinnedEl : tabsEl;
-    const siblings = [...parent.children];
-    const index = all.filter((entry) => Boolean(entry.pinned) === Boolean(tab.pinned)).indexOf(tab);
-    if (siblings[index] !== row) parent.insertBefore(row, siblings[index] ?? null);
+    const index = tab.pinned ? pinnedIndex++ : ordinaryIndex++;
+    if (parent.children[index] !== row) parent.insertBefore(row, parent.children[index] ?? null);
   }
 
   for (const [id, row] of rows) {
     if (seen.has(id)) continue;
     row.remove();
     rows.delete(id);
+    rowParts.delete(row);
   }
 
-  const active = state.active ? rows.get(Number(state.active.id)) : null;
-  if (active) active.scrollIntoView({ block: 'nearest' });
+  const activeId = state.active ? Number(state.active.id) : null;
+  const active = activeId != null ? rows.get(activeId) : null;
+  const orderKey = state.tabs.map((tab) => tab.id).join(',');
+  if (active && (activeId !== scrolledActiveId || orderKey !== rowsOrderKey)) {
+    active.scrollIntoView({ block: 'nearest' });
+  }
+  scrolledActiveId = activeId;
+  rowsOrderKey = orderKey;
   profileEl.textContent = state.profile || '';
   countEl.textContent = `${state.tabs.length} tab${state.tabs.length === 1 ? '' : 's'}`;
   privateBadge.hidden = state.isPrivate !== true;

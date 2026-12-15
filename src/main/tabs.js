@@ -246,6 +246,8 @@ class TabManager {
     /** @type {Tab[]} */
     this.tabs = [];
     this.activeId = null;
+    /** The tab whose view is on screen; it may lag behind activeId until a new page paints. */
+    this.shownId = null;
     this.nextId = 1;
     this.chromeHeight = DEFAULT_CHROME_HEIGHT;
     /** Width of the vertical tab rail; zero in the horizontal layout. */
@@ -297,6 +299,8 @@ class TabManager {
       asleep: null,
       /** Kept at the front of the strip, and never released to save memory. */
       pinned: pinned === true,
+      /** False until the page has painted its first frame, so a blank view never shows. */
+      painted: false,
       lastActiveAt: Date.now(),
     };
 
@@ -407,6 +411,7 @@ class TabManager {
     if (record && record.trail?.entries.length === 0) record.trail = null;
 
     const [tab] = this.tabs.splice(index, 1);
+    if (tab.id === this.shownId) this.shownId = null;
     if (tab.view) {
       setPageHost(tab.webContentsId, '');
       try {
@@ -462,13 +467,15 @@ class TabManager {
     this.activeId = id;
     selected.lastActiveAt = Date.now();
 
-    for (const tab of this.tabs) {
-      // A sleeping tab has no view to show or hide; it gets one when selected.
-      if (!tab.view) continue;
-      const isActive = tab.id === id;
-      tab.view.setVisible(isActive);
-      if (isActive) this.#layout(tab);
+    // A view that has already painted can take the screen at once. A new or
+    // woken one stays hidden until its first frame: showing an unpainted view
+    // flashes its blank canvas, and the tab that was on screen covers that gap.
+    if (!selected.view) {
+      this.shownId = null;
+    } else if (selected.painted) {
+      this.shownId = id;
     }
+    this.#syncVisibility();
     // The tab you switched to is what you type into next. Without this, focus
     // stayed on the view that was just hidden (or nowhere at all), so the
     // keyboard went to a page that was not on screen until you clicked one.
@@ -624,6 +631,7 @@ class TabManager {
     if (index === -1) return false;
     const [tab] = this.tabs.splice(index, 1);
     const wasActive = this.activeId === id;
+    if (tab.id === this.shownId) this.shownId = null;
 
     if (tab.view) {
       setPageHost(tab.webContentsId, '');
@@ -733,6 +741,7 @@ class TabManager {
     tab.sleepToken = null;
 
     const view = tab.view;
+    if (tab.id === this.shownId) this.shownId = null;
     tab.asleep = {
       url,
       title: tab.title,
@@ -830,6 +839,57 @@ class TabManager {
     this.#load(wc, snapshot.url);
   }
 
+  /** Show only the painted tab that owns the screen; hide everything else. */
+  #syncVisibility() {
+    for (const tab of this.tabs) {
+      if (!tab.view || tab.view.webContents.isDestroyed()) continue;
+      const show = tab.id === this.shownId && tab.painted === true;
+      tab.view.setVisible(show);
+      if (show) this.#layout(tab);
+    }
+  }
+
+  /**
+   * Reveal a new view only after its document has painted. dom-ready fires once
+   * the page is parsed and styled; two animation frames later the first frame has
+   * reached the compositor. The timer is the fallback for a page that never
+   * becomes ready, so a broken page cannot leave the view hidden forever.
+   */
+  #awaitFirstPaint(tab) {
+    const wc = tab.view?.webContents;
+    if (!wc || wc.isDestroyed()) return;
+    let settled = false;
+    const reveal = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(fallback);
+      wc.removeListener('dom-ready', onDomReady);
+      if (wc.isDestroyed() || tab.view?.webContents !== wc) return;
+      tab.painted = true;
+      if (tab.id === this.activeId && tab.id !== this.shownId) {
+        this.shownId = tab.id;
+        this.#syncVisibility();
+        // A view that stayed hidden could not take focus when it was selected.
+        // Hand it the keyboard now, unless the address bar was just asked for
+        // focus or the user has already moved focus to the chrome.
+        const chromeFocused = this.chromeView?.webContents?.isFocused?.() ?? false;
+        if (!this.addressFocusPending && !chromeFocused && this.window.isFocused()) wc.focus();
+      }
+    };
+    const onDomReady = () => {
+      // The empty document a fresh view starts on can be ready before the real
+      // navigation arrives; only the page that was asked for counts.
+      if (!wc.getURL()) return;
+      wc.executeJavaScript(
+        'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))',
+        true,
+      ).then(reveal, reveal);
+    };
+    const fallback = setTimeout(reveal, 350);
+    fallback.unref?.();
+    wc.on('dom-ready', onDomReady);
+  }
+
   /** Give a tab a renderer: create the view, harden it, put it in the window. */
   #openView(tab) {
     // Page content always lives in this window's session (the default session,
@@ -846,9 +906,11 @@ class TabManager {
     });
     view.setBackgroundColor(this.background);
     tab.view = view;
+    tab.painted = false;
     tab.webContentsId = view.webContents.id;
     tab.blockedHosts = new Map();
     this.#wire(tab);
+    this.#awaitFirstPaint(tab);
     // Hide before mounting: a view added visible can paint one frame of its
     // background before the new page has anything to show.
     view.setVisible(false);
@@ -1699,7 +1761,8 @@ class TabManager {
   }
 
   #layout(tab) {
-    if (!tab || !tab.view || tab.id !== this.activeId) return;
+    if (!tab || !tab.view) return;
+    if (tab.id !== this.activeId && tab.id !== this.shownId) return;
     const [width, height] = this.window.getContentSize();
     const top = this.chromeHeight;
     const left = this.chromeLeft;
