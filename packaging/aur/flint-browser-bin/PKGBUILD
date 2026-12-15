@@ -1,0 +1,75 @@
+# Maintainer: lynxwelloff <344101452+lynxwelloff@users.noreply.github.com>
+
+pkgname=flint-browser-bin
+pkgver=1.0.0
+pkgrel=1
+pkgdesc='Fast, security-hardened web browser'
+arch=('x86_64')
+url='https://github.com/lynxwelloff/flint'
+license=('MIT')
+depends=(
+  'alsa-lib'
+  'at-spi2-core'
+  'gtk3'
+  'libcups'
+  'libnotify'
+  'libsecret'
+  'libxss'
+  'libxtst'
+  'nss'
+  'util-linux'
+  'xdg-utils'
+)
+provides=('flint-browser')
+conflicts=('flint-browser')
+options=('!strip' '!debug')
+source=(
+  'flint.desktop'
+  'LICENSE'
+  "Flint-${pkgver}-linux-x86_64.AppImage::https://github.com/lynxwelloff/flint/releases/download/v${pkgver}/Flint-${pkgver}-linux-x86_64.AppImage"
+)
+noextract=("Flint-${pkgver}-linux-x86_64.AppImage")
+sha256sums=(
+  'd0857b3b7591bb5c4198cdfd9d0abe06c078aa7b2d122aa2fd79845b7905b9f2'
+  '768f112db6813d330f784be804561d776547ad126f2f13c509b9c563202a6239'
+  'd5f6475eb8bc4a09b4566e56dc90ce45b7e222961f00714620e5be299460be5e'
+)
+
+build() {
+  cd "$srcdir"
+  chmod +x "Flint-${pkgver}-linux-x86_64.AppImage"
+  ./"Flint-${pkgver}-linux-x86_64.AppImage" --appimage-extract >/dev/null
+}
+
+package() {
+  cd "$srcdir"
+
+  # The AppImage is the release container; unpack it so the installed browser
+  # needs no FUSE runtime. Its bundled legacy libraries are not used on Arch.
+  install -Dm644 squashfs-root/flint.png \
+    "$pkgdir/usr/share/icons/hicolor/1024x1024/apps/flint.png"
+
+  install -d "$pkgdir/opt/flint"
+  cp -a squashfs-root/. "$pkgdir/opt/flint/"
+  rm -rf \
+    "$pkgdir/opt/flint/usr" \
+    "$pkgdir/opt/flint/AppRun" \
+    "$pkgdir/opt/flint/.DirIcon" \
+    "$pkgdir/opt/flint/flint.desktop" \
+    "$pkgdir/opt/flint/flint.png"
+
+  # Electron's packed tree should not be world-writable, and pacman owns the
+  # install so the AppImage updater must not try to replace it.
+  find "$pkgdir/opt/flint" -type d -exec chmod 755 {} +
+  find "$pkgdir/opt/flint" -type f -exec chmod go-w {} +
+  chmod 755 "$pkgdir/opt/flint/chrome-sandbox"
+  rm -f "$pkgdir/opt/flint/resources/app-update.yml"
+
+  install -Dm644 flint.desktop \
+    "$pkgdir/usr/share/applications/flint.desktop"
+  install -Dm644 LICENSE \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+
+  install -d "$pkgdir/usr/bin"
+  ln -s /opt/flint/flint "$pkgdir/usr/bin/flint"
+}

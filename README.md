@@ -104,11 +104,14 @@ it. Running the AppImage without the flag still works and writes nothing.
 
 ### Arch Linux and Arch-based distributions
 
-Flint has no official pacman package and no published AUR package yet. The
-AppImage is the simplest install on Arch Linux and the distributions built on it — Omarchy,
-EndeavourOS, CachyOS, Manjaro, Garuda Linux and the rest. It is the same x86_64
-build as the other Linux downloads and needs no compilation. A source PKGBUILD
-is included for a native local package.
+Flint has no official pacman package. An AUR recipe for the binary package
+`flint-browser-bin` is in `packaging/aur/flint-browser-bin`; it is not submitted
+yet and needs the published release asset first. The `flint` name is already an
+official Arch library package, so the browser uses `flint-browser-bin` in the
+AUR. The AppImage is the simplest install on Arch Linux and the distributions
+built on it — Omarchy, EndeavourOS, CachyOS, Manjaro, Garuda Linux and the rest.
+It is the same x86_64 build as the other Linux downloads and needs no
+compilation. A source PKGBUILD is included for a native local package.
 
 #### Install the AppImage
 
@@ -187,13 +190,20 @@ makepkg -si
 
 That installs the app under `/opt/flint`, links `/usr/bin/flint`, and adds
 `flint.desktop` and its icon. It builds the checkout, not a release asset, and
-is not an AUR recipe; the updater feed is removed from the packaged tree because
+is not the AUR recipe; the updater feed is removed from the packaged tree because
 pacman owns those files. Removing it with `sudo pacman -R flint` leaves the
 profile in `~/.config/Flint` alone.
 
-There is no official `flint` package in the Arch repositories or the AUR as of
-this writing, and converting the `.deb` with `debtap` is not a supported
-install. A Flathub recipe is in `packaging/flatpak`.
+#### AUR package
+
+The AUR recipe is in `packaging/aur/flint-browser-bin` and installs the same
+tree from the release AppImage, without FUSE at runtime. It checks the AppImage
+SHA-256, installs under `/opt/flint`, links `/usr/bin/flint`, adds the desktop
+entry and icon, and removes the updater feed so pacman owns the files. Publish
+the GitHub release before submitting the recipe; the package name is
+`flint-browser-bin` because `flint` already belongs to an official Arch library
+package. Converting the `.deb` with `debtap` is not a supported install. A
+Flathub recipe is in `packaging/flatpak`.
 
 If a build is unsigned, the release notes say so plainly.
 

@@ -9,5 +9,5 @@ Icon=flint
 Terminal=false
 Categories=Network;WebBrowser;
 MimeType=x-scheme-handler/http;x-scheme-handler/https;text/html;
-StartupWMClass=Flint
+StartupWMClass=flint
 Keywords=Internet;WWW;Browser;Web;Explorer;
