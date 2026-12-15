@@ -181,6 +181,35 @@ button:focus-visible {
   display: none;
 }
 
+/* A fade on an edge that has tabs hidden past it, so a crowded strip says
+   "more this way" without drawing scroll arrows. */
+#tabs.can-left {
+  -webkit-mask-image: linear-gradient(to right, transparent 0, #000 28px);
+  mask-image: linear-gradient(to right, transparent 0, #000 28px);
+}
+
+#tabs.can-right {
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+  mask-image: linear-gradient(to right, #000 calc(100% - 28px), transparent 100%);
+}
+
+#tabs.can-left.can-right {
+  -webkit-mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 28px,
+    #000 calc(100% - 28px),
+    transparent 100%
+  );
+  mask-image: linear-gradient(
+    to right,
+    transparent 0,
+    #000 28px,
+    #000 calc(100% - 28px),
+    transparent 100%
+  );
+}
+
 /* The active tab shares the toolbar's surface and drops its bottom edge, so tab
    and toolbar read as one sheet with a cut-out — the shape says "current"
    without an underline competing with the accent. */

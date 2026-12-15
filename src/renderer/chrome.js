@@ -474,6 +474,15 @@ function syncTabStops() {
   for (const node of tabNodes.values()) node.tabIndex = node === stop ? 0 : -1;
 }
 
+/** Fade an edge of the strip only while tabs are hidden past that edge. */
+function updateTabScrollFades() {
+  const max = tabsEl.scrollWidth - tabsEl.clientWidth;
+  tabsEl.classList.toggle('can-left', max > 1 && tabsEl.scrollLeft > 1);
+  tabsEl.classList.toggle('can-right', max > 1 && tabsEl.scrollLeft < max - 1);
+}
+tabsEl.addEventListener('scroll', updateTabScrollFades, { passive: true });
+window.addEventListener('resize', updateTabScrollFades);
+
 // Arrow keys move focus, Enter or Space selects, Delete closes. The buttons inside
 // a tab keep their own keys: only a key that lands on the tab itself is handled.
 tabsEl.addEventListener('keydown', (event) => {
@@ -545,6 +554,7 @@ function renderTabs() {
   }
   scrolledActiveId = activeId;
   tabsOrderKey = orderKey;
+  updateTabScrollFades();
 }
 
 // ---------- dragging tabs ----------

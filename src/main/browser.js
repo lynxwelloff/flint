@@ -1544,6 +1544,7 @@ async function createBrowserWindow({
    */
   const BROWSER_MENU_ACTIONS = {
     'new-tab': actions.newTab,
+    'reopen-tab': () => actions.reopenTab(),
     home: () => actions.home(),
     'search-tabs': openTabSearch,
     'new-private-window': actions.newPrivateWindow,

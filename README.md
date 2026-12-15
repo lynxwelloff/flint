@@ -345,8 +345,9 @@ so it can be read and tested in one place.
 ## Features
 
 - **A menu** (`Alt+E`, the button at the right of the toolbar) for everything the
-  browser can do — new tab and private window, history, bookmarks, downloads,
-  find, zoom, print, fullscreen, clearing browsing data, making Flint the default
+  browser can do — new tab, reopening a closed tab, a private window, history,
+  bookmarks, downloads, find, zoom, print, fullscreen, clearing browsing data,
+  making Flint the default
   browser and settings — so none of it depends on knowing a keystroke. It floats
   over the page instead of pushing it down, and dismisses on `Esc` or the next
   click outside it. The keyboard shortcuts are still there, and the menu shows
@@ -373,7 +374,8 @@ so it can be read and tested in one place.
   cross-window adoption (drop it on another window's strip to move it there),
   keyboard reordering (`Ctrl+Shift+PageUp`/`PageDown`), keyboard navigation in
   the strip (one Tab stop, arrow keys and Home/End move focus, Enter or Space
-  selects, Delete closes; the vertical rail uses the same keys with Up/Down), a
+  selects, Delete closes; the vertical rail uses the same keys with Up/Down), an
+  edge fade while more tabs are hidden past that side of the strip, a
   searchable list of the open tabs (`Ctrl+Shift+E`) and a right-click menu for pinning a tab,
   duplicating it, opening it in a new window, moving it, muting it, closing it or
   closing every other tab.
