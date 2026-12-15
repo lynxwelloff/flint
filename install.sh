@@ -6,7 +6,8 @@
 # It reads the latest release, picks the package this machine can install — a
 # .deb through apt, an .rpm through dnf, and the AppImage everywhere else —
 # checks the download against the SHA-256 published with the release, and
-# installs it. Re-running it upgrades in place.
+# installs it. When a desktop session is available, it then opens Flint; a
+# first run goes to the Welcome screen. Re-running it upgrades in place.
 #
 # As with any script piped into a shell, read it first:
 # https://github.com/lynxwelloff/flint/blob/main/install.sh
@@ -19,6 +20,7 @@ MANAGER=""
 PREFIX="${FLINT_PREFIX:-}"
 VERIFY=1
 DRY_RUN=0
+NO_LAUNCH=0
 
 note() { printf '[flint] %s\n' "$*"; }
 die() {
@@ -36,6 +38,7 @@ Usage: install.sh [options]
   --manager <which>   apt | dnf | appimage (default: detected from the system)
   --prefix <dir>      where the AppImage is installed (default: ~/.local/bin)
   --no-verify         skip the release checksum (not recommended)
+  --no-launch         do not start Flint after installing
   --dry-run           say what would be installed, then stop
   --help              this text
 
@@ -76,6 +79,10 @@ while [ $# -gt 0 ]; do
       ;;
     --no-verify)
       VERIFY=0
+      shift
+      ;;
+    --no-launch)
+      NO_LAUNCH=1
       shift
       ;;
     --dry-run)
@@ -236,6 +243,21 @@ as_root() {
 }
 
 finish="open Flint from the applications menu, or run: flint"
+LAUNCH_CMD=""
+
+# The AppImage runtime mounts the image through FUSE 2. Arch-based systems do not
+# always ship it, so install fuse2 there instead of failing at the first start.
+has_fuse2() {
+  if command -v ldconfig >/dev/null 2>&1 &&
+    ldconfig -p 2>/dev/null | grep -q 'libfuse\.so\.2'; then
+    return 0
+  fi
+  for lib in /usr/lib/libfuse.so.2 /usr/lib64/libfuse.so.2 \
+    /lib/x86_64-linux-gnu/libfuse.so.2 /usr/lib/x86_64-linux-gnu/libfuse.so.2; do
+    [ -e "$lib" ] && return 0
+  done
+  return 1
+}
 
 case "$MANAGER" in
   deb)
@@ -244,10 +266,12 @@ case "$MANAGER" in
     as_root apt-get install -y "$work/$ASSET" ||
       die "apt-get could not install the package"
     note "installed with apt; remove it with: sudo apt remove flint"
+    LAUNCH_CMD=flint
     ;;
   rpm)
     as_root dnf install -y "$work/$ASSET" || die "dnf could not install the package"
     note "installed with dnf; remove it with: sudo dnf remove flint"
+    LAUNCH_CMD=flint
     ;;
   appimage)
     # No package manager owns an AppImage, so it goes in the place a user's own
@@ -257,8 +281,31 @@ case "$MANAGER" in
     target="$bin_dir/Flint-$VERSION.AppImage"
     cp "$work/$ASSET" "$target" || die "could not write $target"
     chmod 755 "$target"
-    if ! "$target" --install; then
-      note "the menu entry could not be written (an AppImage needs FUSE 2: fuse2 on Arch, libfuse2 on Debian and Ubuntu)"
+    ready=1
+    if ! has_fuse2; then
+      if command -v pacman >/dev/null 2>&1 &&
+        { [ "$(id -u)" -eq 0 ] || command -v sudo >/dev/null 2>&1; }; then
+        note "the AppImage runtime needs FUSE 2; installing fuse2 with pacman"
+        if as_root pacman -S --needed --noconfirm fuse2 && has_fuse2; then
+          note "fuse2 installed"
+        else
+          note "could not install fuse2; run: sudo pacman -S --needed fuse2"
+          ready=0
+        fi
+      elif command -v pacman >/dev/null 2>&1; then
+        note "FUSE 2 is missing; install it with: sudo pacman -S --needed fuse2"
+        ready=0
+      else
+        note "FUSE 2 (libfuse.so.2) is missing; install fuse2 on Arch, or libfuse2 on Debian and Ubuntu"
+        ready=0
+      fi
+    fi
+    if [ "$ready" -eq 1 ] && "$target" --install; then
+      LAUNCH_CMD="$target"
+    else
+      if [ "$ready" -eq 1 ]; then
+        note "the menu entry could not be written (an AppImage needs FUSE 2: fuse2 on Arch, libfuse2 on Debian and Ubuntu)"
+      fi
       finish="install FUSE 2, then run: flint"
     fi
     ln -sf "$target" "$bin_dir/flint"
@@ -276,5 +323,23 @@ case "$MANAGER" in
     esac
     ;;
 esac
+
+# Open the app as the user who ran the installer. Skip this for root, for a
+# machine with no desktop session (SSH, CI, containers) and for --no-launch; the
+# app starts on its Welcome screen when the profile has not been set up yet.
+if [ "$NO_LAUNCH" -eq 0 ] && [ -n "$LAUNCH_CMD" ] && [ "$(id -u)" -ne 0 ] &&
+  { [ -n "${DISPLAY:-}" ] || [ -n "${WAYLAND_DISPLAY:-}" ]; }; then
+  note "opening Flint — the Welcome screen shows on a first run"
+  if command -v setsid >/dev/null 2>&1; then
+    (cd "$HOME" 2>/dev/null || true
+      setsid "$LAUNCH_CMD" </dev/null >/dev/null 2>&1 &)
+  else
+    (cd "$HOME" 2>/dev/null || true
+      nohup "$LAUNCH_CMD" </dev/null >/dev/null 2>&1 &)
+  fi
+  finish="Flint is starting"
+elif [ "$NO_LAUNCH" -eq 1 ] && [ -n "$LAUNCH_CMD" ]; then
+  finish="open Flint from the applications menu, or run: flint"
+fi
 
 note "done — $finish"

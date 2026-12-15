@@ -43,11 +43,14 @@ machine can install — `apt` gets the `.deb`, `dnf` the `.rpm`, and every other
 distribution the AppImage in `~/.local/bin`, with a menu entry and a `flint`
 command beside it — downloads it, and refuses to install anything whose SHA-256
 does not match the one published with the release. Re-running it upgrades in
-place. `--version 1.0.0` pins a release, `--manager appimage` (or `apt`, `dnf`)
-settles the guess, `--prefix` picks another directory and `--dry-run` prints what
-it would do without downloading anything. It is a shell script, so it can be read
-before it is piped into a shell, and everything below is the same install done
-by hand.
+place. At the end it opens Flint as your user; a first run goes straight to the
+Welcome screen. It skips that on servers and over SSH (no display), when run as
+root, and with `--no-launch`. On Arch-based systems it installs the missing
+`fuse2` package with pacman when the AppImage needs it. `--version 1.0.0` pins a
+release, `--manager appimage` (or `apt`, `dnf`) settles the guess, `--prefix`
+picks another directory and `--dry-run` prints what it would do without
+downloading anything. It is a shell script, so it can be read before it is piped
+into a shell, and everything below is the same install done by hand.
 
 Whichever way it installs, Flint lands where a desktop looks for an application:
 the `.deb` and `.rpm` put a menu entry and icon in `/usr/share`, the AppImage
@@ -128,9 +131,12 @@ curl -fsSL https://raw.githubusercontent.com/lynxwelloff/flint/main/install.sh |
 
 The installer downloads the latest release AppImage, checks its SHA-256, copies
 it to `~/.local/bin`, adds the `flint` command, writes the menu entry and
-registers Flint for http/https links. Run the same command again to update.
+registers Flint for http/https links. If `fuse2` is missing, it installs it with
+pacman first (pacman asks for your password). At the end it opens Flint; a first
+run goes straight to the Welcome screen. Run the same command again to update,
+or add `--no-launch` to install without opening it.
 
-Start Flint from the app launcher (search for **Flint**), or run:
+Start Flint again later from the app launcher (search for **Flint**), or run:
 
 ```bash
 flint
@@ -164,9 +170,10 @@ move or rename the AppImage.
 
 #### Notes for both options
 
-- `fuse2`, not `fuse3`, is what the AppImage runtime needs. If Flint reports
-  that `libfuse.so.2` is missing, install `fuse2` rather than running the
-  browser as root.
+- `fuse2`, not `fuse3`, is what the AppImage runtime needs. Option 1 installs
+  it with pacman when it is missing. If you use Option 2 and Flint reports that
+  `libfuse.so.2` is missing, install `fuse2` rather than running the browser as
+  root.
 - Arch enables unprivileged user namespaces, so the Chromium sandbox works
   without `--no-sandbox`.
 - The AppImage updates itself from the release feed when a new version is
