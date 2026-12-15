@@ -983,10 +983,21 @@ async function createBrowserWindow({
   /** The in-flight menu load, so an early open can wait for it instead of starting another. */
   let menuLoading = null;
   let menuLoadToken = 0;
+  /** True while one of the toolbar panels (shield, downloads, recently closed) is open. */
+  let chromePanelOpen = false;
 
   const send = (channel, payload) => {
     if (!chrome.isDestroyed()) chrome.send(channel, payload);
   };
+
+  // A toolbar panel is a popover: focus moving to the page, the menu or another
+  // window is a dismissal, like a click outside it. The page's click never
+  // reaches the chrome's own document, so the blur has to be seen here.
+  chrome.on('blur', () => {
+    if (!chromePanelOpen) return;
+    chromePanelOpen = false;
+    send('chrome:close-panels');
+  });
 
   const sendSidebar = (channel, payload) => {
     const side = sideView?.webContents;
@@ -1500,6 +1511,13 @@ async function createBrowserWindow({
         send('chrome:close-tab-search');
         tabs.contents?.focus();
       } else if (tabs.findState.open) tabs.stopFind();
+      // A toolbar panel closes on Escape before Escape reaches "stop loading".
+      // With focus in the chrome the UI closes it itself and keeps focus on
+      // its button; with focus in the page that keystroke never arrives there.
+      else if (chromePanelOpen) {
+        chromePanelOpen = false;
+        if (!chrome.isFocused()) send('chrome:close-panels');
+      }
       // Fullscreen is a place you can get stuck in without a menu bar, so Escape
       // leaves it once there is no prompt or bar left to answer.
       else if (win.isFullScreen()) win.setFullScreen(false);
@@ -2373,6 +2391,9 @@ async function createBrowserWindow({
         }
         break;
       }
+      case 'chrome-panel':
+        chromePanelOpen = payload.open === true;
+        break;
       default:
         break;
     }

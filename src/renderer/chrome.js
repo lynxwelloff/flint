@@ -931,6 +931,32 @@ function renderPanel() {
   );
 }
 
+/** Tell the main process whether a toolbar panel is open, for Escape handling. */
+function reportChromePanel() {
+  api.setChromePanel(panelOpen || downloadsOpen || closedOpen);
+}
+
+/** Close whichever toolbar panel is open. Focus goes back to its button when asked,
+ * or to the address bar when closing hides that button (an empty downloads list). */
+function closeChromePanels({ focus = false } = {}) {
+  let button = null;
+  if (panelOpen) {
+    setPanelOpen(false);
+    button = shieldButton;
+  }
+  if (downloadsOpen) {
+    setDownloadsOpen(false);
+    button = downloadsButton;
+  }
+  if (closedOpen) {
+    setClosedOpen(false);
+    button = closedButton;
+  }
+  if (!focus) return;
+  if (button && !button.hidden) button.focus();
+  else address.focus();
+}
+
 function setPanelOpen(open) {
   panelOpen = open;
   shieldPanel.hidden = !open;
@@ -940,6 +966,7 @@ function setPanelOpen(open) {
     if (tabSearchOpen) setTabSearchOpen(false);
     renderPanel();
   }
+  reportChromePanel();
   renderToolbar();
 }
 
@@ -974,6 +1001,15 @@ document.addEventListener('click', (event) => {
     setTabSearchOpen(false);
   }
 });
+
+// Escape closes an open toolbar panel and returns focus to its button, so a
+// keyboard user is not left on a control that is now hidden.
+document.addEventListener('keydown', (event) => {
+  if (event.key !== 'Escape' || !(panelOpen || downloadsOpen || closedOpen)) return;
+  event.preventDefault();
+  closeChromePanels({ focus: true });
+});
+api.onClosePanels(() => closeChromePanels());
 
 homeButton.addEventListener('click', () => api.home());
 bookmarksButton.addEventListener('click', () => api.openBookmarks());
@@ -1244,6 +1280,7 @@ function setDownloadsOpen(open) {
     if (tabSearchOpen) setTabSearchOpen(false);
     renderDownloads();
   }
+  reportChromePanel();
   renderDownloadsButton();
 }
 
@@ -1333,6 +1370,7 @@ function setClosedOpen(open) {
     if (tabSearchOpen) setTabSearchOpen(false);
     renderClosedPanel();
   }
+  reportChromePanel();
   renderClosedButton();
 }
 
