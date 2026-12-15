@@ -72,6 +72,7 @@ function createRow(tab) {
   const row = element('div', 'tab');
   row.setAttribute('role', 'tab');
   row.setAttribute('data-id', String(tab.id));
+  row.tabIndex = -1;
 
   const icon = /** @type {HTMLImageElement} */ (element('img', 'tab-icon placeholder'));
   icon.alt = '';
@@ -128,6 +129,53 @@ function updateRow(row, tab) {
   }
 }
 
+/** One row per list takes the Tab stop: the focused row, else the active row. */
+function syncRowStops() {
+  const focused =
+    document.activeElement instanceof Element ? document.activeElement.closest('.tab') : null;
+  for (const list of [pinnedEl, tabsEl]) {
+    const children = Array.from(list.children).filter((child) => child.classList.contains('tab'));
+    if (!children.length) continue;
+    const stop =
+      focused && children.includes(focused)
+        ? focused
+        : children.find((child) => child.classList.contains('active')) || children[0];
+    for (const row of children) row.tabIndex = row === stop ? 0 : -1;
+  }
+}
+
+// Arrow keys move focus, Enter or Space selects, Delete closes. The close button
+// inside a row keeps its own keys: only a key that lands on the row is handled.
+function onRowKey(event) {
+  const row = event.target instanceof Element ? event.target.closest('.tab') : null;
+  const list = row ? row.parentElement : null;
+  if (!row || event.target !== row || (list !== pinnedEl && list !== tabsEl)) return;
+  const rows = Array.from(list.children).filter((child) => child.classList.contains('tab'));
+  const index = rows.indexOf(row);
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    api.selectTab(Number(row.dataset.id));
+    return;
+  }
+  if (event.key === 'Delete') {
+    event.preventDefault();
+    api.closeTab(Number(row.dataset.id));
+    return;
+  }
+  let next = null;
+  if (event.key === 'ArrowDown') next = rows[(index + 1) % rows.length];
+  else if (event.key === 'ArrowUp') next = rows[(index - 1 + rows.length) % rows.length];
+  else if (event.key === 'Home') next = rows[0];
+  else if (event.key === 'End') next = rows[rows.length - 1];
+  if (!next) return;
+  event.preventDefault();
+  for (const item of rows) item.tabIndex = item === next ? 0 : -1;
+  next.focus();
+  next.scrollIntoView({ block: 'nearest' });
+}
+pinnedEl.addEventListener('keydown', onRowKey);
+tabsEl.addEventListener('keydown', onRowKey);
+
 /**
  * Split the tabs at the pinned boundary. The main process already orders pinned
  * tabs first; this only decides which list draws them, so a pinned tab cannot
@@ -175,6 +223,7 @@ function render() {
   countEl.textContent = `${state.tabs.length} tab${state.tabs.length === 1 ? '' : 's'}`;
   privateBadge.hidden = state.isPrivate !== true;
   rail.dataset.private = state.isPrivate === true ? '1' : '';
+  syncRowStops();
 }
 
 api.onState((next) => {

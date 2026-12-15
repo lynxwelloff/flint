@@ -299,7 +299,7 @@ class TabManager {
       asleep: null,
       /** Kept at the front of the strip, and never released to save memory. */
       pinned: pinned === true,
-      /** False until the page has painted its first frame, so a blank view never shows. */
+      /** False until the page's document is ready, so a blank view never shows. */
       painted: false,
       lastActiveAt: Date.now(),
     };
@@ -467,9 +467,9 @@ class TabManager {
     this.activeId = id;
     selected.lastActiveAt = Date.now();
 
-    // A view that has already painted can take the screen at once. A new or
-    // woken one stays hidden until its first frame: showing an unpainted view
-    // flashes its blank canvas, and the tab that was on screen covers that gap.
+    // A view that is already ready can take the screen at once. A new or woken
+    // one stays hidden until dom-ready: showing a blank view flashes its
+    // background, and the tab that was on screen covers that gap.
     if (!selected.view) {
       this.shownId = null;
     } else if (selected.painted) {
@@ -850,10 +850,12 @@ class TabManager {
   }
 
   /**
-   * Reveal a new view only after its document has painted. dom-ready fires once
-   * the page is parsed and styled; two animation frames later the first frame has
-   * reached the compositor. The timer is the fallback for a page that never
-   * becomes ready, so a broken page cannot leave the view hidden forever.
+   * Reveal a new view once its document is parsed and styled (dom-ready). The
+   * view is hidden before that, so its blank canvas never shows; it carries the
+   * theme background from the start. Do not wait for animation frames here: a
+   * hidden view does not run them, so the wait would always fall through to the
+   * fallback timer and add about 350 ms to every new tab. The timer is still the
+   * fallback for a page that never becomes ready.
    */
   #awaitFirstPaint(tab) {
     const wc = tab.view?.webContents;
@@ -880,10 +882,7 @@ class TabManager {
       // The empty document a fresh view starts on can be ready before the real
       // navigation arrives; only the page that was asked for counts.
       if (!wc.getURL()) return;
-      wc.executeJavaScript(
-        'new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))))',
-        true,
-      ).then(reveal, reveal);
+      reveal();
     };
     const fallback = setTimeout(reveal, 350);
     fallback.unref?.();

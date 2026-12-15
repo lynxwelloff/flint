@@ -63,13 +63,14 @@ const SURFACES = {
     '--line-strong': '#cbd3df',
     '--text': '#1a202b',
     '--muted': '#5b6675',
-    '--faint': '#646f7d',
+    // Checked against every light surface, including --tab: 4.68:1 or better.
+    '--faint': '#5f6a78',
     // Status text is 11–12px in the download and settings panels, so it needs
     // the same 4.5:1 as body text on every light palette, including the warm
     // and rose presets.
-    '--ok': '#1b7b47',
-    '--warn': '#8f6312',
-    '--danger': '#c23b3b',
+    '--ok': '#197242',
+    '--warn': '#885d10',
+    '--danger': '#b93535',
     '--shadow': 'rgb(15 23 42 / 14%)',
   },
 };

@@ -305,6 +305,12 @@ If `npm start` does nothing useful:
 - **The browser UI is reconciled, not rebuilt.** A page load emits several state
   updates (start, title, block bursts, stop); the tab strip now updates only what
   changed, at most once per frame.
+- **A new tab shows its page as soon as the document is ready.** The view is
+  hidden until `dom-ready`, then shown at once; it does not wait for animation
+  frames, which a hidden view does not run. Measured from a real `Ctrl+T` on a
+  fresh profile: the strip shows the new tab in **~21 ms** median, and the new
+  tab page first paints at **~152 ms** median over five runs (software
+  rendering). Waiting for hidden frames before made it ~396 ms.
 - **Startup does not wait for work that nothing is blocked on.** Filter parsing
   and the setup checks run alongside the window, not before it: process start to
   first painted page is **~125 ms** with a warm profile (33 ms of that is the app
@@ -365,8 +371,10 @@ so it can be read and tested in one place.
 - **Tabs** with per-tab blocking counters, middle-click close, Firefox-style
   drag-to-reorder, tear-off (drag a tab out to give it its own window) and
   cross-window adoption (drop it on another window's strip to move it there),
-  keyboard reordering (`Ctrl+Shift+PageUp`/`PageDown`), a searchable list of the
-  open tabs (`Ctrl+Shift+E`) and a right-click menu for pinning a tab,
+  keyboard reordering (`Ctrl+Shift+PageUp`/`PageDown`), keyboard navigation in
+  the strip (one Tab stop, arrow keys and Home/End move focus, Enter or Space
+  selects, Delete closes; the vertical rail uses the same keys with Up/Down), a
+  searchable list of the open tabs (`Ctrl+Shift+E`) and a right-click menu for pinning a tab,
   duplicating it, opening it in a new window, moving it, muting it, closing it or
   closing every other tab.
 - **Pinned tabs**: pinning from that menu (`Ctrl+Alt+P` on the tab in front)
@@ -588,6 +596,7 @@ so it can be read and tested in one place.
 | Next / previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | Move tab left / right | `Ctrl+Shift+PageUp` / `Ctrl+Shift+PageDown` |
 | Search open tabs | `Ctrl+Shift+E` |
+| Move focus in the tab strip (when focused) | `←`/`→`, `Home`/`End`; `Enter`/`Space` select, `Delete` closes |
 | Tab 1–9 / last tab | `Ctrl+1`…`Ctrl+9` / `Ctrl+9` |
 | Focus address bar | `Ctrl+L`, `F6`, `Alt+D` |
 | Menu | `Alt+E` |
@@ -792,11 +801,11 @@ executable — because choosing a local file is your decision, not a silent
   rewrites the `Sec-CH-UA*` request headers to that same profile, reduces the
   `User-Agent` to the engine major and the platform — no `Electron/<version>`, no
   exact build — and reports one `en-US`/UTC/1 profile for
-  `navigator.language(s)`, timezone, `Date` local methods and
-  `devicePixelRatio`. What it does not reach is still wide: the platform and CPU
-  wording in `User-Agent`, the CSS font list, screen geometry, `Intl` number and
-  collation locale defaults, and codec/TLS fingerprints are untouched, and a page
-  that renders text to a canvas can measure the shift itself. It raises the cost
+  `navigator.language(s)`, timezone, `Intl` locale defaults, `Date` local methods
+  and `devicePixelRatio`. What it does not reach is still wide: the platform and
+  CPU wording in `User-Agent`, the CSS font list, screen geometry, and
+  codec/TLS fingerprints are untouched, and a page that renders text to a canvas
+  can measure the shift itself. It raises the cost
   of passive fingerprinting; it does not make the browser unlinkable.
   `SECURITY.md` states the boundary in full.
 - **Malware-site reputation is local by default; Safe Browsing is opt-in.**

@@ -21,7 +21,7 @@
   --line-strong: #242c39;
   --text: #e2e8f2;
   --muted: #8b96a8;
-  --faint: #6b7788;
+  --faint: #838e9f;
   --ok: #6fcf97;
   --warn: #e0b050;
   --danger: #ec6a6a;
@@ -63,10 +63,10 @@
     --line-strong: #cbd3df;
     --text: #1a202b;
     --muted: #5b6675;
-    --faint: #717c8c;
-    --ok: #1f8f52;
-    --warn: #9a6a13;
-    --danger: #c23b3b;
+    --faint: #5f6a78;
+    --ok: #197242;
+    --warn: #885d10;
+    --danger: #b93535;
     --shadow: rgb(15 23 42 / 14%);
 
     --violet: #6c46c8;
@@ -212,6 +212,11 @@ button:focus-visible {
    dragging one tab made every tab after it fade and pop a second time. */
 .tab.entering {
   animation: tab-in 170ms cubic-bezier(0.2, 0.9, 0.25, 1.08);
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .tab:hover {

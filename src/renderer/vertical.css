@@ -8,7 +8,7 @@
   --line-strong: rgba(255, 255, 255, 0.16);
   --text: #e8edf5;
   --muted: #9ba7b6;
-  --faint: #748092;
+  --faint: #838e9f;
   --accent: #4da3ff;
   --accent-soft: rgba(77, 163, 255, 0.16);
   --danger: #ff7b7b;
@@ -26,10 +26,10 @@
     --line-strong: #cbd3df;
     --text: #1a202b;
     --muted: #5b6675;
-    --faint: #717c8c;
+    --faint: #5f6a78;
     --accent: #2d6fbf;
     --accent-soft: rgba(45, 111, 191, 0.14);
-    --danger: #c23b3b;
+    --danger: #b93535;
   }
 }
 
@@ -178,6 +178,11 @@ svg {
   border-radius: 8px;
   color: var(--muted);
   cursor: default;
+}
+
+.tab:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
 }
 
 .tab:hover {

@@ -22,14 +22,14 @@
  *   - `navigator.userAgentData`, which otherwise reports the exact build and
  *     CPU, by a generic profile that keeps the platform the user agent names;
  *   - the locale/timezone/display triplet (`navigator.language(s)`,
- *     `Intl.DateTimeFormat`, `Date` local methods and `devicePixelRatio`), by a
- *     fixed `en-US`/UTC/1 profile — the same answer on every machine.
+ *     `Intl` constructors, locale-aware `toLocaleString`/`localeCompare`, `Date`
+ *     local methods and `devicePixelRatio`), by a fixed `en-US`/UTC/1 profile —
+ *     the same answer on every machine.
  *
  * What it does not do: it is not Brave's farbling. The `Sec-CH-UA*` request
  * headers are still sent by the network stack, the CSS font list and screen
- * geometry are untouched, `Intl` locale defaults other than dates still follow
- * the OS, and a determined page can detect the perturbation itself. It raises
- * the cost of passive fingerprinting; it does not make a page unable to
+ * geometry are untouched, and a determined page can detect the perturbation
+ * itself. It raises the cost of passive fingerprinting; it does not make a page unable to
  * identify this browser. `SECURITY.md` records the boundary.
  */
 
@@ -243,6 +243,50 @@ function fingerprintShield(config) {
         value: dateTimeFormat,
       });
     }
+
+    // Other `Intl` constructors and locale-aware methods also use the OS locale
+    // when none is passed, which would disagree with navigator.language. Make
+    // en-US the default; a locale the page passes explicitly is still honoured.
+    const wrapLocale = (name) => {
+      const Original = Intl[name];
+      if (typeof Original !== 'function') return;
+      function Wrapped(locales, options) {
+        return new Original(locales === undefined ? 'en-US' : locales, options);
+      }
+      Wrapped.prototype = Original.prototype;
+      if (typeof Original.supportedLocalesOf === 'function') {
+        Wrapped.supportedLocalesOf = Original.supportedLocalesOf;
+      }
+      Object.defineProperty(Intl, name, {
+        configurable: true,
+        writable: true,
+        value: Wrapped,
+      });
+    };
+    for (const name of [
+      'NumberFormat',
+      'Collator',
+      'PluralRules',
+      'RelativeTimeFormat',
+      'ListFormat',
+      'DisplayNames',
+      'Segmenter',
+    ]) {
+      wrapLocale(name);
+    }
+    const localeDefault = (proto, name, localeIndex) => {
+      const original = proto && proto[name];
+      if (typeof original !== 'function') return;
+      proto[name] = function localized(...args) {
+        if (args.length <= localeIndex || args[localeIndex] === undefined) {
+          args[localeIndex] = 'en-US';
+        }
+        return original.apply(this, args);
+      };
+    };
+    localeDefault(Number.prototype, 'toLocaleString', 0);
+    localeDefault(/** @type {any} */ (window.BigInt)?.prototype, 'toLocaleString', 0);
+    localeDefault(String.prototype, 'localeCompare', 1);
   } catch {
     /* a page world that forbids one of these overrides keeps the native value */
   }

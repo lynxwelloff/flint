@@ -354,6 +354,8 @@ function createTabNode(tab) {
   // sees where the pointer is once the drop leaves the strip, which is all a
   // reorder needs.
   node.draggable = true;
+  // One tab in the strip takes the Tab stop; the arrow keys move between tabs.
+  node.tabIndex = -1;
 
   // Always present, so a tab does not shift sideways when its icon arrives.
   const icon = element('img', 'tab-icon placeholder');
@@ -454,6 +456,44 @@ function updateTabNode(node, tab) {
 let tabsOrderKey = '';
 let scrolledActiveId = null;
 
+/** Keep one visible tab in the Tab order: the focused one, else the active one. */
+function syncTabStops() {
+  const focused =
+    document.activeElement instanceof Element ? document.activeElement.closest('.tab') : null;
+  const stop =
+    focused && tabsEl.contains(focused) ? focused : tabsEl.querySelector('.tab.active');
+  for (const node of tabNodes.values()) node.tabIndex = node === stop ? 0 : -1;
+}
+
+// Arrow keys move focus, Enter or Space selects, Delete closes. The buttons inside
+// a tab keep their own keys: only a key that lands on the tab itself is handled.
+tabsEl.addEventListener('keydown', (event) => {
+  const node = event.target instanceof Element ? event.target.closest('.tab') : null;
+  if (!node || event.target !== node || !tabsEl.contains(node)) return;
+  const nodes = Array.from(tabsEl.children).filter((child) => child.classList.contains('tab'));
+  const index = nodes.indexOf(node);
+  if (event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    api.selectTab(Number(node.dataset.id));
+    return;
+  }
+  if (event.key === 'Delete') {
+    event.preventDefault();
+    api.closeTab(Number(node.dataset.id));
+    return;
+  }
+  let next = null;
+  if (event.key === 'ArrowRight') next = nodes[(index + 1) % nodes.length];
+  else if (event.key === 'ArrowLeft') next = nodes[(index - 1 + nodes.length) % nodes.length];
+  else if (event.key === 'Home') next = nodes[0];
+  else if (event.key === 'End') next = nodes[nodes.length - 1];
+  if (!next) return;
+  event.preventDefault();
+  for (const item of nodes) item.tabIndex = item === next ? 0 : -1;
+  next.focus();
+  next.scrollIntoView({ inline: 'nearest', block: 'nearest' });
+});
+
 function renderTabs() {
   const seen = new Set();
 
@@ -476,6 +516,7 @@ function renderTabs() {
     tabNodes.delete(id);
     tabParts.delete(node);
   }
+  syncTabStops();
 
   // The strip scrolls once the tabs no longer fit, and the new-tab button now
   // sits against the last tab instead of the far edge: activating a tab that is
