@@ -108,56 +108,82 @@ it. Running the AppImage without the flag still works and writes nothing.
 
 ### Arch Linux and Arch-based distributions
 
-Flint has no official pacman package. An AUR recipe for the binary package
-`flint-browser-bin` is in `packaging/aur/flint-browser-bin`; it is not submitted
-with the AUR yet. The `flint` name is already an
-official Arch library package, so the browser uses `flint-browser-bin` in the
-AUR. The AppImage is the simplest install on Arch Linux and the distributions
-built on it — Omarchy, EndeavourOS, CachyOS, Manjaro, Garuda Linux and the rest.
-It is the same x86_64 build as the other Linux downloads and needs no
-compilation. A source PKGBUILD is included for a native local package.
+Flint is not in the official Arch repositories. On Arch Linux and the
+distributions built on it — Omarchy, EndeavourOS, CachyOS, Manjaro, Garuda Linux
+and the rest — install it in one of these two ways. Both use the same x86_64
+AppImage as the other Linux downloads and need no compilation.
 
-#### Install the AppImage
+**Install the dependencies once** (the AppImage runtime needs `fuse2`, not
+`fuse3`):
+
+```bash
+sudo pacman -S --needed fuse2 gtk3 xdg-utils
+```
+
+#### Option 1: one command (recommended)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/lynxwelloff/flint/main/install.sh | sh
+```
+
+The installer downloads the latest release AppImage, checks its SHA-256, copies
+it to `~/.local/bin`, adds the `flint` command, writes the menu entry and
+registers Flint for http/https links. Run the same command again to update.
+
+Start Flint from the app launcher (search for **Flint**), or run:
+
+```bash
+flint
+```
+
+If you prefer to read the script first:
+
+```bash
+curl -fsSLO https://raw.githubusercontent.com/lynxwelloff/flint/main/install.sh
+less install.sh
+sh install.sh
+```
+
+#### Option 2: install the AppImage by hand
 
 Download `Flint-<version>-linux-x86_64.AppImage` from the
 [releases page](https://github.com/lynxwelloff/flint/releases), then:
 
 ```bash
-sudo pacman -S --needed fuse2 gtk3 xdg-utils
 mkdir -p ~/Applications
 mv Flint-<version>-linux-x86_64.AppImage ~/Applications/  # from the download directory
 chmod +x ~/Applications/Flint-<version>-linux-x86_64.AppImage
 ~/Applications/Flint-<version>-linux-x86_64.AppImage --install
 ```
 
-The `--install` step writes `flint.desktop` and its icon into `~/.local/share/`,
-so Flint appears in the Omarchy launcher and can be made the default browser.
-Launch it from the menu, or with:
-
-```bash
-gtk-launch flint
-```
-
+`--install` writes `flint.desktop` and its icon into `~/.local/share/`, so Flint
+appears in the Omarchy launcher and can be made the default browser. Launch it
+from the menu, or run `~/Applications/Flint-<version>-linux-x86_64.AppImage`.
 The entry points at the file's absolute path, so run `--install` again if you
-move or rename the AppImage. Arch enables unprivileged user namespaces, so the
-sandbox works without `--no-sandbox`.
+move or rename the AppImage.
 
-To remove the integration and the file:
+#### Notes for both options
 
-```bash
-rm -f ~/.local/share/applications/flint.desktop \
-      ~/.local/share/icons/hicolor/512x512/apps/flint.png \
-      ~/Applications/Flint-<version>-linux-x86_64.AppImage
-update-desktop-database ~/.local/share/applications 2>/dev/null || true
-```
+- `fuse2`, not `fuse3`, is what the AppImage runtime needs. If Flint reports
+  that `libfuse.so.2` is missing, install `fuse2` rather than running the
+  browser as root.
+- Arch enables unprivileged user namespaces, so the Chromium sandbox works
+  without `--no-sandbox`.
+- The AppImage updates itself from the release feed when a new version is
+  published. `pacman -Syu` does not update it.
+- To remove the manual integration and the file:
 
-Your profile at `~/.config/Flint` is not touched; delete it separately if you
-want a clean start. The AppImage updates itself from the release feed when a
-new version is published, and it is not updated by `pacman -Syu`.
+  ```bash
+  rm -f ~/.local/share/applications/flint.desktop \
+        ~/.local/share/icons/hicolor/512x512/apps/flint.png \
+        ~/Applications/Flint-<version>-linux-x86_64.AppImage
+  update-desktop-database ~/.local/share/applications 2>/dev/null || true
+  ```
 
-`fuse2`, not `fuse3`, is what the AppImage runtime needs. If it reports that
-`libfuse.so.2` is missing, install `fuse2` rather than running the browser as
-root. Omarchy ships it already.
+- Your profile at `~/.config/Flint` is not touched. Delete it separately if you
+  want a clean start.
+- The builds are unsigned. The installer verifies the published SHA-256, and the
+  release notes say plainly that the builds are unsigned.
 
 #### Build from source
 
@@ -198,16 +224,17 @@ is not the AUR recipe; the updater feed is removed from the packaged tree becaus
 pacman owns those files. Removing it with `sudo pacman -R flint` leaves the
 profile in `~/.config/Flint` alone.
 
-#### AUR package
+#### AUR package (not submitted yet)
 
 The AUR recipe is in `packaging/aur/flint-browser-bin` and installs the same
 tree from the release AppImage, without FUSE at runtime. It checks the AppImage
 SHA-256, installs under `/opt/flint`, links `/usr/bin/flint`, adds the desktop
-entry and icon, and removes the updater feed so pacman owns the files. The
-release asset it downloads is published; the package name is
-`flint-browser-bin` because `flint` already belongs to an official Arch library
-package. Converting the `.deb` with `debtap` is not a supported install. A
-Flathub recipe is in `packaging/flatpak`.
+entry and icon, and removes the updater feed so pacman owns the files. It is
+**not in the AUR yet**, so `yay -S flint-browser-bin` will not work until it is
+submitted. The package name is `flint-browser-bin` because `flint` already
+belongs to an official Arch library package. Converting the `.deb` with
+`debtap` is not a supported install. A Flathub recipe is in
+`packaging/flatpak`.
 
 If a build is unsigned, the release notes say so plainly.
 
