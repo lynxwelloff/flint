@@ -45,8 +45,10 @@ and is never written to the profile.
   suggestions come only from your own history and bookmarks, ranked on this
   machine.
 - **Add-ons** are downloaded only from `addons.mozilla.org`, and only when you
-  install one from there. An add-on you install from a file never leaves the
-  machine to get there.
+  install one from there — including the welcome page's **YouTube Cleanup**
+  option, which fetches uBlock Origin and SponsorBlock only after you click its
+  button. An add-on you install from a file never leaves the machine to get
+  there.
 - **Favicons** are fetched from the site whose icon is being shown, as they are in
   any browser, and cached per host.
 - **Pages and their subresources** go where they point. Pages are also requested

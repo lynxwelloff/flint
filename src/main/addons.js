@@ -44,6 +44,71 @@ const REGISTRY_VERSION = 1;
  */
 const ALLOWED_SOURCES = /^(www\.)?addons\.mozilla\.org$/i;
 
+/**
+ * The welcome page's one-click YouTube Cleanup option. Both packages come from
+ * addons.mozilla.org through the same signed-download path as any other add-on:
+ * nothing is fetched until the user clicks the button.
+ */
+const YOUTUBE_CLEANUP = {
+  name: 'YouTube Cleanup',
+  addons: [
+    {
+      name: 'uBlock Origin',
+      page: 'https://addons.mozilla.org/firefox/addon/ublock-origin/',
+    },
+    {
+      name: 'SponsorBlock',
+      page: 'https://addons.mozilla.org/firefox/addon/sponsorblock/',
+    },
+  ],
+};
+
+/** Compare add-on display names without case or punctuation. */
+function addonNameKey(value) {
+  return String(value ?? '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '');
+}
+
+/** Does one installed record belong to a curated YouTube Cleanup package? */
+function addonMatchesCurated(record, entry) {
+  const name = addonNameKey(record?.name);
+  const wanted = addonNameKey(entry?.name);
+  return Boolean(name && wanted) && (name === wanted || name.includes(wanted));
+}
+
+/**
+ * Resolve a `__MSG_key__` manifest string from the package's own `_locales`
+ * files. Add-ons such as SponsorBlock keep their display name this way; without
+ * the lookup the Add-ons page and the registry show the placeholder instead.
+ */
+function resolveManifestMessage(value, entries, locale = 'en') {
+  const text = String(value ?? '');
+  const match = /^__MSG_([A-Za-z0-9_@-]+)__$/.exec(text);
+  if (!match || !entries) return text;
+  const key = match[1].toLowerCase();
+  const candidates = [];
+  if (locale) candidates.push(`_locales/${locale}/messages.json`);
+  if (!candidates.includes('_locales/en/messages.json')) {
+    candidates.push('_locales/en/messages.json');
+  }
+  for (const file of candidates) {
+    const buffer = entries.get(file);
+    if (!buffer) continue;
+    try {
+      const messages = JSON.parse(buffer.toString('utf8'));
+      for (const [name, entry] of Object.entries(messages)) {
+        if (name.toLowerCase() === key && typeof entry?.message === 'string') {
+          return entry.message;
+        }
+      }
+    } catch {
+      // A malformed locale file is not a reason to refuse the add-on itself.
+    }
+  }
+  return text;
+}
+
 /** Permission names that exist only in Firefox and mean nothing to Chromium. */
 const FIREFOX_ONLY_PERMISSIONS = new Set([
   'browserSettings',
@@ -478,14 +543,15 @@ class AddonManager {
       throw new Error('manifest.json is missing a name or version');
     }
 
-    const name = String(manifest.name).slice(0, 120);
+    const locale = String(manifest.default_locale ?? 'en');
+    const name = resolveManifestMessage(manifest.name, entries, locale).slice(0, 120);
     const version = String(manifest.version).slice(0, 32);
     const fingerprint = crypto
       .createHash('sha256')
       .update(buffer)
       .digest('hex')
       .slice(0, 10);
-    const id = `${cleanId(manifest.name) || 'addon'}-${fingerprint}`;
+    const id = `${cleanId(name) || 'addon'}-${fingerprint}`;
     const directory = path.join(this.directory, id);
 
     // A reinstall of the same package replaces the old copy rather than stacking.
@@ -525,7 +591,7 @@ class AddonManager {
       id,
       name,
       version,
-      description: String(manifest.description ?? '').slice(0, 400),
+      description: resolveManifestMessage(manifest.description ?? '', entries, locale).slice(0, 400),
       enabled: true,
       warnings,
       permissions,
@@ -603,11 +669,15 @@ class AddonManager {
 module.exports = {
   AddonManager,
   ALLOWED_SOURCES,
+  YOUTUBE_CLEANUP,
+  addonMatchesCurated,
+  addonNameKey,
   addonPackageUrl,
   MAX_ARCHIVE_BYTES,
   downloadPackage,
   isAddonPackageUrl,
   isTransientDownloadError,
+  resolveManifestMessage,
   sameHostAllowed,
   sanitizeManifest,
 };

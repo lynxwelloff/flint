@@ -372,11 +372,13 @@ so it can be read and tested in one place.
   `flint://history`) has the same search, delete and clear-all. Both pages can
   also write out what they keep — bookmarks as the `bookmarks.html` another
   browser imports, history as CSV — so the data is not trapped in this profile.
-- **First run** opens `flint://welcome`: the two questions worth asking once —
-  the bookmarks you already have, and whether links from other apps should come
-  here — each with a button, and `Start browsing` as a plain link. It is shown
-  once per profile, recorded beside the profile's data, and never for a private
-  window.
+- **First run** opens `flint://welcome`: the three questions worth asking once —
+  the bookmarks you already have, whether links from other apps should come
+  here, and whether to install **YouTube Cleanup** (uBlock Origin and
+  SponsorBlock from addons.mozilla.org) — each with a button, and `Start
+  browsing` as a plain link. Nothing is downloaded unless the YouTube Cleanup
+  button is clicked. It is shown once per profile, recorded beside the profile's
+  data, and never for a private window.
 - **Bookmark import** from another browser: `flint://welcome`,
   `flint://bookmarks`, the new-tab page while it is still empty, and Settings all
   open a file picker for a `bookmarks.html` — the export Chrome, Firefox, Edge,
@@ -485,14 +487,17 @@ so it can be read and tested in one place.
   permissions it asked for and every rewrite that was needed, and it can be
   disabled or removed without restarting. Add-ons do not run in private windows.
   **YouTube ads and sponsored segments are an add-on job, not a built-in one:**
-  uBlock Origin 1.76.4 and SponsorBlock 6.1.7 install, pass the manifest and
-  Mozilla-signer checks and load through this path, and what they do on a page is their own
-  behaviour. The browser ships no YouTube script, so nothing of ours runs inside
-  the page and the no-content-script property is unchanged. Smoke-tested on
-  2026-11-20 on a live video with Flint's own lists off: SponsorBlock moved the
-  clock straight to the end of that video's 0–61.27 s sponsor segment (the same
-  run without add-ons stayed at 0 s), while uBlock Origin loaded but the session
-  was served no ad, so its ad blocking is not demonstrated by this test.
+  the welcome page's **YouTube Cleanup** button installs both uBlock Origin and
+  SponsorBlock in one click, or they can be added from this page. Both install,
+  pass the manifest and Mozilla-signer checks and load through this path (tested
+  with uBlock Origin 1.77.4 and SponsorBlock 6.1.7 on 2026-12-15), and what they
+  do on a page is their own behaviour. The browser ships no YouTube script, so
+  nothing of ours runs inside the page and the no-content-script property is
+  unchanged. Smoke-tested on 2026-11-20 on a live video with Flint's own lists
+  off: SponsorBlock moved the clock straight to the end of that video's
+  0–61.27 s sponsor segment (the same run without add-ons stayed at 0 s), while
+  uBlock Origin loaded but the session was served no ad, so its ad blocking is
+  not demonstrated by this test.
 - **Downloads** (`Ctrl+J`): a toolbar button opens the list with live progress —
   the percentage, bytes so far, total size, how fast it is arriving and how long
   is left at that rate — the site it came from, and a way to open or reveal the
@@ -760,8 +765,9 @@ executable — because choosing a local file is your decision, not a silent
 - YouTube ads and sponsored segments are not blocked or skipped by the browser
   itself: first-party ads need a script inside the page, which Flint does not
   run, and sponsor skipping also needs a lookup service. Install uBlock Origin
-  and SponsorBlock from the add-ons page; that path is tested, but the result
-  depends on those extensions and on YouTube's markup.
+  and SponsorBlock from the add-ons page or the welcome page's **YouTube
+  Cleanup** button; that path is tested, but the result depends on those
+  extensions and on YouTube's markup.
 - Shortcuts are remapped in Settings, and a command keeps one binding: moving a
   command makes its default stop working rather than leaving a second, hidden
   key behind. `Escape`, `F5`, `F6`, `F11`, `F12` and `Ctrl`+1–9 cannot be moved,

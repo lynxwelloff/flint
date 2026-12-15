@@ -24,6 +24,10 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { app, dialog, nativeTheme, net, protocol } = require('electron');
 
+const {
+  YOUTUBE_CLEANUP,
+  addonMatchesCurated,
+} = require('./addons');
 const { parseBookmarksHtml } = require('./bookmarks');
 const { bookmarksHtml, historyCsv } = require('./export');
 const { logPath } = require('./error-log');
@@ -495,17 +499,18 @@ const STYLE = `
   .cards { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-top: 20px; }
   @media (max-width: 560px) { .cards { grid-template-columns: 1fr; } }
   .cards > a { min-width: 0; }
-  .cards a {
+  .cards > a {
     display: block; padding: 16px; border: 1px solid var(--line); border-radius: 13px;
     background: var(--panel); color: var(--text); text-decoration: none;
     transition: border-color 120ms ease, transform 120ms ease;
   }
-  .cards a:hover { border-color: var(--accent-border); transform: translateY(-1px); }
+  .cards > a:hover { border-color: var(--accent-border); transform: translateY(-1px); }
   .cards strong { display: block; font-size: 13.5px; margin-bottom: 3px; }
   .cards span { color: var(--muted); font-size: 12px; }
   /* A welcome card: the surface of the cards grid, with room for an action
      rather than being one big link. */
   .cards > .card { margin: 0; padding: 16px; }
+  .cards > .card.wide { grid-column: 1 / -1; }
   .cards .card p { margin: 0 0 12px; color: var(--muted); font-size: 12px; }
   .cards .card .notice { margin: 0 0 12px; }
   .cards .card .pick-hint { margin: 10px 0 0; }
@@ -1240,11 +1245,32 @@ function newTabPage({
  * had later from the menu or Settings; `Start browsing` is a plain link, so the
  * welcome costs nobody a click it did not offer.
  */
-function welcomePage({ store, params, accent, defaultStatus }) {
+function welcomePage({ store, params, accent, defaultStatus, addons }) {
   const bookmarks = store.listBookmarks('').length;
   const imported = params.get('imported');
   const skipped = Number(params.get('skipped')) || 0;
   const asked = params.get('default');
+  const youtubeStatus = params.get('youtube');
+  const youtubeMissing = params.get('missing') ?? '';
+  const youtubeError = params.get('error') ?? '';
+  const youtubeHave = addons
+    ? YOUTUBE_CLEANUP.addons.filter((entry) =>
+        addons.list().some((record) => addonMatchesCurated(record, entry)),
+      ).length
+    : 0;
+  const youtubeComplete = addons != null && youtubeHave === YOUTUBE_CLEANUP.addons.length;
+  const youtubeNotice =
+    youtubeStatus === 'ok'
+      ? `<p class="notice ok" role="status">${escapeHtml(YOUTUBE_CLEANUP.name)} is installed. Refresh open YouTube tabs to use it.</p>`
+      : youtubeStatus === 'partial'
+        ? `<p class="notice error" role="status">${escapeHtml(YOUTUBE_CLEANUP.name)} was only partly installed${
+            youtubeMissing ? ` (${escapeHtml(youtubeMissing)})` : ''
+          }. Check your connection and try again.</p>`
+        : youtubeStatus === 'failed'
+          ? `<p class="notice error" role="status">${escapeHtml(YOUTUBE_CLEANUP.name)} could not be installed${
+              youtubeError ? `: ${escapeHtml(youtubeError)}` : ''
+            }. Check your connection and try again.</p>`
+          : '';
 
   const bookmarkNotice =
     params.get('error') === '1'
@@ -1278,6 +1304,28 @@ function welcomePage({ store, params, accent, defaultStatus }) {
            brand.name,
          )} can be the default browser; this build cannot change that.</p>`;
 
+  const youtubeCard = !addons
+    ? `<strong>${escapeHtml(YOUTUBE_CLEANUP.name)}</strong>
+       <p>Add-ons are switched off in private windows. Open a normal window to install ${escapeHtml(
+         YOUTUBE_CLEANUP.name,
+       )}.</p>`
+    : `<strong>${escapeHtml(YOUTUBE_CLEANUP.name)}</strong>
+       <p>Block YouTube ads and skip sponsored segments. Installs the open-source
+       uBlock Origin and SponsorBlock add-ons from addons.mozilla.org.</p>
+       ${youtubeNotice}
+       ${
+         youtubeComplete && youtubeStatus !== 'ok'
+           ? `<p class="notice ok" role="status">${escapeHtml(YOUTUBE_CLEANUP.name)} is already installed.</p>`
+           : ''
+       }
+       ${
+         youtubeComplete
+           ? ''
+           : actionForm('welcome', { youtube: '1' }, 'Install YouTube Cleanup')
+       }
+       <p class="pick-hint">Third-party add-ons can read and change pages. Manage or
+       remove them in <a class="action" href="${escapeHtml(internalUrl('addons'))}">Add-ons</a>.</p>`;
+
   const body = `
     <div class="hero">
       ${markMarkup('welcome')}
@@ -1299,6 +1347,9 @@ function welcomePage({ store, params, accent, defaultStatus }) {
       </div>
       <div class="card">
         ${defaultCard}
+      </div>
+      <div class="card wide">
+        ${youtubeCard}
       </div>
     </div>
     <p class="footnote">
@@ -3632,12 +3683,49 @@ function registerInternalPages(
         if (form.get('import')) {
           return redirect(internalUrl('welcome', importParams(await importBookmarks())));
         }
+        if (form.get('youtube')) {
+          if (!addons) return redirect(internalUrl('welcome'));
+          const missing = [];
+          let firstError = '';
+          let installed = 0;
+          for (const entry of YOUTUBE_CLEANUP.addons) {
+            try {
+              const addon = await addons.installFromUrl(entry.page);
+              // A newer package gets a new id; drop the older copy after the
+              // new one is loaded so the Add-ons page keeps one entry.
+              for (const existing of addons.list()) {
+                if (existing.id !== addon.id && addonMatchesCurated(existing, entry)) {
+                  await addons.remove(existing.id);
+                }
+              }
+              installed += 1;
+            } catch (error) {
+              missing.push(entry.name);
+              if (!firstError) firstError = String(error?.message ?? error).slice(0, 160);
+              console.warn(
+                `[${brand.slug}] ${YOUTUBE_CLEANUP.name} could not install ${entry.name}:`,
+                error.message,
+              );
+            }
+          }
+          const youtube =
+            installed === YOUTUBE_CLEANUP.addons.length
+              ? 'ok'
+              : installed > 0
+                ? 'partial'
+                : 'failed';
+          const query = { youtube };
+          if (missing.length) query.missing = missing.join(', ');
+          if (youtube !== 'ok' && firstError) query.error = firstError;
+          return redirect(internalUrl('welcome', query));
+        }
         return htmlResponse(
           welcomePage({
             store,
             params,
             accent,
             defaultStatus: await readDefaultBrowser(),
+            addons,
           }),
         );
       }
