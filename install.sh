@@ -235,6 +235,8 @@ as_root() {
   fi
 }
 
+finish="open Flint from the applications menu, or run: flint"
+
 case "$MANAGER" in
   deb)
     DEBIAN_FRONTEND=noninteractive
@@ -257,6 +259,7 @@ case "$MANAGER" in
     chmod 755 "$target"
     if ! "$target" --install; then
       note "the menu entry could not be written (an AppImage needs FUSE 2: fuse2 on Arch, libfuse2 on Debian and Ubuntu)"
+      finish="install FUSE 2, then run: flint"
     fi
     ln -sf "$target" "$bin_dir/flint"
     # An upgrade writes a new versioned file and points the entry at it; the
@@ -274,4 +277,4 @@ case "$MANAGER" in
     ;;
 esac
 
-note "done — open Flint from the applications menu, or run: flint"
+note "done — $finish"

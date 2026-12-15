@@ -169,7 +169,8 @@ npm start
 ```
 
 `npm run dist` builds the Linux packages, but the rpm target additionally needs
-`rpm-tools`; naming only the AppImage avoids that:
+`rpm-tools` and `libxcrypt-compat` (electron-builder's packager runs a bundled
+Ruby that needs `libcrypt.so.1`); naming only the AppImage avoids that:
 
 ```bash
 npx electron-builder --linux AppImage
