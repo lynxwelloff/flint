@@ -38,6 +38,9 @@ const INTERNAL_PAGES = new Set([
   // What this build is made of: the version, the engine versions and where the
   // profile lives. The page a bug report asks for first.
   'about',
+  // Confirmation for removing Flint's data, and the AppImage when the
+  // installer put it there.
+  'uninstall',
 ]);
 
 /**

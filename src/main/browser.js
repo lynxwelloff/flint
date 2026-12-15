@@ -59,6 +59,7 @@ const {
   urlFromArgs,
 } = require('./policy');
 const { hardenSession, secureWebPreferences } = require('./security');
+const { uninstallFlint } = require('./uninstall');
 const { attachShortcuts } = require('./shortcuts');
 const { resolveShortcuts, shortcutParts } = require('./keybindings');
 const { timeoutMs: sleepTimeout, underMemoryPressure } = require('./sleep');
@@ -2449,6 +2450,10 @@ async function createBrowserWindow({
       reopenClosed: (id) => reopenClosedTab(id, { isPrivate }),
       favicons,
       version: app.getVersion(),
+      // The Settings uninstall page removes all data and the per-user AppImage
+      // integration after the user confirms; the page exits the app afterwards.
+      onUninstall: () =>
+        uninstallFlint({ appImagePath: process.env.APPIMAGE ?? '', packaged: app.isPackaged }),
       // The page cannot call the platform itself; it asks for the same action the
       // menu offers, and gets the answer back in the URL it lands on.
       defaultBrowser: {

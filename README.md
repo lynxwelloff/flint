@@ -92,7 +92,10 @@ you to relax that setting. The `.deb` and `.rpm` carry an update feed:
 `electron-updater` downloads the next release over HTTPS, checks its sha512, and
 installs it on quit through `dpkg`/`apt` or `dnf`/`rpm` after the usual
 privilege prompt. The AppImage replaces itself in place. The Arch and Flatpak
-packages remove the feed because pacman and Flatpak own those files.
+packages remove the feed because pacman and Flatpak own those files. To remove
+Flint and all of its data, use **Settings → Uninstall → Uninstall Flint…** or
+run `flint --uninstall`; a reinstall then starts from a clean Welcome screen.
+See *Removing Flint* below for what each install type removes.
 
 **Any distribution, without root** — the AppImage:
 
@@ -187,10 +190,27 @@ move or rename the AppImage.
   update-desktop-database ~/.local/share/applications 2>/dev/null || true
   ```
 
-- Your profile at `~/.config/Flint` is not touched. Delete it separately if you
-  want a clean start.
+  `flint --uninstall` does this and also removes all profile data; see
+  *Removing Flint* below.
 - The builds are unsigned. The installer verifies the published SHA-256, and the
   release notes say plainly that the builds are unsigned.
+
+#### Removing Flint
+
+**Settings → Uninstall → Uninstall Flint…** shows every path it will delete,
+then removes all Flint data and closes Flint. The menu entry, icon and the
+AppImage file are removed too when the installer put them there.
+
+`flint --uninstall` does the same from a terminal and prints what it removed.
+It deletes `~/.config/Flint` (every profile, with settings, bookmarks, history,
+add-ons, cookies and saved passwords) and `~/.cache/Flint`. It removes
+`~/.local/share/applications/flint.desktop`, the Flint icon and the AppImage
+file when the menu entry points at that AppImage. An AppImage opened straight
+from Downloads is left where it is; the output says so. A `.deb` or `.rpm`
+keeps its program files until you run `sudo apt remove flint` or `sudo dnf
+remove flint`; the Flatpak keeps its own files until `flatpak uninstall
+io.github.lynxwelloff.flint`. Downloads and other files you saved are never
+touched.
 
 #### Build from source
 
@@ -548,6 +568,10 @@ so it can be read and tested in one place.
   Chromium, Electron and Node versions behind it, the platform, whether updates
   are configured, where the profile lives, and where its error log is. Every
   value is read from the running build and nothing on the page is sent anywhere.
+- **Uninstall** (Settings, or `flint --uninstall`): removes every profile and
+  cache, and for an AppImage installed with `--install` the app file, menu entry
+  and icon too. A confirmation page lists the paths first. Downloads are never
+  deleted.
 - **Add-ons** (`Ctrl+Shift+A`, `flint://addons`): browse the Mozilla catalogue in
   one click, then install its "Add to Firefox" package, paste an add-on page or
   `.xpi` URL, or choose a file already on the machine with a native picker. The

@@ -60,14 +60,52 @@ function installDesktopEntry() {
   });
 }
 
+/**
+ * `--uninstall` removes every Flint profile and cache, the menu entry and icon a
+ * per-user AppImage install wrote, and the installed AppImage itself, then
+ * exits without opening a window. A packaged `.deb`/`.rpm` is removed with its
+ * package manager; the command prints that hint.
+ */
+function uninstallFromCommandLine() {
+  app.whenReady().then(() => {
+    const { scheduleRemovalAfterExit, uninstallFlint } = require('./uninstall');
+    const report = uninstallFlint({
+      appImagePath: process.env.APPIMAGE ?? '',
+      packaged: app.isPackaged,
+    });
+    for (const item of report.removed) console.log(`[${brand.slug}] removed ${item}`);
+    for (const item of report.failed) {
+      console.error(`[${brand.slug}] could not remove ${item.path}: ${item.error}`);
+    }
+    if (report.leftAppImage) {
+      console.log(
+        `[${brand.slug}] the AppImage at ${report.appImagePath} was not installed with --install, so it was left in place`,
+      );
+    }
+    if (report.packageHint) console.log(`[${brand.slug}] ${report.packageHint}`);
+    if (report.removed.length === 0 && report.failed.length === 0) {
+      console.log(`[${brand.slug}] nothing to remove; no Flint data or menu entry was found`);
+    } else     if (report.failed.length === 0) {
+      scheduleRemovalAfterExit(report);
+      console.log(`[${brand.slug}] uninstalled; all Flint data was removed`);
+    }
+    app.exit(report.failed.length > 0 ? 1 : 0);
+  });
+}
+
+const wantsInstall = process.argv.includes('--install');
+const wantsUninstall = process.argv.includes('--uninstall');
+
 // The profile is a userData directory, so it has to be chosen before Electron
-// opens the single-instance lock, the store, or any session. `--install` only
-// writes a desktop entry and does not need a profile.
-if (!process.argv.includes('--install')) initProfile();
+// opens the single-instance lock, the store, or any session. `--install` and
+// `--uninstall` do not open the profile.
+if (!wantsInstall && !wantsUninstall) initProfile();
 
 // Flint is a single-instance application per profile; new windows are created
 // in-process. A second profile gets its own lock and can run beside this one.
-if (process.argv.includes('--install')) {
+if (wantsUninstall) {
+  uninstallFromCommandLine();
+} else if (wantsInstall) {
   installDesktopEntry();
 } else if (!app.requestSingleInstanceLock()) {
   app.quit();

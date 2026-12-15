@@ -51,6 +51,7 @@ const {
   validateShortcut,
 } = require('./keybindings');
 const { NEWS_FEEDS, fetchNews } = require('./news');
+const { describeRemoval, scheduleRemovalAfterExit } = require('./uninstall');
 const { hasFeed } = require('./updater');
 const { fetchWeather } = require('./weather');
 const {
@@ -531,6 +532,11 @@ const STYLE = `
 
   .data-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
   .data-actions .action { padding: 5px 13px; font-size: 12px; cursor: pointer; }
+  .uninstall-paths {
+    margin: 0 0 10px; padding-left: 18px; color: var(--faint);
+    font-size: 11.5px; line-height: 1.8; word-break: break-all;
+  }
+  .uninstall-paths code { color: var(--muted); }
 
   .addon-head { display: flex; align-items: baseline; gap: 8px; }
   .addon-name { font-size: 14px; font-weight: 600; color: var(--text); }
@@ -2542,6 +2548,67 @@ function aboutPage({ version, accent }) {
   return layout({ title: `${brand.name} — About`, body, section: 'about', accent });
 }
 
+/**
+ * Confirmation for removing Flint's data. Nothing is deleted by opening this
+ * page: only the POST from its button does it, and the page names every path
+ * that will go before that happens.
+ */
+function uninstallPage({ accent, plan, failed = [] }) {
+  const items = [...plan.dataDirs, ...plan.files]
+    .map((item) => `<li><code>${escapeHtml(item)}</code></li>`)
+    .join('');
+  const appNote = plan.ownsAppImage
+    ? `The AppImage file and its menu entry are removed too.`
+    : plan.leftAppImage
+      ? `The AppImage file <code>${escapeHtml(
+          plan.appImagePath,
+        )}</code> was not installed with the installer, so it is left in place. Delete it yourself if you want it gone.`
+      : plan.packageHint
+        ? escapeHtml(plan.packageHint)
+        : '';
+  const body = `
+    <h1>Uninstall ${escapeHtml(brand.name)}</h1>
+    <p class="sub">This removes ${escapeHtml(
+      brand.name,
+    )}'s data on this machine and closes ${escapeHtml(brand.name)}. A later install starts from a clean Welcome screen.</p>
+    ${
+      failed.length
+        ? `<p class="notice error" role="status">Some items could not be removed: ${escapeHtml(
+            failed.map((entry) => `${entry.path} (${entry.error})`).join(', '),
+          )}. Close anything using them and try again.</p>`
+        : ''
+    }
+    <div class="card">
+      <h2>What will be removed</h2>
+      <ul class="uninstall-paths">${items}</ul>
+      <p class="footnote">
+        This includes every profile, settings, bookmarks, history, add-ons, cookies
+        and cache. Downloads and other files you saved are not touched.
+      </p>
+      ${appNote ? `<p class="footnote">${appNote}</p>` : ''}
+      <div class="data-actions">
+        <a class="action" href="${escapeHtml(internalUrl('settings'))}">Cancel</a>
+        <form class="act" method="post" action="${escapeHtml(internalUrl('uninstall'))}">
+          <input type="hidden" name="confirm" value="uninstall" />
+          <button class="action deny" type="submit">Uninstall ${escapeHtml(
+            brand.name,
+          )} and delete all data</button>
+        </form>
+      </div>
+    </div>`;
+  return layout({ title: `${brand.name} — Uninstall`, body, accent });
+}
+
+/** Shown for the instant between removing the data and this process exiting. */
+function uninstallDonePage({ accent }) {
+  const body = `
+    <h1>${escapeHtml(brand.name)} is uninstalling</h1>
+    <p class="sub">${escapeHtml(
+      brand.name,
+    )}'s data is removed and ${escapeHtml(brand.name)} is closing now. Downloads stay where they are.</p>`;
+  return layout({ title: `${brand.name} — Uninstalling`, body, accent });
+}
+
 function settingsPage({
   store,
   accent,
@@ -3326,6 +3393,20 @@ function settingsPage({
       </p>
     </div>
 
+    <div class="card" id="uninstall">
+      <h2>Uninstall</h2>
+      <p class="footnote">
+        Remove ${escapeHtml(brand.name)} and everything it keeps on this machine:
+        settings, bookmarks, history, profiles, add-ons, cookies and cache. A later
+        install then starts from a clean Welcome screen. Downloads are not touched.
+      </p>
+      <div class="data-actions">
+        <a class="action deny" href="${escapeHtml(internalUrl('uninstall'))}">Uninstall ${escapeHtml(
+          brand.name,
+        )}…</a>
+      </div>
+    </div>
+
     <div class="card">
       <h2>Connection</h2>
       <div class="choices">${httpsChoices}</div>
@@ -3654,6 +3735,7 @@ function registerInternalPages(
     defaultBrowser = null,
     activeLists = () => 'standard',
     ownerWindow = null,
+    onUninstall = null,
   },
 ) {
   ses.protocol.handle(brand.scheme, async (request) => {
@@ -3792,6 +3874,34 @@ function registerInternalPages(
       if (result.error) return { exportError: '1' };
       return { exported: String(result.written) };
     };
+
+    if (page === 'uninstall') {
+      const plan = describeRemoval({
+        appImagePath: process.env.APPIMAGE ?? '',
+        packaged: app.isPackaged,
+      });
+      if (form.get('confirm') === 'uninstall' && onUninstall) {
+        let report = null;
+        try {
+          report = await onUninstall();
+        } catch (error) {
+          report = { failed: [{ path: 'uninstall', error: error?.message ?? String(error) }] };
+        }
+        if (Array.isArray(report?.failed) && report.failed.length > 0) {
+          return htmlResponse(
+            uninstallPage({ accent, plan, failed: report.failed }),
+            newNonce(),
+          );
+        }
+        // Chromium keeps writing profile files while it shuts down, so a
+        // detached helper removes the same paths again after this process has
+        // exited. Exit once the response has been sent.
+        scheduleRemovalAfterExit(report);
+        setTimeout(() => app.exit(0), 150);
+        return htmlResponse(uninstallDonePage({ accent }), newNonce());
+      }
+      return htmlResponse(uninstallPage({ accent, plan }), newNonce());
+    }
 
     try {      if (page === 'settings') {
         // Keyboard overrides are validated before they are written: a reserved
