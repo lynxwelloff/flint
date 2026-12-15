@@ -725,7 +725,38 @@ function startSleeper() {
  * computed from the neutral surfaces they sit on, which is why they are sent as
  * ready-made CSS variables instead of a bare colour.
  */
+let themePayloadCache = { key: '', value: null };
+
 function themePayload(settings) {
+  // Every state message asks for the theme, but settings and the OS mode change
+  // rarely. Resolving custom palettes and shortcuts on each tick was repeated work.
+  const key = JSON.stringify([
+    settings.theme,
+    settings.customThemes,
+    settings.accent,
+    settings.accentCustom,
+    nativeTheme.shouldUseDarkColors,
+    settings.density,
+    settings.shortcuts,
+    settings.searchEngine,
+    settings.searchTemplate,
+    settings.dnsMode,
+    settings.showAddonsButton,
+    settings.showSettingsButton,
+    settings.showDownloadsButton,
+    settings.showClosedButton,
+    settings.showHomeButton,
+    settings.showBookmarksButton,
+    settings.showBookmarksBar,
+    settings.showHistoryButton,
+    settings.showTabIcons,
+    settings.showAllTabCloseButtons,
+    settings.roundedTabs,
+    settings.reduceMotion,
+    settings.fontFamily,
+    settings.verticalTabs === true,
+  ]);
+  if (key === themePayloadCache.key && themePayloadCache.value) return themePayloadCache.value;
   const resolved = resolveTheme(
     settings.theme,
     settings.customThemes,
@@ -738,7 +769,7 @@ function themePayload(settings) {
   const searchLabel = custom
     ? hostFromUrl(settings.searchTemplate.replace('%s', '')) || engine.label
     : engine.label;
-  return {
+  const payload = {
     theme: settings.theme,
     themeLabel: resolved.label,
     mode: resolved.mode,
@@ -779,6 +810,8 @@ function themePayload(settings) {
     fontStack: fontStack(settings.fontFamily),
     verticalTabs: settings.verticalTabs === true,
   };
+  themePayloadCache = { key, value: payload };
+  return payload;
 }
 
 /** Push the current theme to every open window, e.g. when the OS flips mode. */
@@ -1753,6 +1786,8 @@ async function createBrowserWindow({
     return typeof url === 'string' && url.startsWith(internalUrl('welcome'));
   };
 
+  let lastWindowTitle = '';
+  let lastDefaultAskKey = '';
   const sendState = (state) => {
     const payload = {
       ...state,
@@ -1764,11 +1799,21 @@ async function createBrowserWindow({
     send('chrome:state', payload);
     sendSidebar('chrome:state', payload);
     if (win.isDestroyed()) return;
-    win.setTitle(windowTitle(state.tabs.find((tab) => tab.active)?.title, isPrivate));
+    const nextTitle = windowTitle(state.tabs.find((tab) => tab.active)?.title, isPrivate);
+    if (nextTitle !== lastWindowTitle) {
+      lastWindowTitle = nextTitle;
+      win.setTitle(nextTitle);
+    }
     persistSessionSoon();
     // Leaving the welcome page without answering is the moment the bar is the
-    // only offer left, so it is asked then rather than at startup.
-    maybeAskDefaultBrowser().catch(() => {});
+    // only offer left, so it is asked then rather than at startup. Only a change
+    // of tab or address can reach that moment; a title or shield tick cannot.
+    const active = state.tabs.find((tab) => tab.active);
+    const askKey = `${active?.id ?? ''}|${active?.url ?? ''}|${state.tabs.length}`;
+    if (askKey !== lastDefaultAskKey) {
+      lastDefaultAskKey = askKey;
+      maybeAskDefaultBrowser().catch(() => {});
+    }
   };
 
   tabs = new TabManager({

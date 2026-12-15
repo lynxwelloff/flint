@@ -18,7 +18,8 @@
     "start": "electron .",
     "dev": "electron . --dev",
     "dist": "electron-builder --linux",
-    "dist:dir": "electron-builder --dir"
+    "dist:dir": "electron-builder --dir",
+    "check": "node scripts/check.js"
   },
   "dependencies": {
     "@ghostery/adblocker-electron": "^2.20.3",

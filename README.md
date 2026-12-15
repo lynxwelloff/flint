@@ -655,6 +655,7 @@ numbers are the cleaner DNS measure.
 ## Packaging and releases
 
 ```bash
+npm run check      # parse all sources and install.sh, verify the built-in Electron security fuses
 npm run dist       # AppImage, .deb and .rpm under dist/
 npm run dist:dir   # unpacked build, faster for checking packaging
 ```
