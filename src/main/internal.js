@@ -517,6 +517,110 @@ const STYLE = `
   .cards .card .notice { margin: 0 0 12px; }
   .cards .card .pick-hint { margin: 10px 0 0; }
 
+  /* First-run setup: numbered cards that make the page read as a setup screen
+     rather than a welcome notice. Every choice is a POST back to this page. */
+  .setup-hero {
+    display: flex; flex-direction: column; align-items: center; gap: 10px;
+    padding: 44px 0 24px; text-align: center;
+  }
+  .setup-hero svg { width: 72px; height: 72px; }
+  .setup-kicker {
+    display: inline-flex; align-items: center; gap: 6px; padding: 4px 12px;
+    border: 1px solid var(--accent-border); border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent-text);
+    font-size: 10.5px; font-weight: 600; letter-spacing: 0.09em; text-transform: uppercase;
+  }
+  .setup-hero h1 { margin: 2px 0 0; font-size: 32px; letter-spacing: -0.025em; }
+  .setup-hero p { margin: 0; max-width: 38em; color: var(--muted); font-size: 13px; line-height: 1.65; }
+  .setup-card { margin-bottom: 16px; scroll-margin-top: 74px; }
+  .setup-head { display: flex; align-items: flex-start; gap: 12px; margin-bottom: 14px; }
+  .setup-num {
+    display: grid; place-items: center; flex: none; width: 26px; height: 26px;
+    border: 1px solid var(--accent-border); border-radius: 999px;
+    background: var(--accent-soft); color: var(--accent-text);
+    font-size: 11.5px; font-weight: 600; font-variant-numeric: tabular-nums;
+  }
+  .setup-head h2 {
+    margin: 0; font-size: 15.5px; font-weight: 600; color: var(--text);
+    text-transform: none; letter-spacing: -0.01em;
+  }
+  .setup-head p { margin: 4px 0 0; max-width: 54em; color: var(--muted); font-size: 12px; line-height: 1.55; }
+  .setup-card .setting-label:first-of-type { margin-top: 0; }
+  .setup-pairs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 10px; }
+  .setup-pairs .choice { min-width: 0; }
+  .setup-pairs .choice .hint { margin-left: 0; }
+  @media (max-width: 560px) { .setup-pairs { grid-template-columns: 1fr; } }
+  .theme-picks {
+    display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 8px; margin-top: 10px;
+  }
+  .theme-pick {
+    display: flex; flex-direction: column; align-items: stretch; gap: 4px;
+    padding: 8px; border: 1px solid var(--line); border-radius: 10px;
+    background: var(--raised); color: var(--text); text-align: left; cursor: pointer;
+  }
+  .theme-pick:hover { border-color: var(--line-strong); }
+  .theme-pick[aria-current="true"] {
+    border-color: var(--accent); background: var(--accent-soft);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  .theme-preview {
+    position: relative; display: block; width: 100%; height: 38px;
+    border: 1px solid var(--line); border-radius: 7px; overflow: hidden;
+  }
+  .theme-preview-panel { position: absolute; left: 0; top: 0; bottom: 0; width: 32%; }
+  .theme-preview-text { position: absolute; left: 42%; top: 30%; width: 40%; height: 4px; border-radius: 99px; opacity: 0.85; }
+  .theme-preview-sub { position: absolute; left: 42%; top: 56%; width: 26%; height: 3px; border-radius: 99px; opacity: 0.45; }
+  .theme-name { margin-top: 3px; font-size: 12px; font-weight: 600; line-height: 1.3; }
+  .theme-hint { color: var(--faint); font-size: 10.5px; line-height: 1.35; }
+  .theme-pick[aria-current="true"] .theme-hint { color: var(--accent-text); }
+  .setup-card .accent-row { margin-top: 14px; }
+  .setup-card .accent-row .caption { min-width: 42px; }
+  .layout-picks { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 10px; }
+  .layout-pick {
+    display: flex; flex-direction: column; align-items: stretch; gap: 7px;
+    padding: 10px; border: 1px solid var(--line); border-radius: 11px;
+    background: var(--raised); color: var(--text); text-align: left; cursor: pointer;
+  }
+  .layout-pick:hover { border-color: var(--line-strong); }
+  .layout-pick[aria-current="true"] {
+    border-color: var(--accent); background: var(--accent-soft);
+    box-shadow: 0 0 0 1px var(--accent);
+  }
+  .layout-pick .layout-name { font-size: 12px; font-weight: 600; }
+  .layout-pick .layout-note { color: var(--faint); font-size: 10.5px; }
+  .layout-pick[aria-current="true"] .layout-note { color: var(--accent-text); }
+  .layout-preview {
+    position: relative; display: block; height: 62px; overflow: hidden;
+    border: 1px solid var(--line); border-radius: 7px; background: var(--panel);
+  }
+  .layout-preview .lp-bar { position: absolute; background: var(--tab); border-bottom: 1px solid var(--line); }
+  .layout-preview .lp-tab { position: absolute; left: 8px; width: 30%; height: 8px; border-radius: 3px 3px 0 0; background: var(--accent); opacity: 0.8; }
+  .layout-preview .lp-page { position: absolute; background: var(--panel); }
+  .layout-preview.horizontal .lp-bar { left: 0; right: 0; top: 0; height: 16px; }
+  .layout-preview.horizontal .lp-tab { left: 5px; top: 8px; height: 8px; }
+  .layout-preview.horizontal .lp-page { left: 6px; right: 6px; top: 23px; bottom: 7px; border-radius: 3px; background: var(--raised); }
+  .layout-preview.vertical .lp-bar { left: 0; top: 0; bottom: 0; width: 22px; border-right: 1px solid var(--line); border-bottom: 0; }
+  .layout-preview.vertical .lp-tab { left: 4px; top: 5px; width: 13px; height: 8px; border-radius: 3px; }
+  .layout-preview.vertical .lp-page { left: 30px; right: 6px; top: 6px; bottom: 6px; border-radius: 3px; background: var(--raised); }
+  .setup-toggles { margin-top: 12px; border-top: 1px solid var(--line); }
+  .setup-toggles .kv:first-of-type { border-top: 0; }
+  .setup-card .cards { margin-top: 0; }
+  .setup-card .cards > .card { margin: 0; background: var(--raised); box-shadow: none; }
+  .setup-finish {
+    display: flex; flex-wrap: wrap; align-items: center; justify-content: center;
+    gap: 12px; margin: 24px 0 0;
+  }
+  .setup-start {
+    display: inline-flex; align-items: center; gap: 7px; padding: 10px 22px;
+    border: 1px solid var(--accent); border-radius: 999px;
+    background: var(--accent); color: var(--panel); font-size: 13px; font-weight: 600;
+    text-decoration: none;
+  }
+  .setup-start:hover { filter: brightness(1.07); }
+  .setup-footnote { margin: 14px 0 0; text-align: center; color: var(--faint); font-size: 11.5px; line-height: 1.7; }
+  .setup-footnote .action { margin-left: 4px; }
+
   /* Start page: its own full-height surface, with no internal-page header. */
   body.start-page main.start-main { max-width: none; margin: 0; padding: 0; min-height: 100vh; }
   body.start-bg-plain { background: var(--bg); }
@@ -1240,14 +1344,14 @@ function newTabPage({
 }
 
 /**
- * The two things a first run is actually about: the pages kept elsewhere, and
- * whether links from other apps should come here.
- *
- * It is a page rather than a wizard because both answers are optional and can be
- * had later from the menu or Settings; `Start browsing` is a plain link, so the
- * welcome costs nobody a click it did not offer.
+ * First-run setup: a short, numbered page where a new profile chooses how Flint
+ * looks and behaves, then imports what it needs. Every section is optional and
+ * every choice can be changed later in Settings. The `setup*` POST fields go
+ * through the same setting validator as the Settings page, so a hand-built form
+ * cannot store anything Settings would refuse.
  */
-function welcomePage({ store, params, accent, defaultStatus, addons }) {
+function welcomePage({ store, params, accent, defaultStatus, addons, nonce = '' }) {
+  const settings = store.settings();
   const bookmarks = store.listBookmarks('').length;
   const imported = params.get('imported');
   const skipped = Number(params.get('skipped')) || 0;
@@ -1328,44 +1432,268 @@ function welcomePage({ store, params, accent, defaultStatus, addons }) {
        <p class="pick-hint">Third-party add-ons can read and change pages. Manage or
        remove them in <a class="action" href="${escapeHtml(internalUrl('addons'))}">Add-ons</a>.</p>`;
 
+  const pick = (fields, copy, selected) =>
+    actionForm(
+      'welcome',
+      fields,
+      `<span class="dot" aria-hidden="true"></span>
+      <span class="label">${escapeHtml(copy.label)}</span>
+      ${copy.hint ? `<span class="hint">${escapeHtml(copy.hint)}</span>` : ''}`,
+      { className: 'choice', current: selected },
+    );
+
+  const themePreview = (id) => {
+    const surfaces = resolveTheme(id, settings.customThemes, nativeTheme.shouldUseDarkColors)
+      .surfaces;
+    return `<span class="theme-preview" aria-hidden="true" style="background:${escapeHtml(
+      surfaces['--bg'],
+    )}">
+      <span class="theme-preview-panel" style="background:${escapeHtml(surfaces['--panel'])}"></span>
+      <span class="theme-preview-text" style="background:${escapeHtml(surfaces['--text'])}"></span>
+      <span class="theme-preview-sub" style="background:${escapeHtml(surfaces['--muted'])}"></span>
+    </span>`;
+  };
+
+  const themeChoices = [
+    ...THEMES.map((value) => ({
+      id: value,
+      label: THEME_PRESETS[value].label,
+      hint: THEME_PRESETS[value].hint,
+    })),
+    ...settings.customThemes.map((theme) => ({
+      id: theme.id,
+      label: theme.name,
+      hint: `Saved theme · ${theme.mode}`,
+    })),
+  ]
+    .map((theme) =>
+      actionForm('welcome', { setupTheme: theme.id }, `${themePreview(theme.id)}
+        <span class="theme-name">${escapeHtml(theme.label)}</span>
+        <span class="theme-hint">${escapeHtml(theme.hint)}</span>`, {
+        className: 'theme-pick',
+        current: settings.theme === theme.id,
+        ariaLabel: `${theme.label} theme`,
+      }),
+    )
+    .join('');
+
+  const swatches = Object.entries(ACCENTS)
+    .map(([value, hex]) =>
+      actionForm('welcome', { setupAccent: value }, `<span style="background:${escapeHtml(hex)}"></span>`, {
+        className: 'swatch',
+        title: value,
+        ariaLabel: `${value} accent`,
+        current: settings.accent === value,
+      }),
+    )
+    .join('');
+
+  const customSwatch = `<form class="act" method="post" action="${escapeHtml(
+    internalUrl('welcome'),
+  )}">
+    <input type="hidden" name="setupAccent" value="custom">
+    <label class="swatch custom" title="Choose any colour" ${
+      settings.accent === 'custom' ? 'aria-current="true"' : 'aria-current="false"'
+    }>
+      <span aria-hidden="true"></span>
+      <input type="color" name="setupHex" id="accent-custom" value="${escapeHtml(
+        settings.accentCustom,
+      )}" aria-label="Custom accent colour">
+    </label>
+  </form>`;
+
+  const layoutPick = (vertical) =>
+    actionForm(
+      'welcome',
+      { setupTabs: vertical ? 'vertical' : 'horizontal' },
+      `<span class="layout-preview ${vertical ? 'vertical' : 'horizontal'}" aria-hidden="true">
+        <span class="lp-bar"></span><span class="lp-tab"></span><span class="lp-page"></span>
+      </span>
+      <span class="layout-name">${vertical ? 'Vertical' : 'Horizontal'}</span>
+      <span class="layout-note">${
+        vertical ? 'Tabs down the left side' : 'Tabs across the top'
+      }</span>`,
+      {
+        className: 'layout-pick',
+        current: settings.verticalTabs === vertical,
+        ariaLabel: `${vertical ? 'Vertical' : 'Horizontal'} tab bar`,
+      },
+    );
+
+  const densityChoices = Object.entries(DENSITY_LABELS)
+    .map(([value, copy]) => pick({ setupDensity: value }, copy, settings.density === value))
+    .join('');
+
+  const startPageChoices = START_PAGE_MODES.map((value) =>
+    pick({ setupStartStyle: value }, START_PAGE_COPY[value], settings.newTabMode === value),
+  ).join('');
+
+  const backgroundChoices = NEW_TAB_BACKGROUNDS.map((value) =>
+    actionForm(
+      'welcome',
+      { setupBackground: value },
+      `<span class="bg-preview ${value}" aria-hidden="true"></span>
+      <span class="bg-name">${escapeHtml(NEW_TAB_BACKGROUND_COPY[value])}</span>`,
+      { className: 'bg-choice', current: settings.newTabBackground === value },
+    ),
+  ).join('');
+
+  const engineChoices = Object.entries(SEARCH_ENGINES)
+    .map(([value, engine]) =>
+      pick(
+        { setupEngine: value },
+        { label: engine.label, hint: value === 'duckduckgo' ? 'default' : '' },
+        settings.searchEngine === value,
+      ),
+    )
+    .join('');
+
+  const setupToggle = (label, note, field, shown, labels = {}) => `
+    <div class="kv">
+      <span class="name">${escapeHtml(label)}<br><span class="note">${escapeHtml(
+        note,
+      )}</span></span>
+      ${actionForm(
+        'welcome',
+        { [field]: shown ? 'off' : 'on' },
+        shown ? (labels.on ?? 'On') : (labels.off ?? 'Off'),
+        { className: shown ? 'action' : 'action deny', pressed: shown },
+      )}
+    </div>`;
+
   const body = `
-    <div class="hero">
+    <div class="setup-hero">
       ${markMarkup('welcome')}
-      <h1>Welcome to ${escapeHtml(brand.name)}</h1>
-      <p>${escapeHtml(brand.tagline)} History, bookmarks and settings stay in one
-      file on this machine, and pages get no way to reach any of them.</p>
+      <span class="setup-kicker">Setup</span>
+      <h1>Set up ${escapeHtml(brand.name)}</h1>
+      <p>Choose how ${escapeHtml(
+        brand.name,
+      )} looks and works. Changes apply now, and you can change any of them later in
+      Settings. History, bookmarks and settings stay in one file on this machine.</p>
     </div>
-    <div class="cards">
-      <div class="card">
-        <strong>Bookmarks</strong>
-        <p>${
-          bookmarks > 0
-            ? `${bookmarks} kept on this machine.`
-            : 'Bring over the pages you kept in another browser.'
-        }</p>
-        ${bookmarkNotice}
-        ${actionForm('welcome', { import: '1' }, 'Import bookmarks…')}
-        <p class="pick-hint">Takes the <code>bookmarks.html</code> other browsers export.</p>
+
+    <section class="card setup-card" id="appearance" aria-labelledby="setup-appearance">
+      <div class="setup-head">
+        <span class="setup-num" aria-hidden="true">1</span>
+        <div>
+          <h2 id="setup-appearance">Colour scheme</h2>
+          <p>Pick a theme for the page surfaces, then an accent colour for buttons, links and highlights.</p>
+        </div>
       </div>
-      <div class="card">
-        ${defaultCard}
+      <span class="setting-label">Theme</span>
+      <div class="theme-picks" role="group" aria-label="Theme">${themeChoices}</div>
+      <div class="accent-row">
+        <span class="caption">Accent</span>
+        <div class="swatches" role="group" aria-label="Accent colour">${swatches}${customSwatch}</div>
+        <span class="accent-hex">${escapeHtml(
+          settings.accent === 'custom' ? settings.accentCustom : '',
+        )}</span>
       </div>
-      <div class="card wide">
-        ${youtubeCard}
+    </section>
+
+    <section class="card setup-card" id="layout" aria-labelledby="setup-layout">
+      <div class="setup-head">
+        <span class="setup-num" aria-hidden="true">2</span>
+        <div>
+          <h2 id="setup-layout">Tab bar and layout</h2>
+          <p>Choose where the tabs sit and how much room the browser controls take. The change is visible as soon as this page reloads.</p>
+        </div>
       </div>
+      <span class="setting-label">Tab bar</span>
+      <div class="layout-picks" role="group" aria-label="Tab bar">${layoutPick(false)}${layoutPick(
+        true,
+      )}</div>
+      <span class="setting-label">Toolbar size</span>
+      <div class="setup-pairs">${densityChoices}</div>
+      <span class="setting-label">Tab style</span>
+      <div class="setup-toggles">
+        ${setupToggle(
+          'Bookmarks bar',
+          'Show a row of bookmarks under the toolbar',
+          'setupBookmarksBar',
+          settings.showBookmarksBar,
+          { on: 'Shown', off: 'Hidden' },
+        )}
+        ${setupToggle(
+          'Site icons',
+          'Show each site’s icon in the tab bar',
+          'setupTabIcons',
+          settings.showTabIcons,
+          { on: 'Shown', off: 'Hidden' },
+        )}
+        ${setupToggle(
+          'Rounded tabs',
+          'Draw all four corners instead of merging the active tab into the toolbar',
+          'setupRoundedTabs',
+          settings.roundedTabs,
+          { on: 'Rounded', off: 'Attached' },
+        )}
+      </div>
+    </section>
+
+    <section class="card setup-card" id="start" aria-labelledby="setup-start">
+      <div class="setup-head">
+        <span class="setup-num" aria-hidden="true">3</span>
+        <div>
+          <h2 id="setup-start">Start page and search</h2>
+          <p>Choose what a new tab shows and which search engine the address bar uses.</p>
+        </div>
+      </div>
+      <span class="setting-label">Start page</span>
+      <div class="setup-pairs">${startPageChoices}</div>
+      <span class="setting-label">Background</span>
+      <div class="backgrounds">${backgroundChoices}</div>
+      <span class="setting-label">Search engine</span>
+      <div class="setup-pairs">${engineChoices}</div>
+    </section>
+
+    <section class="card setup-card" id="finish" aria-labelledby="setup-finish">
+      <div class="setup-head">
+        <span class="setup-num" aria-hidden="true">4</span>
+        <div>
+          <h2 id="setup-finish">Bring your things (optional)</h2>
+          <p>Move your bookmarks, choose a default browser, and add YouTube Cleanup. You can skip any of these.</p>
+        </div>
+      </div>
+      <div class="cards">
+        <div class="card">
+          <strong>Bookmarks</strong>
+          <p>${
+            bookmarks > 0
+              ? `${bookmarks} kept on this machine.`
+              : 'Bring over the pages you kept in another browser.'
+          }</p>
+          ${bookmarkNotice}
+          ${actionForm('welcome', { import: '1' }, 'Import bookmarks…')}
+          <p class="pick-hint">Takes the <code>bookmarks.html</code> other browsers export.</p>
+        </div>
+        <div class="card">
+          ${defaultCard}
+        </div>
+        <div class="card wide">
+          ${youtubeCard}
+        </div>
+      </div>
+    </section>
+
+    <div class="setup-finish">
+      <a class="setup-start" href="${escapeHtml(internalUrl('newtab'))}">Start browsing <span aria-hidden="true">→</span></a>
+      <a class="action" href="${escapeHtml(internalUrl('settings'))}">Open all settings</a>
     </div>
-    <p class="footnote">
-      Every setting is in <a class="action" href="${escapeHtml(
-        internalUrl('settings'),
-      )}">Settings</a>, and everything the browser can do is in the menu at the
-      right of the toolbar. <kbd>Ctrl</kbd>+<kbd>,</kbd> opens settings,
+    <p class="setup-footnote">
+      More choices — custom themes, reading font, startup, downloads, privacy and
+      shortcuts — are in Settings. <kbd>Ctrl</kbd>+<kbd>,</kbd> opens it, and
       <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Del</kbd> clears browsing data.
-    </p>
-    <p class="footnote">
-      <a class="action" href="${escapeHtml(internalUrl('newtab'))}">Start browsing</a>
     </p>`;
 
-  return layout({ title: `${brand.name} — Welcome`, body, section: 'welcome', accent });
+  return layout({
+    title: `Set up ${brand.name}`,
+    body,
+    section: 'welcome',
+    accent,
+    nonce,
+    script: SETTINGS_SCRIPT,
+  });
 }
 
 function bookmarksPage({ store, params, nonce, accent, favicons }) {
@@ -3682,15 +4010,76 @@ function registerInternalPages(
       }
 
       if (page === 'welcome') {
+        const setupBack = (section) => redirect(`${internalUrl('welcome')}#${section}`);
+
+        // Setup choices. Each one is validated here and stored through the same
+        // onChangeSetting path Settings uses, so the live window updates at once.
+        if (form.has('setupTheme')) {
+          const wanted = String(form.get('setupTheme') ?? '');
+          const allowed = new Set([...THEMES, ...settings.customThemes.map((theme) => theme.id)]);
+          if (allowed.has(wanted)) onChangeSetting('theme', wanted);
+          return setupBack('appearance');
+        }
+        if (form.has('setupAccent')) {
+          const wanted = String(form.get('setupAccent') ?? '');
+          if (wanted === 'custom') {
+            const hex = String(form.get('setupHex') ?? '').toLowerCase();
+            if (/^#[0-9a-f]{6}$/.test(hex)) onChangeSetting('accentCustom', hex);
+            onChangeSetting('accent', 'custom');
+          } else if (Object.hasOwn(ACCENTS, wanted)) {
+            onChangeSetting('accent', wanted);
+          }
+          return setupBack('appearance');
+        }
+        if (form.has('setupTabs')) {
+          const wanted = String(form.get('setupTabs') ?? '');
+          if (wanted === 'vertical' || wanted === 'horizontal') {
+            onChangeSetting('verticalTabs', wanted === 'vertical');
+          }
+          return setupBack('layout');
+        }
+        if (form.has('setupDensity')) {
+          const wanted = String(form.get('setupDensity') ?? '');
+          if (wanted === 'comfortable' || wanted === 'compact') onChangeSetting('density', wanted);
+          return setupBack('layout');
+        }
+        const setupToggles = [
+          ['setupBookmarksBar', 'showBookmarksBar'],
+          ['setupTabIcons', 'showTabIcons'],
+          ['setupRoundedTabs', 'roundedTabs'],
+        ];
+        const toggled = setupToggles.find(([param]) => form.has(param));
+        if (toggled) {
+          onChangeSetting(toggled[1], form.get(toggled[0]) === 'on');
+          return setupBack('layout');
+        }
+        if (form.has('setupStartStyle')) {
+          const wanted = String(form.get('setupStartStyle') ?? '');
+          if (START_PAGE_MODES.includes(wanted)) onChangeSetting('newTabMode', wanted);
+          return setupBack('start');
+        }
+        if (form.has('setupBackground')) {
+          const wanted = String(form.get('setupBackground') ?? '');
+          if (NEW_TAB_BACKGROUNDS.includes(wanted)) onChangeSetting('newTabBackground', wanted);
+          return setupBack('start');
+        }
+        if (form.has('setupEngine')) {
+          const wanted = String(form.get('setupEngine') ?? '');
+          if (Object.hasOwn(SEARCH_ENGINES, wanted)) onChangeSetting('searchEngine', wanted);
+          return setupBack('start');
+        }
+
         if (form.get('default')) {
           const done = await makeDefault();
-          return redirect(internalUrl('welcome', { default: done ? 'ok' : 'refused' }));
+          return redirect(`${internalUrl('welcome', { default: done ? 'ok' : 'refused' })}#finish`);
         }
         if (form.get('import')) {
-          return redirect(internalUrl('welcome', importParams(await importBookmarks())));
+          return redirect(
+            `${internalUrl('welcome', importParams(await importBookmarks()))}#finish`,
+          );
         }
         if (form.get('youtube')) {
-          if (!addons) return redirect(internalUrl('welcome'));
+          if (!addons) return redirect(`${internalUrl('welcome')}#finish`);
           const missing = [];
           let firstError = '';
           let installed = 0;
@@ -3723,8 +4112,9 @@ function registerInternalPages(
           const query = { youtube };
           if (missing.length) query.missing = missing.join(', ');
           if (youtube !== 'ok' && firstError) query.error = firstError;
-          return redirect(internalUrl('welcome', query));
+          return redirect(`${internalUrl('welcome', query)}#finish`);
         }
+        const nonce = newNonce();
         return htmlResponse(
           welcomePage({
             store,
@@ -3732,7 +4122,9 @@ function registerInternalPages(
             accent,
             defaultStatus: await readDefaultBrowser(),
             addons,
+            nonce,
           }),
+          nonce,
         );
       }
 

@@ -18,7 +18,7 @@ effort went into the policies layered on top of the engine.
 ## Screenshots
 
 <p align="center">
-  <img src="assets/screenshots/welcome.png" width="49%" alt="The welcome page: import bookmarks, make Flint the default browser, or install YouTube Cleanup">
+  <img src="assets/screenshots/welcome.png" width="49%" alt="The setup page: choose a colour scheme and accent, arrange the tab bar, pick a start page, then import bookmarks, set the default browser or install YouTube Cleanup">
   <img src="assets/screenshots/newtab.png" width="49%" alt="The start page: the Flint mark and one search field">
 </p>
 <p align="center">
@@ -420,13 +420,18 @@ so it can be read and tested in one place.
   `flint://history`) has the same search, delete and clear-all. Both pages can
   also write out what they keep — bookmarks as the `bookmarks.html` another
   browser imports, history as CSV — so the data is not trapped in this profile.
-- **First run** opens `flint://welcome`: the three questions worth asking once —
-  the bookmarks you already have, whether links from other apps should come
-  here, and whether to install **YouTube Cleanup** (uBlock Origin and
-  SponsorBlock from addons.mozilla.org) — each with a button, and `Start
-  browsing` as a plain link. Nothing is downloaded unless the YouTube Cleanup
-  button is clicked. It is shown once per profile, recorded beside the profile's
-  data, and never for a private window.
+- **First run** opens the setup page at `flint://welcome`: a numbered page
+  with four cards — **Colour scheme** (themes, an accent colour, any custom
+  colour), **Tab bar and layout** (horizontal tabs across the top or a vertical
+  rail on the left, compact or comfortable chrome, the bookmarks bar, site
+  icons and rounded tabs), **Start page and search** (minimal or custom start
+  page, background and default search engine), and **Bring your things
+  (optional)** (bookmark import, the default browser, **YouTube Cleanup** with
+  uBlock Origin and SponsorBlock from addons.mozilla.org). Every choice saves
+  at once through the same validator as Settings and can be changed there
+  later. Nothing is downloaded unless the YouTube Cleanup button is clicked.
+  `Start browsing` finishes setup. The page is shown once per profile, recorded
+  beside the profile's data, and never for a private window.
 - **Bookmark import** from another browser: `flint://welcome`,
   `flint://bookmarks`, the new-tab page while it is still empty, and Settings all
   open a file picker for a `bookmarks.html` — the export Chrome, Firefox, Edge,
