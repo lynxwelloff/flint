@@ -21,6 +21,7 @@ PREFIX="${FLINT_PREFIX:-}"
 VERIFY=1
 DRY_RUN=0
 NO_LAUNCH=0
+REINSTALL=0
 
 note() { printf '[flint] %s\n' "$*"; }
 die() {
@@ -39,6 +40,10 @@ Usage: install.sh [options]
   --prefix <dir>      where the AppImage is installed (default: ~/.local/bin)
   --no-verify         skip the release checksum (not recommended)
   --no-launch         do not start Flint after installing
+  --reinstall         reinstall an existing Flint and start with a clean slate:
+                      removes its settings, profiles, bookmarks, history,
+                      add-ons and cache (same as --clean)
+  --clean             alias for --reinstall
   --dry-run           say what would be installed, then stop
   --help              this text
 
@@ -83,6 +88,10 @@ while [ $# -gt 0 ]; do
       ;;
     --no-launch)
       NO_LAUNCH=1
+      shift
+      ;;
+    --reinstall | --clean)
+      REINSTALL=1
       shift
       ;;
     --dry-run)
@@ -186,6 +195,62 @@ case "$MANAGER" in
 esac
 BASE="https://github.com/$REPO/releases/download/v$VERSION"
 
+# ---------- existing install and clean slate ----------
+
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/Flint"
+CACHE_DIR="${XDG_CACHE_HOME:-$HOME/.cache}/Flint"
+DATA_DIR="${XDG_DATA_HOME:-$HOME/.local/share}"
+DESKTOP_ENTRY="$DATA_DIR/applications/flint.desktop"
+
+# Say what is already on this machine, so an existing Flint is noticed before
+# anything is changed. Data alone counts: a profile from a removed package is
+# still something a reinstall should offer to clear.
+find_existing() {
+  found=""
+  if command -v dpkg-query >/dev/null 2>&1 &&
+    dpkg-query -W -f='${Status}' flint 2>/dev/null | grep -q "install ok installed"; then
+    found="$found package:flint(deb)"
+  fi
+  if command -v rpm >/dev/null 2>&1 && rpm -q flint >/dev/null 2>&1; then
+    found="$found package:flint(rpm)"
+  fi
+  if command -v flint >/dev/null 2>&1; then
+    path=$(command -v flint 2>/dev/null || true)
+    [ -n "$path" ] && found="$found command:$path"
+  fi
+  for image in "$HOME"/.local/bin/Flint-*.AppImage; do
+    [ -e "$image" ] && found="$found appimage:$image"
+  done
+  if [ -f "$DESKTOP_ENTRY" ]; then
+    found="$found entry:$DESKTOP_ENTRY"
+  fi
+  [ -d "$CONFIG_DIR" ] && found="$found data:$CONFIG_DIR"
+  [ -d "$CACHE_DIR" ] && found="$found cache:$CACHE_DIR"
+  [ -n "$found" ] || return 1
+  printf '%s\n' "$found" | sed 's/^ //'
+  return 0
+}
+
+existing=$(find_existing || true)
+if [ -n "$existing" ]; then
+  note "Flint is already installed or has saved data: $(printf '%s' "$existing" | tr '\n' ' ')"
+  if [ "$REINSTALL" -eq 0 ] && [ "$DRY_RUN" -eq 0 ]; then
+    # The script itself may arrive on stdin (`curl ... | sh`), so the question
+    # is asked on the terminal when there is one; without a terminal the
+    # installer just upgrades in place.
+    answer=""
+    if (exec </dev/tty) 2>/dev/null && (exec >/dev/tty) 2>/dev/null; then
+      printf '%s\n' "Reinstall with a clean slate? This deletes Flint's settings, profiles, bookmarks, history, add-ons and cache. [y/N] " >/dev/tty
+      read -r answer </dev/tty || answer=""
+    else
+      note "re-run with --reinstall to install again and delete the old data (clean slate)"
+    fi
+    case "$answer" in
+      y | Y | yes | YES) REINSTALL=1 ;;
+    esac
+  fi
+fi
+
 if [ "$DRY_RUN" -eq 1 ]; then
   note "release: v$VERSION"
   note "manager: $MANAGER"
@@ -193,6 +258,9 @@ if [ "$DRY_RUN" -eq 1 ]; then
   note "url:     $BASE/$ASSET"
   if [ "$MANAGER" = "appimage" ]; then
     note "target:  ${PREFIX:-$HOME/.local/bin}/Flint-$VERSION.AppImage"
+  fi
+  if [ "$REINSTALL" -eq 1 ]; then
+    note "clean slate: would remove $CONFIG_DIR and $CACHE_DIR"
   fi
   exit 0
 fi
@@ -228,6 +296,29 @@ if [ "$VERIFY" -eq 1 ]; then
   fi
 else
   note "warning: --no-verify given, the download was not checked"
+fi
+
+# ---------- clean slate ----------
+
+# Run only after the download and its checksum passed, so a failed download
+# never deletes the user's data. Missing paths are skipped. Downloads and other
+# files the user saved are never touched.
+if [ "$REINSTALL" -eq 1 ]; then
+  if command -v pgrep >/dev/null 2>&1 && pgrep -x flint >/dev/null 2>&1; then
+    note "warning: Flint looks like it is running; close it so it cannot write old data back"
+  fi
+  for dir in "$CONFIG_DIR" "$CACHE_DIR"; do
+    if [ -e "$dir" ]; then
+      rm -rf -- "$dir" || die "could not remove $dir; close Flint and run the installer again"
+      note "removed $dir"
+    fi
+  done
+  if [ -f "$DESKTOP_ENTRY" ] && grep -q 'Flint' "$DESKTOP_ENTRY" 2>/dev/null; then
+    rm -f -- "$DESKTOP_ENTRY" || die "could not remove $DESKTOP_ENTRY"
+    command -v update-desktop-database >/dev/null 2>&1 &&
+      update-desktop-database "$DATA_DIR/applications" >/dev/null 2>&1 || true
+  fi
+  note "clean slate: Flint will start on its Welcome screen"
 fi
 
 # ---------- install it ----------

@@ -42,9 +42,12 @@ curl -fsSL https://raw.githubusercontent.com/lynxwelloff/flint/main/install.sh |
 machine can install — `apt` gets the `.deb`, `dnf` the `.rpm`, and every other
 distribution the AppImage in `~/.local/bin`, with a menu entry and a `flint`
 command beside it — downloads it, and refuses to install anything whose SHA-256
-does not match the one published with the release. Re-running it upgrades in
-place. At the end it opens Flint as your user; a first run goes straight to the
-Welcome screen. It skips that on servers and over SSH (no display), when run as
+  does not match the one published with the release. Re-running it upgrades in
+  place. If Flint is already installed, it asks whether to reinstall with a clean
+  slate, which deletes settings, profiles, bookmarks, history, add-ons and cache
+  so the next start shows the Welcome screen again; pass `--reinstall` (or
+  `--clean`) to choose that without the question. At the end it opens Flint as
+  your user; a first run goes straight to the Welcome screen. It skips that on servers and over SSH (no display), when run as
 root, and with `--no-launch`. On Arch-based systems it installs the missing
 `fuse2` package with pacman when the AppImage needs it. `--version 1.0.0` pins a
 release, `--manager appimage` (or `apt`, `dnf`) settles the guess, `--prefix`
