@@ -23,7 +23,7 @@ effort went into the policies layered on top of the engine.
 </p>
 <p align="center">
   <img src="assets/screenshots/browsing.png" width="49%" alt="A page open with eight tracker requests stopped, listed by host in the shield panel">
-  <img src="assets/screenshots/addons.png" width="49%" alt="Add-ons: uBlock Origin and SponsorBlock installed from addons.mozilla.org, with the permissions each asked for">
+  <img src="assets/screenshots/addons.png" width="49%" alt="Add-ons: uBlock Origin Lite and SponsorBlock installed from addons.mozilla.org, with the permissions each asked for">
 </p>
 <p align="center">
   <img src="assets/screenshots/settings.png" width="49%" alt="Settings: the built-in themes, the theme studio and the accent colours">
@@ -466,7 +466,7 @@ so it can be read and tested in one place.
   page, background and default search engine), **AI assistant (optional)**
   (a link to the local assistant setup), and **Bring your things (optional)**
   (bookmark import, the default browser, **YouTube Cleanup** with uBlock Origin
-  and SponsorBlock from addons.mozilla.org). Every choice saves at once
+  Lite and SponsorBlock from addons.mozilla.org). Every choice saves at once
   through the same validator as Settings and can be changed there later.
   Nothing is downloaded unless the YouTube Cleanup button is clicked.
   `Start browsing` finishes setup. The page is shown once per profile, recorded
@@ -602,17 +602,21 @@ so it can be read and tested in one place.
   permissions it asked for and every rewrite that was needed, and it can be
   disabled or removed without restarting. Add-ons do not run in private windows.
   **YouTube ads and sponsored segments are an add-on job, not a built-in one:**
-  the welcome page's **YouTube Cleanup** button installs both uBlock Origin and
-  SponsorBlock in one click, or they can be added from this page. Both install,
-  pass the manifest and Mozilla-signer checks and load through this path (tested
-  with uBlock Origin 1.77.4 and SponsorBlock 6.1.7 on 2026-12-15), and what they
-  do on a page is their own behaviour. The browser ships no YouTube script, so
-  nothing of ours runs inside the page and the no-content-script property is
-  unchanged. Smoke-tested on 2026-11-20 on a live video with Flint's own lists
-  off: SponsorBlock moved the clock straight to the end of that video's
-  0–61.27 s sponsor segment (the same run without add-ons stayed at 0 s), while
-  uBlock Origin loaded but the session was served no ad, so its ad blocking is
-  not demonstrated by this test.
+  the welcome page's **YouTube Cleanup** button installs uBlock Origin Lite
+  (listed on addons.mozilla.org as **uBO Lite**, Manifest V3) and SponsorBlock
+  in one click, or they can be added from this page. Both install, pass the
+  manifest and Mozilla-signer checks and load through this path. The old
+  Manifest V2 uBlock Origin package is not used: its Firefox build depends on
+  browser-only APIs and did not block in Chromium. Installing the cleanup also
+  removes that old copy if it is present. The browser ships no YouTube script,
+  so nothing of ours runs inside the page and the no-content-script property is
+  unchanged. Tested on 2026-12-16 with uBO Lite 2026.1214.1444 and SponsorBlock
+  6.1.7: uBO Lite's service worker registered with its six rulesets enabled
+  (`ublock-filters`, `easylist`, `easyprivacy`, `pgl`, `ublock-badware`,
+  `urlhaus-full`); a test page's ad and tracker requests were blocked; and on a
+  live video SponsorBlock skipped a 1.342–21.342 s sponsor segment (clock moved
+  to 21.34 s and the "Sponsor Skipped" notice showed). Addition-level blocking
+  on a real YouTube ad was not watched.
 - **Downloads** (`Ctrl+J`): a toolbar button opens the list with live progress —
   the percentage, bytes so far, total size, how fast it is arriving and how long
   is left at that rate — the site it came from, and a way to open or reveal the
@@ -880,14 +884,17 @@ executable — because choosing a local file is your decision, not a silent
   saved session are untouched; history has an action of its own.
 - Add-ons are Firefox packages running on Chromium, not Firefox itself. An add-on
   that depends on `browser.*`-only APIs can install, load and then fail at
-  runtime; the add-ons page says so and lists what had to be rewritten. There is
-  no compatibility shim and no AMO catalogue browsing inside the browser.
+  runtime; the add-ons page says so and lists what had to be rewritten. The
+  manifest translation also keeps Manifest V2 background pages loaded, turns a
+  Manifest V3 background script into a Chromium module service worker and adds
+  an empty `commands` stub for the API Electron lacks; there is no general
+  compatibility layer and no AMO catalogue browsing inside the browser.
 - YouTube ads and sponsored segments are not blocked or skipped by the browser
   itself: first-party ads need a script inside the page, which Flint does not
   run, and sponsor skipping also needs a lookup service. Install uBlock Origin
-  and SponsorBlock from the add-ons page or the welcome page's **YouTube
-  Cleanup** button; that path is tested, but the result depends on those
-  extensions and on YouTube's markup.
+  Lite (uBO Lite) and SponsorBlock from the add-ons page or the welcome page's
+  **YouTube Cleanup** button; that path is tested, but the result depends on
+  those extensions and on YouTube's markup.
 - Shortcuts are remapped in Settings, and a command keeps one binding: moving a
   command makes its default stop working rather than leaving a second, hidden
   key behind. `Escape`, `F5`, `F6`, `F11`, `F12` and `Ctrl`+1–9 cannot be moved,

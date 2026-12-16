@@ -53,8 +53,13 @@ const YOUTUBE_CLEANUP = {
   name: 'YouTube Cleanup',
   addons: [
     {
-      name: 'uBlock Origin',
-      page: 'https://addons.mozilla.org/firefox/addon/ublock-origin/',
+      // uBlock Origin Lite (listed on AMO as "uBO Lite") is the Manifest V3
+      // build: it loads and blocks in Chromium, while the Manifest V2 Firefox
+      // package uses browser-only APIs.
+      name: 'uBO Lite',
+      page: 'https://addons.mozilla.org/firefox/addon/ublock-origin-lite/',
+      // Replaces the broken Manifest V2 uBlock Origin the old cleanup installed.
+      replaces: ['uBlock Origin'],
     },
     {
       name: 'SponsorBlock',
@@ -70,11 +75,16 @@ function addonNameKey(value) {
     .replace(/[^a-z0-9]+/g, '');
 }
 
+/** Does an installed record carry this display name? */
+function addonNameMatches(record, name) {
+  const have = addonNameKey(record?.name);
+  const wanted = addonNameKey(name);
+  return Boolean(have && wanted) && (have === wanted || have.includes(wanted));
+}
+
 /** Does one installed record belong to a curated YouTube Cleanup package? */
 function addonMatchesCurated(record, entry) {
-  const name = addonNameKey(record?.name);
-  const wanted = addonNameKey(entry?.name);
-  return Boolean(name && wanted) && (name === wanted || name.includes(wanted));
+  return addonNameMatches(record, entry?.name);
 }
 
 /**
@@ -133,6 +143,32 @@ const FIREFOX_ONLY_KEYS = [
   'theme_experiment',
   'user_scripts',
 ];
+
+/**
+ * Electron's extension runtime does not provide `chrome.commands`, which an
+ * MV3 add-on may read at start-up (uBO Lite registers its picker shortcuts
+ * there). A missing API would make the whole service worker fail to register,
+ * so a no-op stub keeps the rest of the add-on running. Only the two calls the
+ * API offers for shortcuts are stubbed; a real browser keeps its own object.
+ */
+const COMMANDS_SHIM = `;(function () {
+  const commands = {
+    onCommand: { addListener() {}, removeListener() {} },
+    getAll: () => Promise.resolve([]),
+  };
+  const apis = [];
+  if (typeof chrome !== 'undefined') apis.push(chrome);
+  if (typeof self !== 'undefined' && self.browser && self.browser !== chrome) apis.push(self.browser);
+  for (const api of apis) {
+    if (api.commands) continue;
+    try {
+      Object.defineProperty(api, 'commands', { configurable: true, value: commands });
+    } catch {
+      /* leave a host that forbids the change as it was */
+    }
+  }
+})();
+`;
 
 function cleanId(value) {
   return String(value)
@@ -338,10 +374,24 @@ function sanitizeManifest(manifest) {
     warnings.push('mapped "action" to "browser_action" for manifest v2');
   }
 
+  // Electron loads a Manifest V2 extension's background as a page, but an
+  // event page (`persistent: false`) may never start or wake for messages, so
+  // its listeners never run. Keep it loaded instead.
+  if (next.manifest_version === 2 && Array.isArray(next.background?.scripts) && next.background.persistent !== true) {
+    next.background = { scripts: next.background.scripts, persistent: true };
+    warnings.push('kept the Manifest V2 background page loaded (persistent)');
+  }
+
   if (next.manifest_version === 3 && Array.isArray(next.background?.scripts)) {
     const [first] = next.background.scripts;
     if (first) {
-      next.background = { service_worker: first };
+      // A leading slash is valid for a Firefox background script but Chromium
+      // resolves the service worker path from the package root.
+      const worker = String(first).replace(/^\/+/, '');
+      next.background = {
+        service_worker: worker,
+        ...(next.background.type ? { type: next.background.type } : {}),
+      };
       warnings.push('converted a Firefox MV3 background script to a service worker');
     } else {
       delete next.background;
@@ -571,6 +621,17 @@ class AddonManager {
     if (!integrity.signed) {
       warnings.push('unsigned package: its contents are not covered by a signature');
     }
+    // A Manifest V3 service worker may need the commands API at top level. The
+    // stub goes first in the worker file so the module body runs past it.
+    const worker = cleaned.manifest_version === 3 ? cleaned.background?.service_worker : '';
+    const workerFile = worker ? path.join(directory, worker) : '';
+    if (workerFile && fs.existsSync(workerFile)) {
+      const source = fs.readFileSync(workerFile, 'utf8');
+      if (!source.startsWith(COMMANDS_SHIM)) {
+        fs.writeFileSync(workerFile, `${COMMANDS_SHIM}${source}`);
+        warnings.push('added an empty commands stub for an API Electron does not provide');
+      }
+    }
     fs.writeFileSync(path.join(directory, 'manifest.json'), JSON.stringify(cleaned, null, 2));
 
     let extension;
@@ -672,6 +733,7 @@ module.exports = {
   YOUTUBE_CLEANUP,
   addonMatchesCurated,
   addonNameKey,
+  addonNameMatches,
   addonPackageUrl,
   MAX_ARCHIVE_BYTES,
   downloadPackage,

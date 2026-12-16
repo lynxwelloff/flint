@@ -27,6 +27,7 @@ const { app, dialog, nativeTheme, net, protocol } = require('electron');
 const {
   YOUTUBE_CLEANUP,
   addonMatchesCurated,
+  addonNameMatches,
 } = require('./addons');
 const { DEFAULT_ENDPOINT: DEFAULT_ASSISTANT_ENDPOINT, checkServer, normalizeEndpoint } = require('./assistant');
 const { parseBookmarksHtml } = require('./bookmarks');
@@ -1503,7 +1504,7 @@ function welcomePage({ store, params, accent, defaultStatus, addons, nonce = '' 
        )}.</p>`
     : `<strong>${escapeHtml(YOUTUBE_CLEANUP.name)}</strong>
        <p>Block YouTube ads and skip sponsored segments. Installs the open-source
-       uBlock Origin and SponsorBlock add-ons from addons.mozilla.org.</p>
+       uBlock Origin Lite and SponsorBlock add-ons from addons.mozilla.org.</p>
        ${youtubeNotice}
        ${
          youtubeComplete && youtubeStatus !== 'ok'
@@ -4493,9 +4494,13 @@ function registerInternalPages(
             try {
               const addon = await addons.installFromUrl(entry.page);
               // A newer package gets a new id; drop the older copy after the
-              // new one is loaded so the Add-ons page keeps one entry.
+              // new one is loaded so the Add-ons page keeps one entry. Packages
+              // that this one replaces (the old Manifest V2 uBlock Origin) go
+              // too, so a broken copy cannot stay behind.
               for (const existing of addons.list()) {
-                if (existing.id !== addon.id && addonMatchesCurated(existing, entry)) {
+                if (existing.id === addon.id) continue;
+                const replaced = (entry.replaces ?? []).some((name) => addonNameMatches(existing, name));
+                if (addonMatchesCurated(existing, entry) || replaced) {
                   await addons.remove(existing.id);
                 }
               }
