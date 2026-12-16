@@ -7,6 +7,7 @@
 
 const { DEFAULTS: DEFAULT_SHORTCUTS, resolveShortcuts } = require('./keybindings');
 const { SEARCH_ENGINES, isSearchTemplate, isWebUrl } = require('./policy');
+const { DEFAULT_ENDPOINT: DEFAULT_ASSISTANT_ENDPOINT, cleanModel, normalizeEndpoint } = require('./assistant');
 const { SLEEP_MINUTES } = require('./sleep');
 const { ACCENTS, CUSTOM_THEME_MODES, THEMES } = require('./theme');
 
@@ -138,6 +139,10 @@ const DEFAULTS = {
    * changes are stored; an empty object means every default applies.
    */
   shortcuts: {},
+  /** Local-only AI assistant: an address on this machine and a model name. */
+  assistantEndpoint: DEFAULT_ASSISTANT_ENDPOINT,
+  /** Blank asks the local server for its first installed model. */
+  assistantModel: '',
 };
 
 const HEX_COLOUR = /^#[0-9a-f]{6}$/;
@@ -397,6 +402,8 @@ function normalizeSettings(value) {
         ? raw.restoreTabsAwake
         : DEFAULTS.restoreTabsAwake,
     shortcuts: normalizeShortcuts(raw.shortcuts),
+    assistantEndpoint: normalizeEndpoint(raw.assistantEndpoint) || DEFAULTS.assistantEndpoint,
+    assistantModel: cleanModel(raw.assistantModel),
   };
 }
 

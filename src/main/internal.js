@@ -28,6 +28,7 @@ const {
   YOUTUBE_CLEANUP,
   addonMatchesCurated,
 } = require('./addons');
+const { DEFAULT_ENDPOINT: DEFAULT_ASSISTANT_ENDPOINT, checkServer, normalizeEndpoint } = require('./assistant');
 const { parseBookmarksHtml } = require('./bookmarks');
 const { bookmarksHtml, historyCsv } = require('./export');
 const { logPath } = require('./error-log');
@@ -1732,9 +1733,30 @@ function welcomePage({ store, params, accent, defaultStatus, addons, nonce = '' 
       <div class="setup-pairs">${engineChoices}</div>
     </section>
 
-    <section class="card setup-card" id="finish" aria-labelledby="setup-finish">
+    <section class="card setup-card" id="assistant" aria-labelledby="setup-assistant">
       <div class="setup-head">
         <span class="setup-num" aria-hidden="true">4</span>
+        <div>
+          <h2 id="setup-assistant">AI assistant (optional)</h2>
+          <p>Ask a local AI model to open pages, search, read the current page and more. It runs on this machine and sends nothing out.</p>
+        </div>
+      </div>
+      <div class="cards">
+        <div class="card wide">
+          <strong>Local assistant</strong>
+          <p>${
+            settings.assistantModel
+              ? `Model ${escapeHtml(settings.assistantModel)} on ${escapeHtml(settings.assistantEndpoint || DEFAULT_ASSISTANT_ENDPOINT)}.`
+              : `No model chosen yet. Flint uses the first model on ${escapeHtml(settings.assistantEndpoint || DEFAULT_ASSISTANT_ENDPOINT)}.`
+          } It needs a local model server such as Ollama.</p>
+          <a class="action" href="${escapeHtml(internalUrl('assistant'))}">Set up the assistant</a>
+        </div>
+      </div>
+    </section>
+
+    <section class="card setup-card" id="finish" aria-labelledby="setup-finish">
+      <div class="setup-head">
+        <span class="setup-num" aria-hidden="true">5</span>
         <div>
           <h2 id="setup-finish">Bring your things (optional)</h2>
           <p>Move your bookmarks, choose a default browser, and add YouTube Cleanup. You can skip any of these.</p>
@@ -1778,6 +1800,123 @@ function welcomePage({ store, params, accent, defaultStatus, addons, nonce = '' 
     accent,
     nonce,
     script: SETTINGS_SCRIPT,
+  });
+}
+
+/**
+ * Simple setup page for the local AI assistant: start a model server on this
+ * machine, point Flint at it, test the connection and pick a model. Every
+ * action is a POST, like the other internal pages.
+ */
+function assistantPage({ store, params, accent, nonce = '' }) {
+  const settings = store.settings();
+  const test = params.get('test') ?? '';
+  const why = params.get('why') ?? '';
+  const saved = params.get('saved') ?? '';
+  const bad = params.get('bad') === 'endpoint';
+  const models = (params.get('models') ?? '')
+    .split(',')
+    .map((name) => name.trim())
+    .filter(Boolean)
+    .slice(0, 12);
+
+  const notice = bad
+    ? '<p class="notice error" role="status">That server address is not local. Use localhost, 127.0.0.1 or ::1.</p>'
+    : test === 'ok'
+      ? `<p class="notice ok" role="status">The server answers. Choose a model below, or keep the current one.</p>`
+      : test === 'empty'
+        ? `<p class="notice error" role="status">The server answers, but it has no models yet. Run <code>ollama pull llama3.2</code> in a terminal, then test again.</p>`
+        : test === 'failed'
+          ? `<p class="notice error" role="status">${escapeHtml(why || 'Cannot reach the local model server. Is it running?')}</p>`
+          : saved === '1' || saved === 'model'
+            ? '<p class="notice ok" role="status">Saved. Press Test connection to check the server.</p>'
+            : '';
+
+  const modelPicks = models
+    .map((name) =>
+      actionForm('assistant', { assistantModel: name, pickModel: '1' }, escapeHtml(name), {
+        className: 'action',
+        current: settings.assistantModel === name,
+      }),
+    )
+    .join(' ');
+
+  const body = `
+    <div class="setup-hero">
+      ${markMarkup('welcome')}
+      <span class="setup-kicker">Assistant setup</span>
+      <h1>Set up the local assistant</h1>
+      <p>${escapeHtml(brand.name)} can use an AI model that runs on this machine. It can open pages,
+      search, read the current page, click links and save bookmarks. Prompts and page text never
+      leave this machine.</p>
+    </div>
+
+    <section class="card setup-card" id="assistant-server" aria-labelledby="setup-server-head">
+      <div class="setup-head">
+        <span class="setup-num" aria-hidden="true">1</span>
+        <div>
+          <h2 id="setup-server-head">Start a local model server</h2>
+          <p>Install <a href="https://ollama.com/download">Ollama</a> from ollama.com. Then open a terminal and pull a model, for example <code>ollama pull llama3.2</code>. Keep Ollama running.</p>
+        </div>
+      </div>
+      <p class="footnote" style="margin-top:0">
+        Any server that speaks the Ollama chat API also works. The address must point at this
+        machine: localhost, 127.0.0.1 or ::1.
+      </p>
+    </section>
+
+    <section class="card setup-card" id="assistant-connect" aria-labelledby="setup-connect-head">
+      <div class="setup-head">
+        <span class="setup-num" aria-hidden="true">2</span>
+        <div>
+          <h2 id="setup-connect-head">Connect to the server</h2>
+          <p>Usually the default address already works. Choose a model, or leave it empty to use the first model the server lists.</p>
+        </div>
+      </div>
+      ${notice}
+      <form method="post" action="${escapeHtml(internalUrl('assistant'))}" style="margin-top:12px">
+        <span class="setting-label">Server address</span>
+        <input class="text-field" id="assistant-endpoint" name="assistantEndpoint" type="url"
+          spellcheck="false" autocomplete="off" aria-label="Local model server address" maxlength="200"
+          value="${escapeHtml(settings.assistantEndpoint || DEFAULT_ASSISTANT_ENDPOINT)}"
+          placeholder="${escapeHtml(DEFAULT_ASSISTANT_ENDPOINT)}" style="width:100%">
+        <span class="setting-label" style="margin-top:12px">Model</span>
+        <input class="text-field" id="assistant-model" name="assistantModel" type="text"
+          spellcheck="false" autocomplete="off" aria-label="Assistant model" maxlength="120"
+          value="${escapeHtml(settings.assistantModel)}"
+          placeholder="llama3.2" style="width:100%">
+        <div style="display:flex; gap:8px; margin-top:12px; flex-wrap:wrap">
+          <button class="action" id="assistant-save" type="submit" name="assistantSave" value="1">Save</button>
+          <button class="action deny" id="assistant-test" type="submit" name="assistantTest" value="1">Test connection</button>
+        </div>
+      </form>
+      ${models.length > 0 ? `<div class="model-picks" style="display:flex; gap:8px; flex-wrap:wrap; margin-top:12px"><span class="setting-label" style="width:100%">Models on this server</span>${modelPicks}</div>` : ''}
+      <p class="footnote" style="margin-top:10px">
+        Current model: ${settings.assistantModel ? `<strong>${escapeHtml(settings.assistantModel)}</strong>` : 'first model on the server'}.
+      </p>
+    </section>
+
+    <section class="card setup-card" id="assistant-use" aria-labelledby="setup-use-head">
+      <div class="setup-head">
+        <span class="setup-num" aria-hidden="true">3</span>
+        <div>
+          <h2 id="setup-use-head">Use the assistant</h2>
+          <p>Click the sparkle button in the toolbar and type a task. For example: “open example.com”, “search for the weather”, “read this page” or “bookmark this page”.</p>
+        </div>
+      </div>
+    </section>
+
+    <div class="setup-finish">
+      <a class="setup-start" href="${escapeHtml(internalUrl('newtab'))}">Start browsing <span aria-hidden="true">→</span></a>
+      <a class="action" href="${escapeHtml(internalUrl('settings'))}">Open all settings</a>
+    </div>`;
+
+  return layout({
+    title: 'Set up the assistant',
+    body,
+    section: 'assistant',
+    accent,
+    nonce,
   });
 }
 
@@ -2943,6 +3082,26 @@ function settingsPage({
         <button class="action" id="weather-place-save" type="submit">Save</button>
       </form>`;
 
+  const assistantEndpointRow = `
+      <form class="kv" method="post" action="${escapeHtml(internalUrl('settings'))}">
+        <span class="name">Local model server<br><span class="note">Only an address on this machine works: localhost, 127.0.0.1 or ::1</span></span>
+        <input class="text-field" id="assistant-endpoint" name="assistantEndpoint" type="url"
+          spellcheck="false" autocomplete="off" aria-label="Local model server address" maxlength="200"
+          value="${escapeHtml(settings.assistantEndpoint)}"
+          placeholder="http://127.0.0.1:11434">
+        <button class="action" id="assistant-endpoint-save" type="submit">Save</button>
+      </form>`;
+
+  const assistantModelRow = `
+      <form class="kv" method="post" action="${escapeHtml(internalUrl('settings'))}">
+        <span class="name">Model<br><span class="note">For example llama3.2; leave it empty to use the first model the server lists</span></span>
+        <input class="text-field" id="assistant-model" name="assistantModel" type="text"
+          spellcheck="false" autocomplete="off" aria-label="Assistant model" maxlength="120"
+          value="${escapeHtml(settings.assistantModel)}"
+          placeholder="llama3.2">
+        <button class="action" id="assistant-model-save" type="submit">Save</button>
+      </form>`;
+
   const toggleRow = (label, note, param, shown, labels = {}) => {
     const onLabel = labels.on ?? 'Shown';
     const offLabel = labels.off ?? 'Hidden';
@@ -3127,7 +3286,9 @@ function settingsPage({
           ? '<p class="notice error" role="status">That theme needs a name and four valid colours.</p>'
           : params.get('bad') === 'news'
             ? '<p class="notice error" role="status">The news feed must be an HTTPS address.</p>'
-            : ''
+            : params.get('bad') === 'assistant'
+              ? '<p class="notice error" role="status">The assistant server must be a local http:// or https:// address (localhost, 127.0.0.1 or ::1).</p>'
+              : ''
     }
 
     ${profileCard}
@@ -3255,6 +3416,18 @@ function settingsPage({
             ? '<span class="warn">That URL has no <code>%s</code>, so there is nowhere to put the query.</span>'
             : 'Put <code>%s</code> where the query goes. Saving a URL switches the browser to it.'
         }
+      </p>
+    </div>
+
+    <div class="card" id="assistant">
+      <h2>Assistant</h2>
+      <p class="footnote" style="margin-top:0">
+        The built-in assistant runs on a local model server, such as Ollama. Prompts and page text stay on this machine. Open the panel with the sparkle button in the toolbar.
+      </p>
+      <div style="margin-top:14px">${assistantEndpointRow}</div>
+      <div style="margin-top:10px">${assistantModelRow}</div>
+      <p class="footnote" style="margin-top:12px">
+        <a class="action" href="${escapeHtml(internalUrl('assistant'))}">Open the assistant setup</a>
       </p>
     </div>
 
@@ -4112,6 +4285,18 @@ function registerInternalPages(
           return redirect(internalUrl('settings'));
         }
 
+        if (form.has('assistantEndpoint')) {
+          const endpoint = normalizeEndpoint(form.get('assistantEndpoint') ?? '');
+          if (!endpoint) return redirect(internalUrl('settings', { bad: 'assistant' }));
+          onChangeSetting('assistantEndpoint', endpoint);
+          return redirect(internalUrl('settings'));
+        }
+
+        if (form.has('assistantModel')) {
+          onChangeSetting('assistantModel', form.get('assistantModel') ?? '');
+          return redirect(internalUrl('settings'));
+        }
+
         const action = [
           ['theme', 'theme'],
           ['accent', 'accent'],
@@ -4345,6 +4530,58 @@ function registerInternalPages(
             addons,
             nonce,
           }),
+          nonce,
+        );
+      }
+
+      if (page === 'assistant') {
+        if (form.has('assistantSave')) {
+          const endpoint = normalizeEndpoint(form.get('assistantEndpoint') ?? '');
+          if (!endpoint) return redirect(internalUrl('assistant', { bad: 'endpoint' }));
+          onChangeSetting('assistantEndpoint', endpoint);
+          onChangeSetting('assistantModel', form.get('assistantModel') ?? '');
+          return redirect(internalUrl('assistant', { saved: '1' }));
+        }
+        if (form.has('assistantTest')) {
+          const endpoint =
+            normalizeEndpoint(form.get('assistantEndpoint') ?? '') ||
+            normalizeEndpoint(settings.assistantEndpoint) ||
+            DEFAULT_ASSISTANT_ENDPOINT;
+          if (form.has('assistantEndpoint')) {
+            if (!normalizeEndpoint(form.get('assistantEndpoint') ?? '')) {
+              return redirect(internalUrl('assistant', { bad: 'endpoint' }));
+            }
+            onChangeSetting('assistantEndpoint', endpoint);
+          }
+          if (form.has('assistantModel')) {
+            onChangeSetting('assistantModel', form.get('assistantModel') ?? '');
+          }
+          const result = await checkServer(endpoint);
+          if (!result.ok) {
+            return redirect(
+              internalUrl('assistant', {
+                test: 'failed',
+                why: String(result.error ?? 'Cannot reach the local model server').slice(0, 200),
+              }),
+            );
+          }
+          if (result.models.length === 0) {
+            return redirect(internalUrl('assistant', { test: 'empty' }));
+          }
+          return redirect(
+            internalUrl('assistant', {
+              test: 'ok',
+              models: result.models.slice(0, 12).join(','),
+            }),
+          );
+        }
+        if (form.has('assistantModel') && form.get('pickModel')) {
+          onChangeSetting('assistantModel', form.get('assistantModel') ?? '');
+          return redirect(internalUrl('assistant', { saved: 'model' }));
+        }
+        const nonce = newNonce();
+        return htmlResponse(
+          assistantPage({ store, params, accent, nonce }),
           nonce,
         );
       }

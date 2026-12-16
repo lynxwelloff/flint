@@ -98,6 +98,16 @@ const bookmarkFolder = byId('bookmark-folder');
 const bookmarkNewFolder = byId('bookmark-new-folder');
 const bookmarkRemove = byId('bookmark-remove');
 const bookmarkCancel = byId('bookmark-cancel');
+const assistantButton = byId('assistant');
+const assistantPanel = byId('assistant-panel');
+const assistantMessages = byId('assistant-messages');
+const assistantForm = byId('assistant-form');
+const assistantInput = byId('assistant-input');
+const assistantSend = byId('assistant-send');
+const assistantStop = byId('assistant-stop');
+const assistantClear = byId('assistant-clear');
+const assistantSetup = byId('assistant-setup');
+const assistantStatus = byId('assistant-status');
 
 const isPrivate = new URLSearchParams(window.location.search).get('private') === '1';
 
@@ -109,6 +119,9 @@ let downloadsOpen = false;
 let closedOpen = false;
 let tabSearchOpen = false;
 let tabSearchIndex = 0;
+let assistantOpen = false;
+let assistantEntries = [];
+let assistantBusy = false;
 let findOpen = false;
 let downloads = [];
 let closedTabs = [];
@@ -748,6 +761,7 @@ function setTabSearchOpen(open) {
     if (panelOpen) setPanelOpen(false);
     if (downloadsOpen) setDownloadsOpen(false);
     if (closedOpen) setClosedOpen(false);
+    if (assistantOpen) setAssistantOpen(false);
     tabSearchInput.value = '';
     tabSearchIndex = 0;
     renderTabSearch();
@@ -933,7 +947,7 @@ function renderPanel() {
 
 /** Tell the main process whether a toolbar panel is open, for Escape handling. */
 function reportChromePanel() {
-  api.setChromePanel(panelOpen || downloadsOpen || closedOpen);
+  api.setChromePanel(panelOpen || downloadsOpen || closedOpen || assistantOpen);
 }
 
 /** Close whichever toolbar panel is open. Focus goes back to its button when asked,
@@ -952,6 +966,10 @@ function closeChromePanels({ focus = false } = {}) {
     setClosedOpen(false);
     button = closedButton;
   }
+  if (assistantOpen) {
+    setAssistantOpen(false);
+    button = assistantButton;
+  }
   if (!focus) return;
   if (button && !button.hidden) button.focus();
   else address.focus();
@@ -963,6 +981,8 @@ function setPanelOpen(open) {
   shieldButton.setAttribute('aria-expanded', String(open));
   if (open) {
     if (downloadsOpen) setDownloadsOpen(false);
+    if (closedOpen) setClosedOpen(false);
+    if (assistantOpen) setAssistantOpen(false);
     if (tabSearchOpen) setTabSearchOpen(false);
     renderPanel();
   }
@@ -997,6 +1017,9 @@ document.addEventListener('click', (event) => {
   if (closedOpen && !closedPanel.contains(target) && !closedButton.contains(target)) {
     setClosedOpen(false);
   }
+  if (assistantOpen && !assistantPanel.contains(target) && !assistantButton.contains(target)) {
+    setAssistantOpen(false);
+  }
   if (tabSearchOpen && !tabSearchPanel.contains(target) && !tabSearchButton.contains(target)) {
     setTabSearchOpen(false);
   }
@@ -1005,7 +1028,7 @@ document.addEventListener('click', (event) => {
 // Escape closes an open toolbar panel and returns focus to its button, so a
 // keyboard user is not left on a control that is now hidden.
 document.addEventListener('keydown', (event) => {
-  if (event.key !== 'Escape' || !(panelOpen || downloadsOpen || closedOpen)) return;
+  if (event.key !== 'Escape' || !(panelOpen || downloadsOpen || closedOpen || assistantOpen)) return;
   event.preventDefault();
   closeChromePanels({ focus: true });
 });
@@ -1277,6 +1300,7 @@ function setDownloadsOpen(open) {
   if (open) {
     if (panelOpen) setPanelOpen(false);
     if (closedOpen) setClosedOpen(false);
+    if (assistantOpen) setAssistantOpen(false);
     if (tabSearchOpen) setTabSearchOpen(false);
     renderDownloads();
   }
@@ -1367,6 +1391,7 @@ function setClosedOpen(open) {
   if (open) {
     if (panelOpen) setPanelOpen(false);
     if (downloadsOpen) setDownloadsOpen(false);
+    if (assistantOpen) setAssistantOpen(false);
     if (tabSearchOpen) setTabSearchOpen(false);
     renderClosedPanel();
   }
@@ -1792,7 +1817,111 @@ function render() {
   if (downloadsOpen) renderDownloads();
   if (tabSearchOpen) renderTabSearch();
   if (closedOpen) renderClosedPanel();
+  if (assistantOpen) renderAssistant();
 }
+
+// ---------- assistant ----------
+
+const ASSISTANT_KIND_CLASS = {
+  user: 'assistant-message user',
+  say: 'assistant-message say',
+  action: 'assistant-message action',
+  error: 'assistant-message error',
+};
+
+const ASSISTANT_SUGGESTIONS = [
+  'Read this page',
+  'Search the web',
+  'Find a bookmark',
+  'Bookmark this page',
+];
+
+function renderAssistant() {
+  const rows = assistantEntries.map((entry) => {
+    let className = ASSISTANT_KIND_CLASS[entry.kind] || 'assistant-message say';
+    if (entry.kind === 'action' && entry.ok === false) className += ' failed';
+    return element('div', className, String(entry.text ?? ''));
+  });
+  if (assistantBusy) rows.push(element('div', 'assistant-message pending', 'Thinking…'));
+  if (rows.length === 0) {
+    const empty = element('div', 'assistant-empty');
+    empty.append(
+      element(
+        'p',
+        'assistant-empty-text',
+        'Ask the assistant to open a page, search, read the current page, switch tabs or save a bookmark.',
+      ),
+    );
+    const chips = element('div', 'assistant-suggestions');
+    for (const text of ASSISTANT_SUGGESTIONS) {
+      const chip = element('button', 'assistant-suggest', text);
+      chip.type = 'button';
+      chip.title = text;
+      chip.addEventListener('click', () => {
+        if (assistantBusy) return;
+        api.assistantAsk(text);
+      });
+      chips.append(chip);
+    }
+    empty.append(chips);
+    rows.push(empty);
+  }
+  assistantMessages.replaceChildren(...rows);
+  assistantMessages.scrollTop = assistantMessages.scrollHeight;
+  assistantStatus.textContent = assistantBusy ? 'Working…' : '';
+  assistantSend.disabled = assistantBusy;
+  assistantStop.hidden = !assistantBusy;
+  assistantClear.disabled = assistantBusy;
+}
+
+function setAssistantOpen(open) {
+  assistantOpen = open;
+  assistantPanel.hidden = !open;
+  assistantButton.setAttribute('aria-expanded', String(open));
+  if (open) {
+    if (panelOpen) setPanelOpen(false);
+    if (downloadsOpen) setDownloadsOpen(false);
+    if (closedOpen) setClosedOpen(false);
+    if (tabSearchOpen) setTabSearchOpen(false);
+    renderAssistant();
+    assistantInput.focus();
+  }
+  reportChromePanel();
+}
+
+assistantButton.addEventListener('click', (event) => {
+  event.stopPropagation();
+  setAssistantOpen(!assistantOpen);
+});
+
+document.getElementById('assistant-close').addEventListener('click', () => setAssistantOpen(false));
+
+assistantSetup.addEventListener('click', () => {
+  api.assistantSetup();
+  setAssistantOpen(false);
+});
+
+assistantClear.addEventListener('click', () => {
+  api.assistantClear();
+});
+
+assistantStop.addEventListener('click', () => {
+  api.assistantStop();
+});
+
+assistantForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const text = assistantInput.value.trim();
+  if (!text || assistantBusy) return;
+  assistantInput.value = '';
+  api.assistantAsk(text);
+});
+
+api.onAssistant((payload) => {
+  assistantEntries = Array.isArray(payload?.entries) ? payload.entries : [];
+  assistantBusy = payload?.busy === true;
+  if (assistantOpen) renderAssistant();
+});
 
 function showToast({ kind = 'ok', message = '' } = {}) {
   if (!message) return;
@@ -1870,6 +1999,7 @@ api.onDownloads((list) => {
 });
 
 api.onToggleDownloads(() => setDownloadsOpen(!downloadsOpen));
+api.onToggleAssistant(() => setAssistantOpen(!assistantOpen));
 
 api.onOpenTabSearch(() => setTabSearchOpen(true));
 api.onCloseTabSearch(() => setTabSearchOpen(false));

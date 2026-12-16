@@ -26,6 +26,12 @@ const {
 } = require('electron');
 
 const brand = require('./brand');
+const {
+  DEFAULT_ENDPOINT: DEFAULT_ASSISTANT_ENDPOINT,
+  listModels,
+  normalizeEndpoint,
+  runAssistant,
+} = require('./assistant');
 const profiles = require('./profiles');
 const { AddonManager, isAddonPackageUrl } = require('./addons');
 const { credentialsFrom, describeAuth } = require('./auth');
@@ -1190,6 +1196,353 @@ async function createBrowserWindow({
     tabs.notify('Bookmark removed');
   };
 
+  // ------------------------------------------------------------ assistant
+
+  /** Conversation state for this window's assistant panel. */
+  const assistant = {
+    entries: [],
+    history: [],
+    busy: false,
+    controller: null,
+  };
+
+  const sendAssistant = () => {
+    send('chrome:assistant', {
+      entries: assistant.entries.slice(-80),
+      busy: assistant.busy,
+    });
+  };
+
+  const pushAssistantEntry = (entry) => {
+    assistant.entries.push(entry);
+    if (assistant.entries.length > 120) assistant.entries.splice(0, assistant.entries.length - 120);
+  };
+
+  const assistantPageContext = () => {
+    const state = tabs.state();
+    return {
+      page: state.active ? { url: state.active.url, title: tabs.active?.title || '' } : null,
+      tabs: state.tabs.map((tab) => ({
+        id: tab.id,
+        title: tab.title,
+        url: tab.url,
+        active: tab.active,
+      })),
+    };
+  };
+
+  /** Run one validated assistant action against this window. */
+  const runAssistantAction = async (type, args = {}) => {
+    const settings = store.settings();
+    const text = (value, max = 2000) => String(value ?? '').trim().slice(0, max);
+    const activeContents = () => {
+      const wc = tabs.contents;
+      return wc && !wc.isDestroyed() ? wc : null;
+    };
+    switch (type) {
+      case 'open_url': {
+        const url = text(args.url);
+        if (!isWebUrl(url)) return { ok: false, error: 'Not a valid http(s) web address' };
+        tabs.navigate(url);
+        tabs.contents?.focus();
+        return { ok: true, url };
+      }
+      case 'search': {
+        const query = text(args.query, 500);
+        if (!query) return { ok: false, error: 'The search query is empty' };
+        const url = resolveAddressInput(query, {
+          engine: settings.searchEngine,
+          template: settings.searchTemplate,
+        });
+        if (!url) return { ok: false, error: 'Could not build a search address' };
+        tabs.navigate(url);
+        return { ok: true, url };
+      }
+      case 'new_tab': {
+        const raw = text(args.url);
+        if (!raw) {
+          actions.newTab();
+          return { ok: true };
+        }
+        const url = resolveAddressInput(raw, {
+          engine: settings.searchEngine,
+          template: settings.searchTemplate,
+        });
+        const id = tabs.add(url || undefined);
+        return { ok: true, tabId: id, url };
+      }
+      case 'list_tabs': {
+        return {
+          ok: true,
+          tabs: tabs.state().tabs.map((tab) => ({
+            id: tab.id,
+            title: tab.title,
+            url: tab.url,
+            active: tab.active,
+          })),
+        };
+      }
+      case 'switch_tab': {
+        const id = Number(args.id);
+        if (!Number.isInteger(id) || !tabs.tabs.some((tab) => tab.id === id)) {
+          return { ok: false, error: 'No open tab has that id' };
+        }
+        tabs.activate(id);
+        return { ok: true, tabId: id };
+      }
+      case 'close_tab': {
+        const state = tabs.state();
+        const id = args.id === undefined || args.id === null ? state.active?.id : Number(args.id);
+        if (!Number.isInteger(id) || !tabs.tabs.some((tab) => tab.id === id)) {
+          return { ok: false, error: 'No open tab has that id' };
+        }
+        tabs.close(id);
+        return { ok: true, tabId: id };
+      }
+      case 'back':
+        tabs.back();
+        return { ok: true };
+      case 'forward':
+        tabs.forward();
+        return { ok: true };
+      case 'reload':
+        tabs.reload();
+        return { ok: true };
+      case 'open_page': {
+        const page = text(args.page, 30);
+        if (page === 'downloads') {
+          send('chrome:toggle-downloads');
+          return { ok: true };
+        }
+        if (!['newtab', 'history', 'bookmarks', 'settings', 'addons', 'about'].includes(page)) {
+          return { ok: false, error: 'Unknown internal page' };
+        }
+        openInternal(page);
+        return { ok: true, page };
+      }
+      case 'read_page': {
+        const wc = activeContents();
+        const url = wc?.getURL() ?? '';
+        if (!wc || !isWebUrl(url)) {
+          return { ok: false, error: 'No web page is open in the active tab' };
+        }
+        const data = await wc.executeJavaScript(
+          `(() => ({
+            title: document.title,
+            url: location.href,
+            text: (document.body && document.body.innerText ? document.body.innerText : '').replace(/\\s+/g, ' ').trim().slice(0, 6000)
+          }))()`,
+          false,
+        );
+        return { ok: true, ...data };
+      }
+      case 'read_links': {
+        const wc = activeContents();
+        const url = wc?.getURL() ?? '';
+        if (!wc || !isWebUrl(url)) {
+          return { ok: false, error: 'No web page is open in the active tab' };
+        }
+        const links = await wc.executeJavaScript(
+          `(() => {
+            const seen = new Set();
+            const out = [];
+            for (const node of document.querySelectorAll('a[href]')) {
+              const label = (node.innerText || node.getAttribute('aria-label') || node.getAttribute('title') || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
+              let href = '';
+              try { href = new URL(node.href, location.href).href; } catch { continue; }
+              if (!/^https?:/i.test(href) || seen.has(href)) continue;
+              seen.add(href);
+              out.push({ text: label || href, url: href });
+              if (out.length >= 40) break;
+            }
+            return out;
+          })()`,
+          false,
+        );
+        return { ok: true, links: Array.isArray(links) ? links : [] };
+      }
+      case 'fill_field': {
+        const wc = activeContents();
+        if (!wc || !isWebUrl(wc.getURL() ?? '')) {
+          return { ok: false, error: 'No web page is open in the active tab' };
+        }
+        const needle = text(args.label ?? args.name ?? args.placeholder, 200);
+        const value = String(args.text ?? '').slice(0, 4000);
+        if (!needle) return { ok: false, error: 'No field label given' };
+        const filled = await wc.executeJavaScript(
+          `(() => {
+            const needle = ${JSON.stringify(needle)}.toLowerCase();
+            const fields = [...document.querySelectorAll('input, textarea, [contenteditable="true"]')].filter((el) => {
+              if (el.disabled || el.readOnly) return false;
+              if (el.tagName === 'INPUT') {
+                const type = (el.getAttribute('type') || 'text').toLowerCase();
+                if (['hidden', 'file', 'submit', 'button', 'checkbox', 'radio', 'image', 'reset'].includes(type)) return false;
+              }
+              const labels = el.labels ? [...el.labels].map((l) => l.innerText || '').join(' ') : '';
+              const hint = [el.getAttribute('aria-label') || '', el.getAttribute('placeholder') || '', el.getAttribute('name') || '', el.id || '', labels].join(' ').toLowerCase();
+              return hint.includes(needle);
+            });
+            const el = fields[0];
+            if (!el) return null;
+            el.scrollIntoView({ block: 'center' });
+            el.focus();
+            const text = ${JSON.stringify(value)};
+            if (el.isContentEditable) {
+              el.textContent = text;
+            } else {
+              const proto = el.tagName === 'TEXTAREA' ? HTMLTextAreaElement.prototype : HTMLInputElement.prototype;
+              const setter = Object.getOwnPropertyDescriptor(proto, 'value')?.set;
+              if (setter) setter.call(el, text); else el.value = text;
+            }
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+            el.dispatchEvent(new Event('change', { bubbles: true }));
+            return (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || el.id || 'field').slice(0, 80);
+          })()`,
+          false,
+        );
+        return filled
+          ? { ok: true, field: filled }
+          : { ok: false, error: 'No visible input field matches that label' };
+      }
+      case 'scroll_page': {
+        const wc = activeContents();
+        if (!wc || !isWebUrl(wc.getURL() ?? '')) {
+          return { ok: false, error: 'No web page is open in the active tab' };
+        }
+        const direction = text(args.direction, 10).toLowerCase();
+        const ratio = { up: -0.8, down: 0.8, top: null, bottom: null }[direction];
+        if (!(direction in { up: 1, down: 1, top: 1, bottom: 1 })) {
+          return { ok: false, error: 'Direction must be up, down, top or bottom' };
+        }
+        await wc.executeJavaScript(
+          `(() => {
+            const dir = ${JSON.stringify(direction)};
+            if (dir === 'top') window.scrollTo({ top: 0 });
+            else if (dir === 'bottom') window.scrollTo({ top: document.documentElement.scrollHeight });
+            else window.scrollBy({ top: window.innerHeight * ${JSON.stringify(ratio)} });
+            return true;
+          })()`,
+          false,
+        );
+        return { ok: true, direction };
+      }
+      case 'click_text': {
+        const wc = activeContents();
+        if (!wc || !isWebUrl(wc.getURL() ?? '')) {
+          return { ok: false, error: 'No web page is open in the active tab' };
+        }
+        const needle = text(args.text, 200);
+        if (!needle) return { ok: false, error: 'No text given to click' };
+        const clicked = await wc.executeJavaScript(
+          `(() => {
+            const needle = ${JSON.stringify(needle)}.toLowerCase();
+            const nodes = [...document.querySelectorAll('a, button, [role="button"], summary, input[type="submit"]')];
+            const el = nodes.find((node) => {
+              const label = (node.innerText || node.value || node.getAttribute('aria-label') || '').toLowerCase();
+              return !node.disabled && label.includes(needle);
+            });
+            if (!el) return false;
+            el.scrollIntoView({ block: 'center' });
+            el.click();
+            return true;
+          })()`,
+          false,
+        );
+        return clicked
+          ? { ok: true, clicked: needle }
+          : { ok: false, error: 'No visible link or button with that text' };
+      }
+      case 'bookmark_page': {
+        const wc = activeContents();
+        const url = wc?.getURL() ?? '';
+        if (!wc || !isWebUrl(url)) {
+          return { ok: false, error: 'Only web pages can be bookmarked' };
+        }
+        if (store.bookmarkFor(url)) return { ok: true, already: true };
+        const title = wc.getTitle() || tabs.active?.title || hostFromUrl(url);
+        const saved = store.addBookmark({ url, title });
+        if (!saved) return { ok: false, error: 'Could not save the bookmark' };
+        broadcastBookmarks();
+        sendState(tabs.state());
+        return { ok: true, title: saved.title };
+      }
+      case 'list_bookmarks': {
+        return {
+          ok: true,
+          bookmarks: store
+            .listBookmarks(text(args.query, 200))
+            .slice(0, 30)
+            .map((bookmark) => ({ title: bookmark.title, url: bookmark.url })),
+        };
+      }
+      case 'search_history': {
+        return {
+          ok: true,
+          entries: store
+            .searchHistory(text(args.query, 200), 15)
+            .map((entry) => ({ title: entry.title, url: entry.url })),
+        };
+      }
+      default:
+        return { ok: false, error: `Unknown action: ${text(type, 40)}` };
+    }
+  };
+
+  const assistantAsk = async (rawText) => {
+    const userText = String(rawText ?? '').trim().slice(0, 4000);
+    if (!userText || assistant.busy) return;
+    pushAssistantEntry({ kind: 'user', text: userText });
+    assistant.busy = true;
+    assistant.controller = new AbortController();
+    sendAssistant();
+
+    const settings = store.settings();
+    const endpoint =
+      normalizeEndpoint(settings.assistantEndpoint) || DEFAULT_ASSISTANT_ENDPOINT;
+    try {
+      let model = settings.assistantModel;
+      if (!model) {
+        const models = await listModels(endpoint, assistant.controller.signal);
+        model = models[0] || '';
+      }
+      if (!model) {
+        throw new Error(
+          'No local model is configured. Start Ollama, pull a model, and name it in Settings.',
+        );
+      }
+      const result = await runAssistant({
+        endpoint,
+        model,
+        history: assistant.history,
+        userText,
+        execute: runAssistantAction,
+        context: assistantPageContext(),
+        signal: assistant.controller.signal,
+        onStep: (step) => {
+          pushAssistantEntry({
+            kind: step.kind,
+            text: step.text,
+            ...(step.kind === 'action' ? { ok: step.ok !== false } : {}),
+          });
+          sendAssistant();
+        },
+      });
+      assistant.history = result.history;
+    } catch (error) {
+      const stopped = assistant.controller?.signal?.aborted === true;
+      pushAssistantEntry({
+        kind: 'error',
+        text: stopped
+          ? 'Stopped.'
+          : String(error?.message || error || 'The assistant could not run'),
+      });
+    } finally {
+      assistant.busy = false;
+      assistant.controller = null;
+      sendAssistant();
+    }
+  };
+
   /** Ask before handing an add-on installation privileges inside the browser. */
   async function confirmAddon({ url, name }) {
     if (addonConfirm) return Boolean(await addonConfirm({ url, name }));
@@ -1537,6 +1890,7 @@ async function createBrowserWindow({
     clearData: () => openInternal('settings', { data: '1' }),
     bookmarks: () => openInternal('bookmarks'),
     addons: () => openInternal('addons'),
+    assistant: () => send('chrome:toggle-assistant'),
     downloads: () => send('chrome:toggle-downloads'),
     print: () => printPage(),
     printToPdf: () => savePageAsPdf(),
@@ -1582,6 +1936,7 @@ async function createBrowserWindow({
     'clear-data': () => openInternal('settings', { data: '1' }),
     'set-default': makeDefaultBrowser,
     addons: () => openInternal('addons'),
+    assistant: () => send('chrome:toggle-assistant'),
     about: () => openInternal('about'),
     settings: () => openInternal('settings'),
     quit: () => app.quit(),
@@ -2212,6 +2567,22 @@ async function createBrowserWindow({
         if (typeof payload.id === 'string' && payload.id) {
           reopenClosedTab(payload.id, { isPrivate }).catch(() => {});
         }
+        break;
+      case 'assistant-ask':
+        assistantAsk(payload.text).catch(() => {});
+        break;
+      case 'assistant-stop':
+        assistant.controller?.abort();
+        break;
+      case 'assistant-clear':
+        if (!assistant.busy) {
+          assistant.entries = [];
+          assistant.history = [];
+          sendAssistant();
+        }
+        break;
+      case 'assistant-setup':
+        openInternal('assistant');
         break;
       case 'show-download': {
         const record = downloadRecords.get(String(payload.id ?? ''));

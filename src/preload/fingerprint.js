@@ -23,11 +23,11 @@
  *     CPU, by a generic profile that keeps the platform the user agent names;
  *   - the locale/timezone/display triplet (`navigator.language(s)`,
  *     `Intl` constructors, locale-aware `toLocaleString`/`localeCompare`, `Date`
- *     local methods and `devicePixelRatio`), by a fixed `en-US`/UTC/1 profile —
- *     the same answer on every machine.
+ *     local methods, `devicePixelRatio` and screen geometry), by a fixed
+ *     `en-US`/UTC/1/1920×1080 profile — the same answer on every machine.
  *
  * What it does not do: it is not Brave's farbling. The `Sec-CH-UA*` request
- * headers are still sent by the network stack, the CSS font list and screen
+ * headers are still sent by the network stack, the CSS font list and window
  * geometry are untouched, and a determined page can detect the perturbation
  * itself. It raises the cost of passive fingerprinting; it does not make a page unable to
  * identify this browser. `SECURITY.md` records the boundary.
@@ -134,6 +134,21 @@ function fingerprintShield(config) {
   // CSS pixels are unaffected; a page using this only for canvas backing-store
   // resolution gets the same value everywhere instead of one per display.
   define(window, 'devicePixelRatio', 1);
+
+  // Screen geometry names the display and desktop layout (a laptop panel or a
+  // 4K monitor, the taskbar height). Report one common 1920×1080 class screen so
+  // the same answer comes back on every machine, in line with the fixed
+  // devicePixelRatio above. Window size is untouched.
+  if (window.Screen) {
+    define(Screen.prototype, 'width', 1920);
+    define(Screen.prototype, 'height', 1080);
+    define(Screen.prototype, 'availWidth', 1920);
+    define(Screen.prototype, 'availHeight', 1040);
+    define(Screen.prototype, 'availLeft', 0);
+    define(Screen.prototype, 'availTop', 0);
+    define(Screen.prototype, 'colorDepth', 24);
+    define(Screen.prototype, 'pixelDepth', 24);
+  }
 
   // Timezone is reported in several places. Normalise the value and make the
   // formatting paths agree with it; otherwise the reported zone and the rendered

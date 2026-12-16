@@ -74,6 +74,10 @@ interface FlintBridge {
   resumeDownload(id: FlintId): void;
   clearDownloads(): void;
   reopenClosed(id: FlintId): void;
+  assistantAsk(text: string): void;
+  assistantStop(): void;
+  assistantClear(): void;
+  assistantSetup(): void;
   onState(callback: FlintListener): FlintUnsubscribe;
   onBookmarks(callback: FlintListener): FlintUnsubscribe;
   onBookmarkEditor(callback: FlintListener): FlintUnsubscribe;
@@ -81,6 +85,7 @@ interface FlintBridge {
   onDownloads(callback: FlintListener): FlintUnsubscribe;
   onClosedTabs(callback: FlintListener): FlintUnsubscribe;
   onToggleDownloads(callback: FlintListener): FlintUnsubscribe;
+  onToggleAssistant(callback: FlintListener): FlintUnsubscribe;
   onOpenTabSearch(callback: FlintListener): FlintUnsubscribe;
   onCloseTabSearch(callback: FlintListener): FlintUnsubscribe;
   onSettings(callback: FlintListener): FlintUnsubscribe;
@@ -91,6 +96,7 @@ interface FlintBridge {
   onSuggestions(callback: FlintListener): FlintUnsubscribe;
   onToast(callback: FlintListener): FlintUnsubscribe;
   onDefaultPrompt(callback: FlintListener): FlintUnsubscribe;
+  onAssistant(callback: FlintListener): FlintUnsubscribe;
 }
 
 /**
@@ -122,6 +128,16 @@ interface FlintChromeElements {
   history: HTMLButtonElement;
   addons: HTMLButtonElement;
   settings: HTMLButtonElement;
+  assistant: HTMLButtonElement;
+  'assistant-panel': HTMLElement;
+  'assistant-messages': HTMLElement;
+  'assistant-form': HTMLFormElement;
+  'assistant-input': HTMLInputElement;
+  'assistant-send': HTMLButtonElement;
+  'assistant-stop': HTMLButtonElement;
+  'assistant-clear': HTMLButtonElement;
+  'assistant-setup': HTMLButtonElement;
+  'assistant-status': HTMLElement;
   menu: HTMLButtonElement;
   'bookmarks-bar': HTMLElement;
   suggestions: HTMLElement;

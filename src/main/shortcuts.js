@@ -80,6 +80,7 @@ function attachShortcuts(webContents, actions, { getShortcuts = () => ({}) } = {
     else if (mod && !input.shift && lower === 'p') actions.print?.();
     else if (mod && key === ',') actions.settings?.();
     else if (mod && input.shift && lower === 'a') actions.addons?.();
+    else if (mod && input.shift && lower === 'k') actions.assistant?.();
     else if (mod && lower === 'j') actions.downloads?.();
     else if (mod && lower === 'd') actions.bookmark();
     else if (mod && lower === 'h') actions.history();

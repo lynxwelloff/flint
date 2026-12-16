@@ -81,10 +81,13 @@ Covered:
   `en-US`/UTC and every other `Intl` constructor, plus `toLocaleString` and
   `localeCompare`, defaults to `en-US` when the page passes no locale;
   `Date.prototype.getTimezoneOffset` returns 0 and the local getters, setters
-  and string forms read and write UTC; `devicePixelRatio` is 1. These are one
+  and string forms read and write UTC; `devicePixelRatio` is 1; screen geometry
+  (`screen.width`, `height`, `availWidth`, `availHeight`, `availLeft`,
+  `availTop`, `colorDepth`, `pixelDepth`) reports one 1920×1080 class screen, so
+  the real display size and taskbar do not identify the machine. These are one
   fixed answer on every machine, not a per-origin value, so they cannot be used
   to tell two Flint users apart. Site content is shown in UTC rather than the
-  system zone, and the CSS font list, screen geometry, codec support and
+  system zone, and the CSS font list, window geometry, codec support and
   TLS/HTTP2 fingerprints are untouched;
 - the matching `Sec-CH-UA*` request headers, which Chromium attaches before any
   page script runs and the shield therefore cannot reach: the main process
@@ -104,8 +107,8 @@ Not covered — a page using all of these can still recognise this browser:
 - the platform and CPU wording inside `User-Agent` (`Windows NT 10.0; Win64;
   x64`, `X11; Linux x86_64`), which is left as Chromium sends it; the exact build
   and `Electron/<version>` are removed, matching the hint headers;
-- the CSS font list, screen geometry, codec support and TLS/HTTP2
-  fingerprints;
+- the CSS font list, window geometry (`innerWidth`, `outerWidth`, screen
+  position), codec support and TLS/HTTP2 fingerprints;
 - live audio output, which page script cannot read back, and so needs no
   perturbation;
 - detection of the perturbation itself: a page that renders text or a gradient

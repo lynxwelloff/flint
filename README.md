@@ -456,17 +456,35 @@ so it can be read and tested in one place.
   also write out what they keep — bookmarks as the `bookmarks.html` another
   browser imports, history as CSV — so the data is not trapped in this profile.
 - **First run** opens the setup page at `flint://welcome`: a numbered page
-  with four cards — **Colour scheme** (themes, an accent colour, any custom
+  with five cards — **Colour scheme** (themes, an accent colour, any custom
   colour), **Tab bar and layout** (horizontal tabs across the top or a vertical
   rail on the left, compact or comfortable chrome, the bookmarks bar, site
   icons and rounded tabs), **Start page and search** (minimal or custom start
-  page, background and default search engine), and **Bring your things
-  (optional)** (bookmark import, the default browser, **YouTube Cleanup** with
-  uBlock Origin and SponsorBlock from addons.mozilla.org). Every choice saves
-  at once through the same validator as Settings and can be changed there
-  later. Nothing is downloaded unless the YouTube Cleanup button is clicked.
+  page, background and default search engine), **AI assistant (optional)**
+  (a link to the local assistant setup), and **Bring your things (optional)**
+  (bookmark import, the default browser, **YouTube Cleanup** with uBlock Origin
+  and SponsorBlock from addons.mozilla.org). Every choice saves at once
+  through the same validator as Settings and can be changed there later.
+  Nothing is downloaded unless the YouTube Cleanup button is clicked.
   `Start browsing` finishes setup. The page is shown once per profile, recorded
   beside the profile's data, and never for a private window.
+- **Local AI assistant** (`Ctrl+Shift+K`, the sparkle button in the toolbar, or
+  **Assistant** in the menu): a panel that asks a model running on this machine
+  to carry out browser tasks — open a URL, search, open, switch or close tabs,
+  go back, reload, read the current page, list its links, click a link or
+  button by its visible text, type into a field, scroll, bookmark the page, or
+  find bookmarks and history. It speaks Ollama's chat API (or an
+  OpenAI-compatible `/v1` address) and accepts only an address on this machine
+  (`localhost`, `127.0.0.1` or `::1`); prompts and page text never leave the
+  computer. The model returns one small JSON action at a time, which the main
+  process checks and runs, then feeds the result back, so a page cannot give
+  the model direct access to the browser. `flint://assistant` is a short setup
+  page: start a local model server, save the address and model, test the
+  connection, and pick from the models the server lists. The Assistant card in
+  Settings has the same fields, and the panel's **Setup** button opens the
+  page. Each reply shows the actions taken, failed ones included, and **Clear**
+  resets the conversation. There is no cloud model and no built-in model: a
+  local server such as Ollama must be running.
 - **Bookmark import** from another browser: `flint://welcome`,
   `flint://bookmarks`, the new-tab page while it is still empty, and Settings all
   open a file picker for a `bookmarks.html` — the export Chrome, Firefox, Edge,
@@ -548,7 +566,9 @@ so it can be read and tested in one place.
   behaviour — continue the last session, open a new tab, or open a homepage —
   how long a background tab may idle before it sleeps, whether a restored
   session loads every tab at startup, DNS mode and whether plain-http pages are
-  upgraded to HTTPS first. The Start page card chooses Minimal or Custom, the
+  upgraded to HTTPS first. The Assistant card sets the local model server
+  address and model, with a link to `flint://assistant`. The Start page card
+  chooses Minimal or Custom, the
   backdrop, exactly which sections appear in Custom mode, whether the clock,
   weather, news feed or scratch note is added, and the weather place. The Keyboard card rebinds any command that is not
   reserved — pick a modifier and a key, and the old key stops working — with the
@@ -636,6 +656,7 @@ so it can be read and tested in one place.
 | History | `Ctrl+H` |
 | Clear browsing data | `Ctrl+Shift+Del` |
 | Add-ons | `Ctrl+Shift+A` |
+| Assistant | `Ctrl+Shift+K` |
 | Downloads | `Ctrl+J` |
 | Print / save as PDF | `Ctrl+P` / `Ctrl+Shift+P` |
 | Fullscreen | `F11` |
@@ -647,8 +668,9 @@ so it can be read and tested in one place.
 ## Internal pages
 
 `flint://welcome`, `flint://newtab`, `flint://bookmarks`, `flint://history`,
-`flint://sites`, `flint://addons`, `flint://settings`, `flint://about`,
-`flint://error?url=…`, `flint://blocked?url=…` and `flint://site?site=host` are served by the main process over
+`flint://sites`, `flint://addons`, `flint://settings`, `flint://assistant`,
+`flint://about`, `flint://error?url=…`, `flint://blocked?url=…` and
+`flint://site?site=host` are served by the main process over
 a privileged scheme. They are rendered as inert HTML with a strict response CSP,
 no bridge: the only scripts are per-response nonce'd handlers over
 what is already on the page (row filtering on the lists, moving a bookmark with
@@ -827,12 +849,13 @@ executable — because choosing a local file is your decision, not a silent
   details, replaces `navigator.userAgentData` with a version-less profile,
   rewrites the `Sec-CH-UA*` request headers to that same profile, reduces the
   `User-Agent` to the engine major and the platform — no `Electron/<version>`, no
-  exact build — and reports one `en-US`/UTC/1 profile for
-  `navigator.language(s)`, timezone, `Intl` locale defaults, `Date` local methods
-  and `devicePixelRatio`. What it does not reach is still wide: the platform and
-  CPU wording in `User-Agent`, the CSS font list, screen geometry, and
-  codec/TLS fingerprints are untouched, and a page that renders text to a canvas
-  can measure the shift itself. It raises the cost
+  exact build — and reports one `en-US`/UTC/1/1920×1080 profile for
+  `navigator.language(s)`, timezone, `Intl` locale defaults, `Date` local methods,
+  `devicePixelRatio` and screen geometry (`width`, `height`, available size and
+  colour depth; window size stays real). What it does not reach is still wide:
+  the platform and CPU wording in `User-Agent`, the CSS font list, window
+  geometry, and codec/TLS fingerprints are untouched, and a page that renders
+  text to a canvas can measure the shift itself. It raises the cost
   of passive fingerprinting; it does not make the browser unlinkable.
   `SECURITY.md` states the boundary in full.
 - **Malware-site reputation is local by default; Safe Browsing is opt-in.**

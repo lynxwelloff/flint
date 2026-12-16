@@ -42,6 +42,7 @@ const COMMANDS = [
   { id: 'history', label: 'History', default: 'Mod+H' },
   { id: 'downloads', label: 'Downloads', default: 'Mod+J' },
   { id: 'addons', label: 'Add-ons', default: 'Mod+Shift+A' },
+  { id: 'assistant', label: 'Assistant', default: 'Mod+Shift+K' },
   { id: 'settings', label: 'Settings', default: 'Mod+,' },
   { id: 'print', label: 'Print', default: 'Mod+P' },
   { id: 'menu', label: 'Browser menu', default: 'Alt+E' },
