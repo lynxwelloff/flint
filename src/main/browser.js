@@ -1372,6 +1372,14 @@ async function createBrowserWindow({
         const filled = await wc.executeJavaScript(
           `(() => {
             const needle = ${JSON.stringify(needle)}.toLowerCase();
+            // Secrets and payment details are never typed by the assistant: page
+            // text is untrusted and can try to steer the model. The main
+            // process checks this here, not only in the prompt.
+            const sensitive = (el) => {
+              if (el.tagName === 'INPUT' && (el.getAttribute('type') || '').toLowerCase() === 'password') return true;
+              const auto = (el.getAttribute('autocomplete') || '').toLowerCase();
+              return /(?:^|\\s)(current-password|new-password|one-time-code|cc-[a-z-]+)(?:\\s|$)/.test((" " + auto + " ").trim());
+            };
             const fields = [...document.querySelectorAll('input, textarea, [contenteditable="true"]')].filter((el) => {
               if (el.disabled || el.readOnly) return false;
               if (el.tagName === 'INPUT') {
@@ -1383,7 +1391,9 @@ async function createBrowserWindow({
               return hint.includes(needle);
             });
             const el = fields[0];
-            if (!el) return null;
+            if (!el) return { found: false };
+            const label = (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || el.id || 'field').slice(0, 80);
+            if (sensitive(el)) return { found: true, blocked: true, field: label };
             el.scrollIntoView({ block: 'center' });
             el.focus();
             const text = ${JSON.stringify(value)};
@@ -1396,13 +1406,17 @@ async function createBrowserWindow({
             }
             el.dispatchEvent(new Event('input', { bubbles: true }));
             el.dispatchEvent(new Event('change', { bubbles: true }));
-            return (el.getAttribute('aria-label') || el.getAttribute('placeholder') || el.getAttribute('name') || el.id || 'field').slice(0, 80);
+            return { found: true, blocked: false, field: label };
           })()`,
           false,
         );
-        return filled
-          ? { ok: true, field: filled }
-          : { ok: false, error: 'No visible input field matches that label' };
+        if (!filled || !filled.found) {
+          return { ok: false, error: 'No visible input field matches that label' };
+        }
+        if (filled.blocked) {
+          return { ok: false, error: 'The assistant does not type into password or payment fields' };
+        }
+        return { ok: true, field: filled.field };
       }
       case 'scroll_page': {
         const wc = activeContents();
@@ -1641,7 +1655,10 @@ async function createBrowserWindow({
     clearTimeout(request.timer);
 
     const granted = answer !== 'block';
-    if (granted && answer === 'allow-site') {
+    // A private window never writes a site exception into the normal profile:
+    // the host would then be remembered there after the private window closes.
+    // In a private window "allow for this site" applies to this request only.
+    if (granted && answer === 'allow-site' && !isPrivate) {
       store.setPermission(request.host, request.permission, true);
     }
     request.resolve(granted);
@@ -2254,10 +2271,14 @@ async function createBrowserWindow({
       }),
     onVisit: isPrivate ? undefined : (entry) => store.recordVisit(entry),
     isBookmarked: (url) => store.isBookmarked(url),
-    isBlockingPaused: (host) => store.isBlockingDisabled(host),
+    // A private window starts clean: the normal profile's paused site or saved
+    // zoom for a host is not read there, just as it is not written there.
+    isBlockingPaused: isPrivate ? () => false : (host) => store.isBlockingDisabled(host),
     ready: () => blockerReady,
-    zoomFor: (host) => store.siteZoom(host),
-    onZoom: (host, factor) => store.setSiteZoom(host, factor),
+    zoomFor: isPrivate ? () => 1 : (host) => store.siteZoom(host),
+    // Zoom is still applied in the tab; a private window just does not write
+    // the host into the normal profile's site map.
+    onZoom: isPrivate ? () => {} : (host, factor) => store.setSiteZoom(host, factor),
     favicons,
     onFavicon: (host, data) => {
       const payload = { host, data };
@@ -2425,14 +2446,16 @@ async function createBrowserWindow({
         tabSearchOpen = payload.open === true;
         break;
       case 'suggest': {
-        // Local only: history and bookmarks already on this machine. The reply is
-        // tagged with the text it answers, so the UI can drop a late one.
+        // Local only: history and bookmarks already on this machine. A private
+        // window gets neither, so typing there cannot reveal the normal
+        // profile's history in the address bar. The reply is tagged with the
+        // text it answers, so the UI can drop a late one.
         const text = String(payload.text ?? '').slice(0, 200);
         send('chrome:suggestions', {
           query: text.trim(),
           items: buildSuggestions(text, {
-            history: store.searchHistory('', 600),
-            bookmarks: store.listBookmarks(),
+            history: isPrivate ? [] : store.searchHistory('', 600),
+            bookmarks: isPrivate ? [] : store.listBookmarks(),
           }),
         });
         break;
@@ -2743,7 +2766,8 @@ async function createBrowserWindow({
       case 'resume-blocking': {
         const site = hostFromUrl(tabs.contents?.getURL() ?? '');
         if (!site) break;
-        store.setSiteBlocking(site, true);
+        // A private window does not change the stored site exception.
+        if (!isPrivate) store.setSiteBlocking(site, true);
         // Requests already allowed on this page are gone and will not be asked
         // for again, so the page is reloaded to show the effect of resuming.
         tabs.contents.reload();
@@ -2806,6 +2830,9 @@ async function createBrowserWindow({
       ownerWindow: win,
       siteContext,
       onChangeSetting: changeSetting,
+      // Restoring a backup replaces many settings at once; apply them together
+      // instead of one changeSetting per key.
+      onSettingsRestored: (settings) => applySettings(settings, { dns: true }),
       // A bookmark added, removed or imported on an internal page reaches the
       // bar in every window, not only the one that changed it.
       bookmarksChanged: broadcastBookmarks,
@@ -2843,7 +2870,11 @@ async function createBrowserWindow({
     });
 
     hardenSession(tabSession, {
-      permissionsForSite: (host) => (host ? store.site(host).permissions : null),
+      // Stored camera, microphone or notification grants belong to the normal
+      // profile; a private window asks again instead of reusing them.
+      permissionsForSite: isPrivate
+        ? () => null
+        : (host) => (host ? store.site(host).permissions : null),
       requestPermission: askPermission,
       spellcheck: settings.spellcheck,
     });
@@ -2856,6 +2887,7 @@ async function createBrowserWindow({
         notify: downloadNotify,
         getSettings: () => store.settings(),
         ownerWindow: win,
+        windowId,
       });
     }
   }
@@ -2961,6 +2993,10 @@ async function createBrowserWindow({
     if (!isPrivate && closingTabs) recordClosedWindow(closingTabs, { windowId });
     if (isPrivate) {
       forgetClosedTabs(windowId);
+      // Private download rows belong to this window and go with it.
+      for (const [id, record] of downloadRecords) {
+        if (record.private && record.ownerWindowId === windowId) downloadRecords.delete(id);
+      }
       tabSession.clearStorageData().catch(() => {});
       tabSession.clearCache().catch(() => {});
     }
@@ -3217,6 +3253,7 @@ function setupDownloads(
     notify = (toast) => broadcast('chrome:toast', toast),
     getSettings = () => getStore().settings(),
     ownerWindow = null,
+    windowId = 0,
   } = {},
 ) {
   ses.on('will-download', (event, item) => {
@@ -3255,6 +3292,7 @@ function setupDownloads(
         savePath: '',
         startedAt: Date.now(),
         private: isPrivate,
+        ownerWindowId: windowId,
       });
       notify({
         kind: 'danger',
@@ -3309,6 +3347,7 @@ function setupDownloads(
       savePath: target,
       startedAt: Date.now(),
       private: isPrivate,
+      ownerWindowId: windowId,
     });
     downloadItems.set(record.id, item);
 

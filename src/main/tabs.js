@@ -93,7 +93,6 @@ const {
   parseInternalUrl,
   stepZoom,
 } = require('./policy');
-const { isCertificateError, noteHttpsFailure } = require('./https');
 const { contextMenuItems } = require('./menu');
 const { setPageHost } = require('./page-registry');
 const { hardenContent, secureWebPreferences } = require('./security');
@@ -1688,19 +1687,10 @@ class TabManager {
       if (!isMainFrame || code === -3) return; // -3 = aborted by the user
       if (parseInternalUrl(validatedUrl) || validatedUrl.startsWith('data:')) return;
 
-      // A host we upgraded to HTTPS may simply not speak it. Retry the plain-http
-      // URL it does serve — this happens at most once per host per hour, because
-      // the failure is remembered and the retry is not upgraded again. A
-      // certificate problem is never a reason to fall back: TLS failed on
-      // purpose, so the error page is the honest answer.
-      if (!isCertificateError(code)) {
-        const fallback = noteHttpsFailure(validatedUrl);
-        if (fallback) {
-          this.notify(`${hostFromUrl(fallback) || 'This site'} without encryption`);
-          this.#load(wc, fallback);
-          return;
-        }
-      }
+      // A TLS failure never downgrades the request on its own: an attacker who
+      // can block HTTPS would otherwise force every page onto plain HTTP. The
+      // error page offers an explicit "Open without encryption" button instead,
+      // and certificate failures do not offer it at all.
 
       // An internal page, not a `data:` one: the address bar keeps the address
       // that failed, reload retries it, and the tab has somewhere to go back to.

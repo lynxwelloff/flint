@@ -355,12 +355,13 @@ If `npm start` does nothing useful:
 | Address bar | `192.168.1.1`, `10.0.0.5:8080` and `nas/admin` are addresses to visit, not queries to search for |
 | Pop-ups | `window.open` becomes a managed tab with no attacker-controlled geometry; `did-create-window` children are closed |
 | Certificates | `certificate-error` is always cancelled — expired, misissued and self-signed certs never render |
-| Transport | Every plain-`http` page request is rewritten to `https` before it is sent, so the unencrypted request never leaves the browser. A host with no working TLS falls back to `http` once per hour; a certificate failure is never a reason to fall back |
+| Transport | Every plain-`http` page request is rewritten to `https` before it is sent, so the unencrypted request never leaves the browser. A host whose TLS fails does not downgrade on its own: the error page offers an explicit **Open without encryption** button, and certificate failures never offer it |
+| Post-quantum | The bundled Chromium 156 negotiates **X25519MLKEM768** hybrid key exchange (classical X25519 plus the NIST ML-KEM-768) by default, so traffic recorded today is protected against a future quantum computer that breaks X25519. Certificate signatures and public CAs are still classical — no browser can fix that alone. Local data uses AES and SHA-2, which are not meaningfully weakened by known quantum attacks |
 | Downloads | Executables, installers and macro-enabled Office documents are cancelled by name; every saved file's first bytes are then checked, so a `.pdf` that is really a PE/ELF/Mach-O binary or a script is deleted on arrival. A file that passes is then marked as having come from the internet (both the origin URL and GNOME's `download-uri` record), so the rest of the desktop treats it as untrusted too. **Keep anyway** on a refused row retries that one address, once, and the byte check still runs when it arrives |
 | Phishing | Hosts that mix Latin with a confusable script (`аpple.com`) are flagged in the address bar, and hostnames are always shown in punycode so a spoofed name cannot be read as the real one. Cited hosts (from a maintained malware/phishing hosts list, refreshed weekly) are never loaded at all: a top-level navigation or a redirect to one is replaced by a full-page warning |
 | DNS | Queries go through DNS-over-HTTPS (`secure` mode, two independent resolvers) instead of the plaintext system resolver |
-| Browsing data | Kept locally as JSON; the UI runs in a separate in-memory session, so page cookies are unreachable from the shell. Named profiles are separate data directories |
-| Privacy | WebRTC ICE restricted to the public interface; private windows use a throwaway in-memory partition and record no history; Chromium's own autofill, optimisation-hint and translation calls to Google are switched off at startup; page fingerprinting is blunted with canvas, WebGL, offline-audio and text-metric perturbation, and client hints are generalised on both sides — the `navigator.userAgentData` a page reads and the `Sec-CH-UA*` request headers Chromium would otherwise send with the exact build, CPU and OS version; known-bad hosts from a local phishing list, with optional live Safe Browsing hash-prefix checks; the path-level URLhaus list is frozen since abuse.ch retired keyless downloads on 2026-10-21 (see *Honest limits*) |
+| Browsing data | Kept locally as JSON with owner-only permissions (`0600`); backup, bookmark and history exports are created the same way; the UI runs in a separate in-memory session, so page cookies are unreachable from the shell. Named profiles are separate data directories |
+| Privacy | WebRTC ICE restricted to the public interface; private windows use a throwaway in-memory partition, record no history, address suggestions, zoom or site exceptions, start with no stored site permissions, saved zoom or paused blocking from the normal profile, and drop their closed-tab and download rows when they close; hyperlink-click pings (`<a ping>`) and Chromium's own background networking are switched off at startup, along with autofill, optimisation-hint, translation, Privacy Sandbox, Cast and network-time calls to Google; page fingerprinting is blunted with canvas, WebGL, offline-audio and text-metric perturbation, fixed network hints, battery, storage-quota, heap-limit and screen-rotation values, and the local-font API removed; client hints are generalised on both sides — the `navigator.userAgentData` a page reads and the `Sec-CH-UA*` request headers Chromium would otherwise send with the exact build, CPU and OS version; known-bad hosts from a local phishing list, with optional live Safe Browsing hash-prefix checks; the path-level URLhaus list is frozen since abuse.ch retired keyless downloads on 2026-10-21 (see *Honest limits*) |
 
 The whole policy layer is pure functions in [`src/main/policy.js`](src/main/policy.js)
 so it can be read and tested in one place.
@@ -481,7 +482,9 @@ so it can be read and tested in one place.
   (`localhost`, `127.0.0.1` or `::1`); prompts and page text never leave the
   computer. The model returns one small JSON action at a time, which the main
   process checks and runs, then feeds the result back, so a page cannot give
-  the model direct access to the browser. `flint://assistant` is a short setup
+  the model direct access to the browser. It never types into password fields or
+  fields marked for one-time codes or card details: an action that matches one
+  fails with that reason. `flint://assistant` is a short setup
   page: start a local model server, save the address and model, test the
   connection, and pick from the models the server lists. The Assistant card in
   Settings has the same fields, and the panel's **Setup** button opens the
@@ -493,9 +496,15 @@ so it can be read and tested in one place.
   open a file picker for a `bookmarks.html` — the export Chrome, Firefox, Edge,
   Safari and Opera all write. Folders are flattened
   into one list, `&amp;` and other entities are decoded, and an address already
-  kept is skipped, so importing the same file twice adds nothing. Bookmarklets
+  kept is skipped, so importing the same file twice adds nothing.   Bookmarklets
   and Firefox's `place:` smart folders are not imported: neither is a page a tab
   may open.
+- **Backup and restore** for moving to another device: **Back up…** in Settings
+  writes one `flint-backup.json` file holding all bookmarks, their folders and
+  every setting. **Restore…** in Settings or on the welcome page reads that file
+  on another Flint and brings all of it in; a `bookmarks.html` picked there also
+  works. Folders are matched by name and pages already kept are skipped, so
+  restoring the same file twice changes nothing the second time.
 - **The default browser** is offered once on the welcome page and in a bar under
   the toolbar rather than as a modal, and can be asked for again from the menu or
   from Settings. It is the real setting on
@@ -856,10 +865,16 @@ executable — because choosing a local file is your decision, not a silent
   details, replaces `navigator.userAgentData` with a version-less profile,
   rewrites the `Sec-CH-UA*` request headers to that same profile, reduces the
   `User-Agent` to the engine major and the platform — no `Electron/<version>`, no
-  exact build — and reports one `en-US`/UTC/1/1920×1080 profile for
+  exact build — and reports one `en-US`/UTC/1/1920×1080 landscape profile for
   `navigator.language(s)`, timezone, `Intl` locale defaults, `Date` local methods,
-  `devicePixelRatio` and screen geometry (`width`, `height`, available size and
-  colour depth; window size stays real). What it does not reach is still wide:
+  `devicePixelRatio`, screen geometry (`width`, `height`, available size and
+  colour depth; window size stays real) and screen rotation. A page also gets
+  one fixed network profile (`navigator.connection` claims 4G, 50 ms, 10 Mbps,
+  `wifi`, no save-data), one mains-power battery object (`navigator.getBattery`:
+  charging, level 1), one fixed 10 GiB storage quota from
+  `navigator.storage.estimate()` (this origin's usage stays real), one fixed JS
+  heap limit from `performance.memory` (used and total stay real), and no
+  `window.queryLocalFonts` function. What it does not reach is still wide:
   the platform and CPU wording in `User-Agent`, the CSS font list, window
   geometry, and codec/TLS fingerprints are untouched, and a page that renders
   text to a canvas can measure the shift itself. It raises the cost
@@ -947,8 +962,10 @@ executable — because choosing a local file is your decision, not a silent
   anything until the mode is relaxed with `FLINT_DNS_MODE=automatic`.
 - The HTTPS upgrade skips hosts where a browser-owned TLS error would be worse
   than plain http: IP literals, `localhost`, `*.local`/`*.lan`/`*.internal` and
-  single-label intranet names. A host that fails over https is retried over http
-  for the next hour, and that memory is per process, not saved.
+  single-label intranet names. A host that fails over https is not downgraded
+  automatically; the error page offers **Open without encryption** for a
+  non-certificate network failure, and that choice lasts an hour in this
+  process, not on disk.
 - Homograph detection only flags Latin-plus-confusable mixes; eccentrically
   registered single-script names still render, which is why the omnibox always
   shows the punycode form.

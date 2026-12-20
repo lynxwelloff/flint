@@ -65,11 +65,52 @@ function secureWebPreferences(overrides = {}) {
  * anything the user did, so a browser whose whole pitch is local-only browsing
  * switches them off. Feature names Chromium does not know are ignored.
  */
-const TELEMETRY_FEATURES = ['AutofillServerCommunication', 'OptimizationHints', 'Translate'];
+const TELEMETRY_FEATURES = [
+  'AutofillServerCommunication',
+  'OptimizationHints',
+  'OptimizationHintsFetching',
+  'OptimizationGuideModelDownloading',
+  'Translate',
+  // Privacy Sandbox features that keep state or talk to Google for ad topics,
+  // attribution and interest groups.
+  'BrowsingTopics',
+  'InterestGroupStorage',
+  'Fledge',
+  'AttributionReporting',
+  'PrivateAggregationApi',
+  'SharedStorageAPI',
+  'TrustTokens',
+  'PrivacySandboxSettings4',
+  // Cast and media-router discovery traffic, which broadcasts on the network.
+  'MediaRouter',
+  'DialMediaRouteProvider',
+  'CastMediaRouteProvider',
+  'GlobalMediaControlsCastStartStop',
+  // Chromium's own time and Safe Browsing lookups: Flint has its own lists.
+  'NetworkTimeServiceQuerying',
+  'SafeBrowsing',
+];
 
 /** Must be called before `app.whenReady()`. */
 function disableTelemetryFeatures(application) {
   application.commandLine.appendSwitch('disable-features', TELEMETRY_FEATURES.join(','));
+}
+
+/**
+ * Chromium switches that cut background requests and click tracking. Must be
+ * called before `app.whenReady()`.
+ */
+function applyPrivacySwitches(application) {
+  // No hyperlink auditing: <a ping> sends a POST that tells a tracker which link
+  // was clicked.
+  application.commandLine.appendSwitch('no-pings');
+  // Chromium's own background networking (component updates, connectivity and
+  // captive-portal probes, network time, Safe Browsing and the rest).
+  application.commandLine.appendSwitch('disable-background-networking');
+  application.commandLine.appendSwitch('disable-domain-reliability');
+  application.commandLine.appendSwitch('disable-client-side-phishing-detection');
+  application.commandLine.appendSwitch('disable-component-update');
+  application.commandLine.appendSwitch('disable-default-apps');
 }
 
 /**
@@ -278,6 +319,7 @@ function rejectInvalidCertificates(application, { log = console } = {}) {
 
 module.exports = {
   TELEMETRY_FEATURES,
+  applyPrivacySwitches,
   disableTelemetryFeatures,
   enableSiteIsolation,
   hardenContent,

@@ -83,12 +83,21 @@ Covered:
   `Date.prototype.getTimezoneOffset` returns 0 and the local getters, setters
   and string forms read and write UTC; `devicePixelRatio` is 1; screen geometry
   (`screen.width`, `height`, `availWidth`, `availHeight`, `availLeft`,
-  `availTop`, `colorDepth`, `pixelDepth`) reports one 1920×1080 class screen, so
-  the real display size and taskbar do not identify the machine. These are one
-  fixed answer on every machine, not a per-origin value, so they cannot be used
-  to tell two Flint users apart. Site content is shown in UTC rather than the
+  `availTop`, `colorDepth`, `pixelDepth`) reports one 1920×1080 class screen and
+  `screen.orientation` reports `landscape-primary` at 0°, so the real display
+  size, taskbar and rotation do not identify the machine. These are one fixed
+  answer on every machine, not a per-origin value, so they cannot be used to
+  tell two Flint users apart. Site content is shown in UTC rather than the
   system zone, and the CSS font list, window geometry, codec support and
   TLS/HTTP2 fingerprints are untouched;
+- other device and network facts read directly from the page: `navigator.connection`
+  reports one fixed fast connection (`4g`, 50 ms, 10 Mbps, `wifi`, no
+  save-data); `navigator.getBattery()` resolves to one mains-power battery
+  (charging, level 1) with its event methods present; `navigator.storage.estimate()`
+  keeps the origin's real usage and reports one fixed 10 GiB quota instead of
+  the disk size; `performance.memory.jsHeapSizeLimit` reports one fixed limit
+  while used and total stay real; and `window.queryLocalFonts` is removed, since
+  the browser never grants local-font access;
 - the matching `Sec-CH-UA*` request headers, which Chromium attaches before any
   page script runs and the shield therefore cannot reach: the main process
   rewrites them on the way out (`src/main/client-hints.js`) to the same generic
@@ -119,6 +128,31 @@ Not covered — a page using all of these can still recognise this browser:
 
 The shield raises the cost of passive fingerprinting. It is not an engine-level
 anti-fingerprinting feature and does not make the browser unlinkable.
+
+## Post-quantum
+
+Transport encryption already uses hybrid post-quantum key exchange. The bundled
+Electron 45 ships Chromium 156, which offers **X25519MLKEM768** by default on
+every TLS 1.3 connection and QUIC: X25519 plus the NIST ML-KEM-768. A server that
+supports it negotiates it automatically; there is no Flint switch that turns it
+off. This protects recorded traffic against a future quantum computer that breaks
+X25519.
+
+What is not post-quantum, and cannot be fixed inside Flint:
+
+- **Website certificates and handshake signatures.** Public certificate
+authorities still issue classical RSA and ECDSA certificates. Chromium 156 can
+verify ML-DSA certificates only from a private trust anchor. Until public CAs
+and servers deploy post-quantum authentication (ML-DSA or Merkle Tree
+Certificates), no browser can make website authentication quantum-safe.
+- **Mozilla add-on signatures.** Verifying a signed `.xpi` checks Mozilla's
+RSA-based CMS signature. A package with a weak SHA-1 manifest digest or an extra
+unlisted file is now refused, but the signature algorithms themselves are chosen
+by Mozilla.
+- **Local secrets and files.** They use AES and SHA-2 (bookmark and settings files
+are plain JSON with owner-only permissions, and Chromium encrypts cookies when
+the build fuse is on). Symmetric keys keep roughly half their bit strength under
+Grover's algorithm, which is still strong for AES-256 and SHA-256/512.
 
 ## Out of scope
 

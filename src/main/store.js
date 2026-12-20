@@ -392,6 +392,15 @@ class Store {
     this.historyFile = historyFileFor(file);
     this.journalFile = journalFileFor(file);
     this.log = log;
+    // Existing profiles from before these files were owner-only get fixed here;
+    // failures (a missing file, an unusual filesystem) are ignored.
+    for (const path_ of [this.file, this.historyFile, this.journalFile]) {
+      try {
+        fs.chmodSync(path_, 0o600);
+      } catch {
+        /* not created yet */
+      }
+    }
     this.timer = null;
     this.historyTimer = null;
     /** Visits recorded since the journal was last written, oldest first. */
@@ -573,7 +582,7 @@ class Store {
 
     try {
       fs.mkdirSync(path.dirname(this.journalFile), { recursive: true });
-      fs.appendFileSync(this.journalFile, text, 'utf8');
+      fs.appendFileSync(this.journalFile, text, { encoding: 'utf8', mode: 0o600 });
       this.journalLines += visits.length;
     } catch (error) {
       this.log.error?.(`[flint] could not append to the visit journal: ${error.message}`);
@@ -598,7 +607,12 @@ class Store {
     this.historyDirty = false;
     try {
       fs.mkdirSync(path.dirname(this.journalFile), { recursive: true });
-      fs.writeFileSync(this.journalFile, '', 'utf8');
+      fs.writeFileSync(this.journalFile, '', { encoding: 'utf8', mode: 0o600 });
+      try {
+        fs.chmodSync(this.journalFile, 0o600);
+      } catch {
+        /* keep going; the write itself worked */
+      }
       this.journalLines = 0;
     } catch (error) {
       this.log.error?.(`[flint] could not reset the visit journal: ${error.message}`);
@@ -614,7 +628,10 @@ class Store {
     const temporary = `${file}.tmp`;
     try {
       fs.mkdirSync(path.dirname(file), { recursive: true });
-      fs.writeFileSync(temporary, JSON.stringify(value), 'utf8');
+      // The profile holds bookmarks, history and settings; only the user who
+      // runs the browser may read it. The temp file carries the mode across the
+      // rename, so an older file with wider permissions is fixed on next write.
+      fs.writeFileSync(temporary, JSON.stringify(value), { encoding: 'utf8', mode: 0o600 });
       fs.renameSync(temporary, file);
     } catch (error) {
       this.log.error?.(`[flint] could not save ${path.basename(file)}: ${error.message}`);
@@ -839,6 +856,72 @@ class Store {
     this.data.bookmarks = [...added, ...this.data.bookmarks].slice(0, MAX_BOOKMARKS);
     this.scheduleSave();
     return { added: added.length, skipped };
+  }
+
+  /**
+   * Apply a backup made on another device.
+   *
+   * Folders are matched by name, so restoring twice does not make a second copy
+   * of a group, and a bookmark whose address is already kept is skipped. The
+   * settings are replaced as one validated object, because a backup is a whole
+   * setup rather than a patch. Returns what changed so the page can say so.
+   */
+  restoreBackup({ folders = [], bookmarks = [], settings = null } = {}) {
+    const folderIds = new Map(
+      this.data.folders.map((folder) => [folder.name.toLowerCase(), folder.id]),
+    );
+    let foldersAdded = 0;
+    for (const folder of folders) {
+      const name = cleanFolderName(typeof folder === 'string' ? folder : folder?.name);
+      if (!name) continue;
+      const key = name.toLowerCase();
+      if (folderIds.has(key)) continue;
+      if (this.data.folders.length >= MAX_FOLDERS) break;
+      const created = {
+        id: `f-${crypto.randomUUID().slice(0, 8)}`,
+        name,
+        createdAt: Date.now(),
+      };
+      this.data.folders.push(created);
+      folderIds.set(key, created.id);
+      foldersAdded += 1;
+    }
+
+    const seen = new Set(this.data.bookmarks.map((bookmark) => bookmark.url));
+    const incoming = [];
+    let skipped = 0;
+    for (const entry of Array.isArray(bookmarks) ? bookmarks : []) {
+      const url = typeof entry?.url === 'string' ? entry.url : '';
+      if (!isWebUrl(url) || seen.has(url)) {
+        skipped += 1;
+        continue;
+      }
+      if (this.data.bookmarks.length + incoming.length >= MAX_BOOKMARKS) {
+        skipped += 1;
+        continue;
+      }
+      seen.add(url);
+      const folderName = cleanFolderName(entry.folder ?? '');
+      incoming.push({
+        id: crypto.randomUUID().slice(0, 8),
+        url,
+        title: cleanBookmarkTitle(entry.title, url),
+        folderId: folderName ? (folderIds.get(folderName.toLowerCase()) ?? '') : '',
+        addedAt: Date.now(),
+      });
+    }
+    if (incoming.length > 0) {
+      this.data.bookmarks = [...incoming, ...this.data.bookmarks].slice(0, MAX_BOOKMARKS);
+    }
+
+    let settingsRestored = false;
+    if (settings && typeof settings === 'object' && !Array.isArray(settings)) {
+      this.data.settings = normalizeSettings(settings);
+      settingsRestored = true;
+    }
+
+    if (foldersAdded > 0 || incoming.length > 0 || settingsRestored) this.scheduleSave();
+    return { added: incoming.length, skipped, foldersAdded, settingsRestored };
   }
 
   // ---------- downloads ----------
@@ -1117,6 +1200,7 @@ class Store {
 module.exports = {
   Store,
   FOLDER_NAME_LIMIT,
+  MAX_BOOKMARKS,
   MAX_FOLDERS,
   cleanFolderName,
   foldVisit,

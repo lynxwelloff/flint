@@ -132,7 +132,7 @@ function load({ setPath = false } = {}) {
   const dir = profileDirectory(base, chosen.id);
 
   try {
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   } catch {
     /* the existing userData directory usually already exists */
   }
@@ -181,7 +181,7 @@ function createProfile(name) {
   };
   const dir = profileDirectory(state.base, entry.id);
   try {
-    fs.mkdirSync(dir, { recursive: true });
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   } catch {
     return { ok: false, error: 'directory' };
   }

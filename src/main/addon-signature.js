@@ -171,9 +171,19 @@ async function verifyAddonSignature(entries, options = {}) {
       problems: ['no manifest digest in mozilla.sf'],
     };
   }
-  const algorithm = signedDigest.sha256 ? 'sha256' : 'sha1';
-  const expected = signedDigest.sha256 || signedDigest.sha1;
-  if (digest(manifest, algorithm) !== expected) {
+  // SHA-1 is not trusted: collisions in it are practical, so a signature over a
+  // SHA-1 manifest digest does not prove what manifest was signed. A package
+  // that only carries a SHA-1 digest is refused, matching the digest check on
+  // the CMS signature below.
+  if (!signedDigest.sha256) {
+    return {
+      trusted: false,
+      signer: '',
+      reason: 'the signature file records only a weak (SHA-1) manifest digest',
+      problems: ['weak manifest digest in mozilla.sf'],
+    };
+  }
+  if (digest(manifest, 'sha256') !== signedDigest.sha256) {
     return {
       trusted: false,
       signer: '',
@@ -294,10 +304,20 @@ function verifyAddonIntegrity(entries) {
     if (record.sha256) {
       if (digest(file, 'sha256') !== record.sha256) problems.push(`changed file: ${name}`);
     } else if (record.sha1) {
-      if (digest(file, 'sha1') !== record.sha1) problems.push(`changed file: ${name}`);
+      // A SHA-1-only entry does not bind the file strongly enough.
+      problems.push(`weak SHA-1 digest for: ${name}`);
     } else {
       problems.push(`no digest for: ${name}`);
     }
+  }
+
+  // Firefox also refuses a signed package with a file the manifest does not
+  // list. Without this check an attacker could add a new script to an already
+  // signed package and leave every signed file untouched.
+  const listedNames = new Set(listed.keys());
+  for (const name of entries.keys()) {
+    if (name.startsWith('META-INF/') || listedNames.has(name)) continue;
+    problems.push(`unexpected file: ${name}`);
   }
 
   return {

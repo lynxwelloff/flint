@@ -127,7 +127,11 @@ class FaviconCache {
       fs.mkdirSync(this.directory, { recursive: true });
       const entries = Object.fromEntries(this.entries);
       const temporary = `${this.file}.tmp`;
-      fs.writeFileSync(temporary, JSON.stringify({ version: 1, entries }), 'utf8');
+      // The cache names the sites that were visited, so only the user may read it.
+      fs.writeFileSync(temporary, JSON.stringify({ version: 1, entries }), {
+        encoding: 'utf8',
+        mode: 0o600,
+      });
       fs.renameSync(temporary, this.file);
     } catch (error) {
       this.log.warn?.(`[flint] could not save favicons: ${error.message}`);

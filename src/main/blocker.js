@@ -20,6 +20,7 @@ const path = require('node:path');
 const { ipcMain } = require('electron');
 
 const brand = require('./brand');
+const { browserFetch } = require('./http');
 const { isInternalSubresourceRequest, isInternalUrl } = require('./policy');
 
 const PREBUILT_TIMEOUT_MS = 8000;
@@ -114,8 +115,10 @@ async function buildEngine(cacheDir, lists = 'standard') {
     const fromPrebuilt = full
       ? ElectronBlocker.fromPrebuiltFull
       : ElectronBlocker.fromPrebuiltAdsAndTracking;
+    // The list download goes through Chromium's network stack (DoH, proxy and
+    // certificate rules), not Node's separate client, and carries no cookies.
     blocker = await withTimeout(
-      fromPrebuilt.call(ElectronBlocker, fetch, caching),
+      fromPrebuilt.call(ElectronBlocker, browserFetch, caching),
       PREBUILT_TIMEOUT_MS,
     );
   } catch (error) {

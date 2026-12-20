@@ -23,8 +23,14 @@
  *     CPU, by a generic profile that keeps the platform the user agent names;
  *   - the locale/timezone/display triplet (`navigator.language(s)`,
  *     `Intl` constructors, locale-aware `toLocaleString`/`localeCompare`, `Date`
- *     local methods, `devicePixelRatio` and screen geometry), by a fixed
- *     `en-US`/UTC/1/1920×1080 profile — the same answer on every machine.
+ *     local methods, `devicePixelRatio`, screen geometry and screen rotation),
+ *     by a fixed `en-US`/UTC/1/1920×1080 landscape profile — the same answer
+ *     on every machine;
+ *   - other device and machine facts a page can read: network hints
+ *     (`navigator.connection`), battery state (`navigator.getBattery`), the
+ *     storage quota reported by `navigator.storage.estimate()`, the JS heap
+ *     limit in `performance.memory`, and the local-font API
+ *     (`window.queryLocalFonts`), which is removed.
  *
  * What it does not do: it is not Brave's farbling. The `Sec-CH-UA*` request
  * headers are still sent by the network stack, the CSS font list and window
@@ -148,6 +154,138 @@ function fingerprintShield(config) {
     define(Screen.prototype, 'availTop', 0);
     define(Screen.prototype, 'colorDepth', 24);
     define(Screen.prototype, 'pixelDepth', 24);
+  }
+  // A rotated or portrait display is part of the same display fingerprint.
+  try {
+    const orientationProto = window.ScreenOrientation && ScreenOrientation.prototype;
+    if (orientationProto) {
+      define(orientationProto, 'type', 'landscape-primary');
+      define(orientationProto, 'angle', 0);
+    }
+  } catch {
+    /* leave the native orientation in place */
+  }
+
+  // Network hints (effective type, round-trip time, downlink) measure the real
+  // link and differ per connection. Report one common fast connection.
+  try {
+    const infoProto = window.NetworkInformation && NetworkInformation.prototype;
+    if (infoProto) {
+      define(infoProto, 'effectiveType', '4g');
+      define(infoProto, 'rtt', 50);
+      define(infoProto, 'downlink', 10);
+      define(infoProto, 'downlinkMax', Infinity);
+      define(infoProto, 'saveData', false);
+      define(infoProto, 'type', 'wifi');
+    }
+  } catch {
+    /* leave the native network hints in place */
+  }
+
+  // Battery Status API: the charge level and charging state are a device
+  // fingerprint and one that changes over time. Answer as a desktop on mains
+  // power, with the event methods present so pages that subscribe do not break.
+  if (window.Navigator && window.Navigator.prototype) {
+    try {
+      Object.defineProperty(Navigator.prototype, 'getBattery', {
+        configurable: true,
+        writable: true,
+        value: () => {
+          const noop = () => {};
+          return Promise.resolve({
+            charging: true,
+            chargingTime: 0,
+            dischargingTime: Infinity,
+            level: 1,
+            onchargingchange: null,
+            onchargingtimechange: null,
+            ondischargingtimechange: null,
+            onlevelchange: null,
+            addEventListener: noop,
+            removeEventListener: noop,
+            dispatchEvent: () => false,
+          });
+        },
+      });
+    } catch {
+      /* leave the native battery API in place */
+    }
+  }
+
+  // Installed-font enumeration is a permission API the browser never grants.
+  // Remove the function itself so its presence is not a fingerprint either.
+  try {
+    if (typeof window.queryLocalFonts === 'function') delete window.queryLocalFonts;
+  } catch {
+    /* fall through to the value override below */
+  }
+  if (typeof window.queryLocalFonts === 'function') {
+    try {
+      Object.defineProperty(window, 'queryLocalFonts', {
+        configurable: true,
+        value: undefined,
+      });
+    } catch {
+      /* leave it as the engine defines it */
+    }
+  }
+
+  // `navigator.storage.estimate()` reports a fraction of the real disk as quota,
+  // which names the machine. Keep this origin's real usage and report one fixed
+  // quota that is large enough for normal caches.
+  try {
+    const storageProto = window.StorageManager && StorageManager.prototype;
+    const originalEstimate = storageProto && storageProto.estimate;
+    if (typeof originalEstimate === 'function') {
+      const FIXED_QUOTA = 10 * 1024 * 1024 * 1024;
+      storageProto.estimate = function estimate(...args) {
+        return originalEstimate.apply(this, args).then((result) => {
+          if (result && typeof result === 'object') {
+            try {
+              const usage = Number(result.usage) || 0;
+              Object.defineProperty(result, 'quota', {
+                configurable: true,
+                enumerable: true,
+                writable: true,
+                value: Math.max(FIXED_QUOTA, usage + 1024 * 1024 * 1024),
+              });
+            } catch {
+              /* leave the estimated result as it came back */
+            }
+          }
+          return result;
+        });
+      };
+    }
+  } catch {
+    /* leave the native storage estimate in place */
+  }
+
+  // The JS heap limit scales with installed RAM. Report one common limit; the
+  // live used and total sizes stay real so pages that watch memory still work.
+  try {
+    const perfProto = window.Performance && Performance.prototype;
+    const memory = perfProto && Object.getOwnPropertyDescriptor(perfProto, 'memory');
+    if (memory && typeof memory.get === 'function') {
+      const originalMemory = memory.get;
+      Object.defineProperty(perfProto, 'memory', {
+        configurable: true,
+        enumerable: memory.enumerable,
+        get() {
+          const info = originalMemory.call(this);
+          if (!info || typeof info !== 'object') return info;
+          return new Proxy(info, {
+            get(target, property) {
+              if (property === 'jsHeapSizeLimit') return 4294705152;
+              const value = Reflect.get(target, property);
+              return typeof value === 'function' ? value.bind(target) : value;
+            },
+          });
+        },
+      });
+    }
+  } catch {
+    /* leave the native heap figures in place */
   }
 
   // Timezone is reported in several places. Normalise the value and make the

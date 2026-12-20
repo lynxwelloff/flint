@@ -127,6 +127,7 @@ if (wantsUninstall) {
   const { warmUnsafeUrlList } = require('./reputation');
   const { REFRESH_MS: SAFE_BROWSING_REFRESH_MS, warmSafeBrowsingPrefixes } = require('./safebrowsing');
   const {
+    applyPrivacySwitches,
     disableTelemetryFeatures,
     enableSiteIsolation,
     rejectInvalidCertificates,
@@ -136,6 +137,8 @@ if (wantsUninstall) {
   // Chromium reaches out to Google for autofill, hints and translation unless
   // those features are switched off. Must happen before the app is ready.
   disableTelemetryFeatures(app);
+  // Turn off click pings and Chromium's own background network requests.
+  applyPrivacySwitches(app);
 
   // Strict site isolation is not Chromium's default in Electron. Without it two
   // sites can share one renderer, which is a weaker promise than this browser

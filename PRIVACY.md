@@ -20,6 +20,7 @@ is HTTPS.
 | Safe Browsing prefix lists (opt-in) | `safebrowsing.googleapis.com` | A six-hourly list download when a key is set; a verification request only when a downloaded prefix matches | Yes: leave `FLINT_SAFE_BROWSING_KEY` unset, which is the default |
 | Encrypted DNS lookups (DNS-over-HTTPS) | `cloudflare-dns.com`, `dns.google` — the same question goes to one of them | Once per hostname you visit | Yes: `FLINT_DNS_MODE=automatic` (system resolver as a fallback) or `FLINT_DNS_MODE=off` |
 | Update check: a small metadata file, and the update itself if you accept it | This project's GitHub Releases | On launch, and periodically while running | Yes, by not installing the packaged build, or by blocking this project's GitHub Releases host; the feed is fixed at build time |
+| Start-page weather and news feeds (off by default) | Weather: `geocoding-api.open-meteo.com` and `api.open-meteo.com`; news: the feed you pick (BBC, NPR, Guardian, Al Jazeera or your own URL) | Only while that widget is switched on, when the start page opens; the browser process fetches it without any site's cookies | Yes: both widgets are off until you turn them on |
 
 Those DNS lookups are the one place where the operator of the resolver can see
 which hostnames you resolve, in the same way your ISP can see them without DoH —
@@ -54,6 +55,11 @@ and is never written to the profile.
 - **Pages and their subresources** go where they point. Pages are also requested
   over `https` first even when you typed `http`, which means a plain-`http` server
   sees a TLS attempt it cannot answer before it sees the request.
+- **The local AI assistant** talks only to the model server address you set
+  (`localhost`, `127.0.0.1` or `::1`; no other address is accepted). Prompts,
+  the active page's text and the results go to that local server, and nothing
+  is sent anywhere else. With no local server running, the panel makes no
+  request.
 
 ## Kept on this machine, and nowhere else
 

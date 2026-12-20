@@ -191,7 +191,15 @@ function appendEntry(directory, kind, reason, options = {}) {
       fs.renameSync(file, previous);
     }
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    fs.appendFileSync(file, formatEntry(kind, reason, options), 'utf8');
+    fs.appendFileSync(file, formatEntry(kind, reason, options), {
+      encoding: 'utf8',
+      mode: 0o600,
+    });
+    try {
+      fs.chmodSync(file, 0o600);
+    } catch {
+      /* a filesystem without permissions (or an old file) is left as it is */
+    }
   } catch {
     /* nothing left to do */
   }

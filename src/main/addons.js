@@ -466,7 +466,7 @@ class AddonManager {
       fs.writeFileSync(
         temporary,
         JSON.stringify({ version: REGISTRY_VERSION, addons: this.records }),
-        'utf8',
+        { encoding: 'utf8', mode: 0o600 },
       );
       fs.renameSync(temporary, this.registryFile);
     } catch (error) {

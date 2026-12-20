@@ -22,7 +22,8 @@
 const crypto = require('node:crypto');
 const fs = require('node:fs');
 const path = require('node:path');
-const { app, dialog, nativeTheme, net, protocol } = require('electron');
+const { app, dialog, nativeTheme, protocol } = require('electron');
+const { browserFetch } = require('./http');
 
 const {
   YOUTUBE_CLEANUP,
@@ -31,7 +32,9 @@ const {
 } = require('./addons');
 const { DEFAULT_ENDPOINT: DEFAULT_ASSISTANT_ENDPOINT, checkServer, normalizeEndpoint } = require('./assistant');
 const { parseBookmarksHtml } = require('./bookmarks');
+const { BACKUP_FILE_LIMIT, backupJson, parseBackup } = require('./backup');
 const { bookmarksHtml, historyCsv } = require('./export');
+const { isCertificateError, plainHttpUrl } = require('./https');
 const { logPath } = require('./error-log');
 const { FOLDER_NAME_LIMIT, MAX_FOLDERS } = require('./store');
 const {
@@ -117,6 +120,40 @@ function setNewsFetcher(fetcher) {
 let weatherFetcher = null;
 function setWeatherFetcher(fetcher) {
   weatherFetcher = typeof fetcher === 'function' ? fetcher : null;
+}
+
+/**
+ * The notice for a backup export or restore, or '' when this page has neither.
+ *
+ * One function for the Settings page and the Welcome page, so the same file
+ * answer says the same thing wherever it was picked.
+ */
+function backupNotice(params) {
+  if (params.get('backupError') === '1') {
+    return '<p class="notice error" role="status">That file could not be read as a Flint backup or bookmarks export.</p>';
+  }
+  if (params.get('backupWriteError') === '1') {
+    return '<p class="notice error" role="status">That file could not be written. Pick another place and try again.</p>';
+  }
+  const restored = params.get('restored');
+  if (restored !== null) {
+    const skipped = Number(params.get('skipped')) || 0;
+    const folders = Number(params.get('restoredFolders')) || 0;
+    const settings = params.get('restoredSettings') === '1';
+    return `<p class="notice ok" role="status">Restored ${escapeHtml(restored)} bookmark${
+      restored === '1' ? '' : 's'
+    }${folders > 0 ? ` in ${folders} folder${folders === 1 ? '' : 's'}` : ''}${
+      settings ? ' and your settings' : ''
+    }${skipped > 0 ? `, skipped ${escapeHtml(String(skipped))} already kept` : ''}.</p>`;
+  }
+  const backedUp = params.get('backedUp');
+  if (backedUp !== null) {
+    const folders = Number(params.get('backedUpFolders')) || 0;
+    return `<p class="notice ok" role="status">Backed up ${escapeHtml(backedUp)} bookmark${
+      backedUp === '1' ? '' : 's'
+    }${folders > 0 ? ` in ${folders} folder${folders === 1 ? '' : 's'}` : ''} and your settings to one file.</p>`;
+  }
+  return '';
 }
 
 function escapeHtml(value) {
@@ -1472,7 +1509,7 @@ function welcomePage({ store, params, accent, defaultStatus, addons, nonce = '' 
         ? `<p class="notice ok" role="status">Imported ${escapeHtml(imported)} bookmark${
             imported === '1' ? '' : 's'
           }${skipped > 0 ? `, skipped ${escapeHtml(String(skipped))} already kept` : ''}.</p>`
-        : '';
+        : backupNotice(params);
 
   const defaultNotice =
     asked === 'ok'
@@ -1773,7 +1810,8 @@ function welcomePage({ store, params, accent, defaultStatus, addons, nonce = '' 
           }</p>
           ${bookmarkNotice}
           ${actionForm('welcome', { import: '1' }, 'Import bookmarks…')}
-          <p class="pick-hint">Takes the <code>bookmarks.html</code> other browsers export.</p>
+          ${actionForm('welcome', { restore: '1' }, 'Restore a backup…')}
+          <p class="pick-hint">Restore a <code>flint-backup.json</code> from another device to bring in bookmarks, folders and settings. Import takes the <code>bookmarks.html</code> other browsers export.</p>
         </div>
         <div class="card">
           ${defaultCard}
@@ -2784,7 +2822,7 @@ function settingsPage({
             )} is now your default browser.</p>`
           : asked === 'refused'
             ? '<p class="notice error" role="status">Your system did not take the change — pick Flint as the default browser in its settings.</p>'
-            : '';
+            : backupNotice(params);
 
   // What the platform says, said plainly: a build that cannot change it, a
   // browser that already is it, and the one case with a button.
@@ -3532,10 +3570,17 @@ function settingsPage({
         <span class="name">Bookmarks<br><span class="note">${bookmarks} kept on this machine</span></span>
         ${actionForm('settings', { import: '1' }, 'Import from a file…')}
       </div>
+      <div class="kv">
+        <span class="name">Backup<br><span class="note">Bookmarks, folders and settings in one file for another device</span></span>
+        ${actionForm('settings', { backup: '1' }, 'Back up…')}
+        ${actionForm('settings', { restore: '1' }, 'Restore…')}
+      </div>
       ${browserNotice}
       <p class="footnote" style="margin-top:12px">
         Importing takes the <code>bookmarks.html</code> that Chrome, Firefox, Edge and
-        Safari export. Pages already kept are left alone.
+        Safari export. Back up writes a <code>flint-backup.json</code> file; Restore
+        reads it on another device and brings in your folders and settings too.
+        Pages already kept are left alone either way.
       </p>
     </div>
 
@@ -3632,6 +3677,10 @@ function loadErrorPage({ url, code, description, accent, engine, template = '', 
   // typed into the address bar must not turn into a clickable script URL.
   const retryable = isWebUrl(url);
   const searchable = !crashed && retryable && (failed === 0 || failed < 0);
+  // Only a network failure on an https address can offer a plain-HTTP retry: a
+  // certificate failure is never something to click past.
+  const canOpenPlain =
+    !crashed && retryable && failed < 0 && /^https:\/\//i.test(url) && !isCertificateError(failed);
   const title = crashed
     ? 'This page stopped working'
     : failed > 0
@@ -3674,6 +3723,13 @@ function loadErrorPage({ url, code, description, accent, engine, template = '', 
       ${
         searchable
           ? `<a class="action" href="${escapeHtml(searchUrl(url, engine, template))}">Search for this address</a>`
+          : ''
+      }
+      ${
+        canOpenPlain
+          ? actionForm('error', { insecure: '1', url }, 'Open without encryption', {
+              className: 'action deny',
+            })
           : ''
       }
       <a class="action" href="${escapeHtml(internalUrl('newtab'))}">Open a new tab</a>
@@ -3741,6 +3797,7 @@ function htmlResponse(body, nonce) {
     headers: {
       'content-type': 'text/html; charset=utf-8',
       'content-security-policy': contentSecurityPolicy(nonce),
+      'cache-control': 'no-store',
       'x-frame-options': 'DENY',
       'x-content-type-options': 'nosniff',
       'referrer-policy': 'no-referrer',
@@ -3803,6 +3860,36 @@ async function chooseBookmarksFile(ownerWindow = null) {
 }
 
 /**
+ * Overridable native file picker for a Flint backup — the same arrangement as
+ * the bookmarks picker, and overridable for the same reason.
+ */
+let backupFilePicker = null;
+
+function setBackupFilePicker(fn) {
+  backupFilePicker = fn;
+}
+
+/** Ask for a Flint backup file. Returns '' when the user cancels. */
+async function chooseBackupFile(ownerWindow = null) {
+  if (backupFilePicker) return (await backupFilePicker()) || '';
+  /** @type {import('electron').OpenDialogOptions} */
+  const options = {
+    title: 'Restore a Flint backup',
+    buttonLabel: 'Restore',
+    properties: ['openFile'],
+    filters: [
+      { name: 'Flint backup', extensions: ['json'] },
+      { name: 'Bookmarks', extensions: ['html', 'htm'] },
+    ],
+  };
+  const chosen =
+    ownerWindow && !ownerWindow.isDestroyed()
+      ? await dialog.showOpenDialog(ownerWindow, options)
+      : await dialog.showOpenDialog(options);
+  return chosen.canceled ? '' : ((chosen.filePaths ?? [])[0] ?? '');
+}
+
+/**
  * Overridable save dialog for an export — the counterpart of the two pickers
  * above, and overridable for the same reason: the file path is a decision the
  * user makes in a native dialog, and a test cannot click one.
@@ -3847,9 +3934,48 @@ function readBookmarksFile(file) {
   return fs.readFileSync(file, 'utf8');
 }
 
+/**
+ * Read a backup file, refusing one too large to be one.
+ *
+ * The same rule as a bookmarks export: the whole file is read into memory, so
+ * the size is checked first.
+ */
+function readBackupFile(file) {
+  const { size } = fs.statSync(file);
+  if (!Number.isFinite(size) || size > BACKUP_FILE_LIMIT) {
+    throw new Error('that file is too large to be a Flint backup');
+  }
+  return fs.readFileSync(file, 'utf8');
+}
+
 /** 302 back to a clean URL after an action, so the omnibox does not keep `?theme=…`. */
 function redirect(location) {
   return new Response(null, { status: 302, headers: { location } });
+}
+
+/**
+ * Hand-off from the error page's **Open without encryption** button to the
+ * plain-HTTP address the user chose.
+ *
+ * A 302 cannot carry this one: internal pages have `form-action 'self'`, and
+ * Chromium also applies that to the redirect after a form POST, so redirecting
+ * from flint:// to http:// was refused and the button did nothing. This page is
+ * served under flint:// with its own nonce and replaces itself with the plain
+ * address, which is an ordinary navigation. The address has already been
+ * validated by `plainHttpUrl`.
+ */
+function plainOpenPage(location, accent) {
+  const nonce = newNonce();
+  const target = JSON.stringify(String(location)).replace(/</g, '\\u003c');
+  const body = `
+    <h1>Opening the page without encryption</h1>
+    <p class="sub">This connection will not be encrypted. Anyone on the network path can read or change what the page sends.</p>
+    <p class="failed-url"><code>${escapeHtml(location)}</code></p>
+    <script nonce="${nonce}">location.replace(${target});</script>`;
+  return htmlResponse(
+    layout({ title: `${brand.name} — Open without encryption`, body, accent }),
+    nonce,
+  );
 }
 
 /**
@@ -3910,6 +4036,7 @@ function registerInternalPages(
     activeLists = () => 'standard',
     ownerWindow = null,
     onUninstall = null,
+    onSettingsRestored = () => {},
   },
 ) {
   ses.protocol.handle(brand.scheme, async (request) => {
@@ -4016,12 +4143,97 @@ function registerInternalPages(
       if (!file) return null;
       const bookmarks = store.listBookmarks('');
       try {
-        fs.writeFileSync(file, bookmarksHtml({ folders: store.listFolders(), bookmarks }), 'utf8');
+        // Exports carry bookmarks, history or settings: create them owner-only
+        // like the profile files, whatever the user's umask is.
+        fs.writeFileSync(file, bookmarksHtml({ folders: store.listFolders(), bookmarks }), {
+          encoding: 'utf8',
+          mode: 0o600,
+        });
         return { written: bookmarks.length };
       } catch (error) {
         console.error(`[${brand.slug}] bookmark export failed:`, error.message);
         return { error: true };
       }
+    };
+
+    /**
+     * Write the whole setup — folders, bookmarks and settings — as one file that
+     * another Flint can restore, so a new device takes one step instead of many.
+     */
+    const exportBackup = async () => {
+      const file = await chooseExportFile(ownerWindow, {
+        title: 'Back up Flint',
+        defaultName: 'flint-backup.json',
+        filters: [{ name: 'Flint backup', extensions: ['json'] }],
+      });
+      if (!file) return null;
+      const folders = store.listFolders();
+      const bookmarks = store.listBookmarks('');
+      try {
+        fs.writeFileSync(
+          file,
+          backupJson({ folders, bookmarks, settings: store.settings() }),
+          { encoding: 'utf8', mode: 0o600 },
+        );
+        return { bookmarks: bookmarks.length, folders: folders.length };
+      } catch (error) {
+        console.error(`[${brand.slug}] backup export failed:`, error.message);
+        return { error: true };
+      }
+    };
+
+    /**
+     * Restore a Flint backup, or a plain bookmarks.html in the same picker.
+     *
+     * A backup brings folders and settings with it; an HTML file is only links,
+     * so it goes through the same path as Import bookmarks. Pages already kept
+     * are skipped either way, which makes restoring twice harmless.
+     */
+    const restoreBackup = async () => {
+      const file = await chooseBackupFile(ownerWindow);
+      if (!file) return null;
+      try {
+        const text = readBackupFile(file);
+        if (text.trimStart().startsWith('<')) {
+          const result = store.addBookmarks(parseBookmarksHtml(text));
+          if (result.added > 0) bookmarksChanged();
+          return {
+            added: result.added,
+            skipped: result.skipped,
+            foldersAdded: 0,
+            settingsRestored: false,
+          };
+        }
+        const result = store.restoreBackup(parseBackup(text));
+        if (result.added > 0 || result.foldersAdded > 0) bookmarksChanged();
+        if (result.settingsRestored) onSettingsRestored(store.settings());
+        return result;
+      } catch (error) {
+        console.error(`[${brand.slug}] backup restore failed:`, error.message);
+        return { error: true };
+      }
+    };
+
+    /** What a backup export reports back to the page that offered it. */
+    const backupExportParams = (result) => {
+      if (!result) return {};
+      if (result.error) return { backupWriteError: '1' };
+      return {
+        backedUp: String(result.bookmarks),
+        backedUpFolders: String(result.folders),
+      };
+    };
+
+    /** What a backup restore reports back to the page that offered it. */
+    const backupRestoreParams = (result) => {
+      if (!result) return {};
+      if (result.error) return { backupError: '1' };
+      return {
+        restored: String(result.added),
+        ...(result.foldersAdded > 0 ? { restoredFolders: String(result.foldersAdded) } : {}),
+        ...(result.skipped > 0 ? { skipped: String(result.skipped) } : {}),
+        ...(result.settingsRestored ? { restoredSettings: '1' } : {}),
+      };
     };
 
     /** The same for history, as CSV: one row per page, newest first. */
@@ -4034,7 +4246,7 @@ function registerInternalPages(
       if (!file) return null;
       const entries = store.searchHistory('', 100000);
       try {
-        fs.writeFileSync(file, historyCsv(entries), 'utf8');
+        fs.writeFileSync(file, historyCsv(entries), { encoding: 'utf8', mode: 0o600 });
         return { written: entries.length };
       } catch (error) {
         console.error(`[${brand.slug}] history export failed:`, error.message);
@@ -4146,6 +4358,12 @@ function registerInternalPages(
         }
         if (form.get('import')) {
           return redirect(internalUrl('settings', importParams(await importBookmarks())));
+        }
+        if (form.get('backup')) {
+          return redirect(internalUrl('settings', backupExportParams(await exportBackup())));
+        }
+        if (form.get('restore')) {
+          return redirect(internalUrl('settings', backupRestoreParams(await restoreBackup())));
         }
 
         const preset = form.get('accent');
@@ -4485,6 +4703,11 @@ function registerInternalPages(
             `${internalUrl('welcome', importParams(await importBookmarks()))}#finish`,
           );
         }
+        if (form.get('restore')) {
+          return redirect(
+            `${internalUrl('welcome', backupRestoreParams(await restoreBackup()))}#finish`,
+          );
+        }
         if (form.get('youtube')) {
           if (!addons) return redirect(`${internalUrl('welcome')}#finish`);
           const missing = [];
@@ -4597,7 +4820,8 @@ function registerInternalPages(
           // and certificate rules as the rest of the browser.
           const read = newsFetcher || ((url, options) =>
             fetchNews(url, {
-              fetchImpl: (target, init) => net.fetch(String(target), init),
+              // No cookies and no referrer leave with a feed request.
+              fetchImpl: (target, init) => browserFetch(String(target), init),
               ...options,
             }));
           return read(settings.newsFeed, { fresh });
@@ -4605,7 +4829,7 @@ function registerInternalPages(
         const readWeather = (fresh = false) => {
           const read = weatherFetcher || ((place, options) =>
             fetchWeather(place, {
-              fetchImpl: (target, init) => net.fetch(String(target), init),
+              fetchImpl: (target, init) => browserFetch(String(target), init),
               ...options,
             }));
           return read(settings.weatherPlace, { fresh });
@@ -4682,6 +4906,13 @@ function registerInternalPages(
       // nothing here is trusted: every value is escaped, and the only links are
       // a search for the address and a new tab.
       if (page === 'error') {
+        if (form.get('insecure') === '1') {
+          const target = String(form.get('url') ?? '');
+          const plain =
+            /^https:\/\//i.test(target) && isWebUrl(target) ? plainHttpUrl(target) : '';
+          if (plain) return plainOpenPage(plain, accent);
+          return redirect(internalUrl('newtab'));
+        }
         return htmlResponse(
           loadErrorPage({
             url: params.get('url') ?? '',
@@ -4900,6 +5131,7 @@ module.exports = {
   setWeatherFetcher,
   registerInternalScheme,
   setAddonFilePicker,
+  setBackupFilePicker,
   setBookmarksFilePicker,
   setExportFilePicker,
 };

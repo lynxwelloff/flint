@@ -112,11 +112,40 @@ function shouldUpgradeRequest(details, { enabled = true, now = Date.now() } = {}
 }
 
 /**
+ * A plain-HTTP address the user explicitly asked to open after a failed HTTPS
+ * attempt. Records the host so the automatic upgrade leaves it alone for the
+ * retry window, rather than bouncing straight back to the failed https URL.
+ *
+ * Only the error page's deliberate button calls this: a TLS failure alone never
+ * downgrades a request, because an attacker who can block TLS could then force
+ * every page onto plain HTTP.
+ */
+function plainHttpUrl(value, { now = Date.now() } = {}) {
+  let parsed;
+  try {
+    parsed = new URL(String(value));
+  } catch {
+    return '';
+  }
+  if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') return '';
+  if (parsed.username || parsed.password) return '';
+  const host = hostFromUrl(parsed.href);
+  if (!host) return '';
+  if (parsed.protocol === 'https:') {
+    parsed.protocol = 'http:';
+    if (parsed.port === '443') parsed.port = '';
+  }
+  remember(failures, host, now);
+  upgrades.delete(host);
+  return parsed.href;
+}
+
+/**
  * The engine could not open this https URL. Returns the plain-HTTP retry when the
  * host is one we upgraded ourselves, or '' when there is nothing to fall back to.
  *
- * Only a host upgraded moments ago qualifies: a URL the user asked for over
- * HTTPS is left as a failure rather than quietly downgraded.
+ * Kept for callers that still offer a manual retry; the tab manager no longer
+ * uses it to downgrade on its own.
  */
 function noteHttpsFailure(value, { now = Date.now() } = {}) {
   let parsed;
@@ -157,6 +186,7 @@ module.exports = {
   isCertificateError,
   isUpgradeExemptHost,
   noteHttpsFailure,
+  plainHttpUrl,
   resetHttpsMemory,
   shouldUpgradeRequest,
   upgradeToHttps,
